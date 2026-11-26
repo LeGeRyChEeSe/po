@@ -133,6 +133,9 @@ pub struct Install {
     pub server: Option<PathBuf>,
     /// The engine's version (`engine/BUILD.json`).
     pub version: Option<String>,
+    /// The product's version (`0.2.11`), read from the source the engine was built from: the
+    /// engine's own number says nothing about it.
+    pub product: Option<String>,
     pub configs: Vec<RunConfig>,
     /// Strata's data folder (models, packs), from its settings.
     pub data_dir: Option<PathBuf>,
@@ -327,6 +330,19 @@ pub fn version_of(dir: &Path) -> Option<String> {
     (!version.is_empty() && version.len() < 40).then(|| version.to_owned())
 }
 
+/// The product's version, from the `src` of `engine/BUILD.json` (`main-v0.2.11` gives `0.2.11`).
+pub fn product_of(dir: &Path) -> Option<String> {
+    let build = read_json(&dir.join("engine").join("BUILD.json"))?;
+    product_from_src(build["src"].as_str()?)
+}
+
+fn product_from_src(src: &str) -> Option<String> {
+    let after = &src[src.find(|c: char| c.is_ascii_digit())?..];
+    let end = after.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(after.len());
+    let version = after[..end].trim_end_matches('.');
+    (version.split('.').count() == 3 && version.split('.').all(|p| !p.is_empty())).then(|| version.to_owned())
+}
+
 /// The install a user-given path designates: the folder itself, or the folder of a Python of
 /// its `.venv`, of `serve/server.py`, of `engine/strata.exe`, of a run config. A beginner pastes
 /// whatever file they found; Po finds the install from it.
@@ -471,6 +487,7 @@ pub fn detect(choice: &Choice, places: &Places) -> Detection {
             python: python.or_else(|| python_of(&dir)),
             server,
             version: version_of(&dir),
+            product: product_of(&dir),
             configs,
             data_dir,
             dir,
@@ -1331,6 +1348,14 @@ mod tests {
     }
 
     #[test]
+    fn the_product_version_is_read_from_the_build_source() {
+        assert_eq!(product_from_src("main-v0.2.11").as_deref(), Some("0.2.11"));
+        assert_eq!(product_from_src("v0.2.2").as_deref(), Some("0.2.2"));
+        assert_eq!(product_from_src("4d89409b"), None);
+        assert_eq!(product_from_src("main"), None);
+    }
+
+    #[test]
     fn a_run_config_gives_its_model_quant_size_and_port() {
         let dir = tempfile::tempdir().unwrap();
         let install = fake_install(dir.path());
@@ -1387,6 +1412,7 @@ mod tests {
         assert_eq!(install_found.dir, install);
         assert_eq!(install_found.origin, Origin::StrataSettings);
         assert_eq!(install_found.version.as_deref(), Some("0.1.47"));
+        assert_eq!(install_found.product.as_deref(), Some("0.2.2"));
         assert!(install_found.launchable());
         assert_eq!(install_found.configs.len(), 1);
         assert_eq!(install_found.data_dir.as_deref(), Some(dir.path().join("data").as_path()));

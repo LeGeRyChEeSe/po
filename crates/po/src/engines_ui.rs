@@ -378,7 +378,9 @@ fn engine_where(kind: Kind, report: &Report) -> String {
         },
         Kind::Strata => match report.strata_install() {
             Some(install) => {
-                let version = install.version.as_deref().map(|v| format!(" · {} {v}", t!("engines.strata.engine"))).unwrap_or_default();
+                let product = install.product.as_deref().map(|v| format!(" · Strata {v}")).unwrap_or_default();
+                let engine = install.version.as_deref().map(|v| format!(" · {} {v}", t!("engines.strata.engine"))).unwrap_or_default();
+                let version = format!("{product}{engine}");
                 format!("{} ({}){version}", install.dir.display(), strata_origin(install.origin))
             }
             None => t!("engines.not_found").to_owned(),
@@ -1413,6 +1415,7 @@ mod tests {
             python: Some("D:\\AI\\Strata\\.venv\\Scripts\\python.exe".into()),
             server: Some("D:\\AI\\Strata\\serve\\server.py".into()),
             version: Some("0.1.47".into()),
+            product: Some("0.2.2".into()),
             configs: vec![strata::RunConfig {
                 path: "D:\\AI\\Strata\\strata-iq3_xxs.json".into(),
                 tag: "iq3_xxs".into(),
