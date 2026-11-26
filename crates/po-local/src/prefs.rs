@@ -277,6 +277,9 @@ pub struct LocalPrefs {
     /// The local model every session starts with when a message needs one (`/configurer`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
+    /// The model that was in use when it was unloaded: what `/model load` brings back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_model: Option<String>,
     /// The setup screen was seen once: it no longer opens by itself while a model answers.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub setup_seen: bool,

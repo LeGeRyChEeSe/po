@@ -1198,6 +1198,20 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
 
             // Active model & 1-click Unload
             val activeModel = pinned ?: state.status?.model?.ifBlank { null }
+            // Nothing in memory (unloaded from here or from the PC): one tap brings the last model back.
+            if (state.status?.modelLoaded == false || (activeModel.isNullOrBlank() && state.status?.loading == null && state.globalLoading == null)) {
+                Button(
+                    onClick = {
+                        onClose()
+                        state.send(InputRec.Command("/model load"))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.model_reload), fontWeight = FontWeight.SemiBold)
+                }
+            }
             if (activeModel != null && activeModel.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),

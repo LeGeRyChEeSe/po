@@ -486,49 +486,12 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 agent.router_mut().pin(None);
                 reply.dim(t!("cmd.model.auto"));
             }
-            Some(id) => {
-                crate::setup::cancel();
-                po_tui::control::mirror().loading(None);
-                po_tui::set_progress(None);
-                if agent.router().get(id).is_some() {
-                    agent.router_mut().pin(Some(id.to_owned()));
-                    let mut prefs = po_local::prefs::LocalPrefs::load();
-                    prefs.default_model = Some(id.to_owned());
-                    prefs.setup_seen = true;
-                    let _ = prefs.save();
-                    reply.accent(t!("cmd.model.pinned", id = id));
-                } else if let Ok(index) = id.parse::<usize>() {
-                    match local.activate(index, agent).await {
-                        Ok(message) => {
-                            if let Some(entry) = local.catalog.get(index.wrapping_sub(1)) {
-                                let label = entry.label();
-                                agent.router_mut().pin(Some(label.clone()));
-                                let mut prefs = po_local::prefs::LocalPrefs::load();
-                                prefs.default_model = Some(label);
-                                prefs.setup_seen = true;
-                                let _ = prefs.save();
-                            }
-                            reply.accent(message);
-                        }
-                        Err(err) => reply.warn(err),
-                    }
-                } else if let Some(idx) = local.catalog.iter().position(|e| e.label().eq_ignore_ascii_case(id) || e.info.name.eq_ignore_ascii_case(id)) {
-                    match local.activate(idx + 1, agent).await {
-                        Ok(message) => {
-                            let label = local.catalog.get(idx).map(|e| e.label()).unwrap_or_else(|| id.to_owned());
-                            agent.router_mut().pin(Some(label.clone()));
-                            let mut prefs = po_local::prefs::LocalPrefs::load();
-                            prefs.default_model = Some(label);
-                            prefs.setup_seen = true;
-                            let _ = prefs.save();
-                            reply.accent(message);
-                        }
-                        Err(err) => reply.warn(err),
-                    }
-                } else {
-                    reply.warn(t!("cmd.model.unknown", id = id));
-                }
-            }
+            // Brings back into memory the model unloaded (or the one named): one tap on the phone.
+            Some("charger" | "load" | "recharger" | "reload") => match rest.first().map(|n| (*n).to_owned()).or_else(|| crate::unload::last_model(agent)) {
+                Some(name) => choose_model(agent, local, &name, &mut reply).await,
+                None => reply.warn(t!("cmd.model.reload.none")),
+            },
+            Some(id) => choose_model(agent, local, id, &mut reply).await,
         },
         "/cout" | "/cost" | "/coût" => {
             let ledger = &agent.session.ledger;
@@ -543,6 +506,67 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         other => reply.warn(t!("cmd.unknown", command = other)),
     }
     reply
+}
+
+/// Chooses a model by name: pinned if the router knows it, else started from the installed ones.
+/// A local model whose server is up but empty (unloaded) is loaded again, so a tap is enough.
+async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, reply: &mut Reply) {
+    use po_i18n::t;
+    crate::setup::cancel();
+    po_tui::control::mirror().loading(None);
+    po_tui::set_progress(None);
+    if agent.router().get(id).is_some() {
+        agent.router_mut().pin(Some(id.to_owned()));
+        let mut prefs = po_local::prefs::LocalPrefs::load();
+        prefs.default_model = Some(id.to_owned());
+        prefs.setup_seen = true;
+        let _ = prefs.save();
+        reply.accent(t!("cmd.model.pinned", id = id));
+        // A server up with its model out of memory: loaded again, not only pinned.
+        crate::unload::ensure_loaded(agent, id, reply).await;
+    } else if let Ok(index) = id.parse::<usize>() {
+        match local.activate(index, agent).await {
+            Ok(message) => {
+                if let Some(entry) = local.catalog.get(index.wrapping_sub(1)) {
+                    let label = entry.label();
+                    agent.router_mut().pin(Some(label.clone()));
+                    let mut prefs = po_local::prefs::LocalPrefs::load();
+                    prefs.default_model = Some(label);
+                    prefs.setup_seen = true;
+                    let _ = prefs.save();
+                }
+                reply.accent(message);
+            }
+            Err(err) => reply.warn(err),
+        }
+    } else if let Some(idx) = local.catalog.iter().position(|e| e.label().eq_ignore_ascii_case(id) || e.info.name.eq_ignore_ascii_case(id)) {
+        match local.activate(idx + 1, agent).await {
+            Ok(message) => {
+                let label = local.catalog.get(idx).map(|e| e.label()).unwrap_or_else(|| id.to_owned());
+                agent.router_mut().pin(Some(label.clone()));
+                let mut prefs = po_local::prefs::LocalPrefs::load();
+                prefs.default_model = Some(label);
+                prefs.setup_seen = true;
+                let _ = prefs.save();
+                reply.accent(message);
+            }
+            Err(err) => reply.warn(err),
+        }
+    } else {
+        // Not served yet: an installed model (a llama.cpp file, a Strata config) is started.
+        let before = reply.lines.len();
+        crate::engines_ui::command(agent, local, &["start", id], reply).await;
+        if agent.router().get(id).is_some() {
+            agent.router_mut().pin(Some(id.to_owned()));
+            let mut prefs = po_local::prefs::LocalPrefs::load();
+            prefs.default_model = Some(id.to_owned());
+            prefs.setup_seen = true;
+            let _ = prefs.save();
+            crate::unload::ensure_loaded(agent, id, reply).await;
+        } else if reply.lines.len() == before {
+            reply.warn(t!("cmd.model.unknown", id = id));
+        }
+    }
 }
 
 /// Endpoints of the session's local servers, without duplicates.

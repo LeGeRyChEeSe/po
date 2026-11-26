@@ -282,6 +282,10 @@ en = "modes: max-quality, balanced, save-max-tokens, offline"
 fr = "routage automatique rétabli"
 en = "automatic routing restored"
 
+[cmd.model.reload.none]
+fr = "aucun modèle à recharger : choisis-en un dans la liste"
+en = "no model to reload: pick one from the list"
+
 [cmd.model.pinned]
 fr = "modèle imposé : {id}"
 en = "model pinned: {id}"

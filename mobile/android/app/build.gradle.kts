@@ -44,6 +44,9 @@ android {
 
     buildTypes {
         debug {
+            // Installs next to the release app (another package, named "Po (debug)") instead of
+            // fighting its signature.
+            applicationIdSuffix = ".debug"
             // The emulator reaches the PC it runs on at 10.0.2.2.
             buildConfigField("String", "EXTRA_HOSTS", "\"10.0.2.2\"")
         }

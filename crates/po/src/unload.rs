@@ -110,10 +110,50 @@ pub(crate) async fn run(agent: &mut Agent, local: &mut LocalManager, reply: &mut
     // server) leaves the session as it was - its pin, its default model, and the next message
     // still served by the same model.
     if freed {
+        let was = agent.router().pinned().map(str::to_owned);
         agent.router_mut().pin(None);
         let mut prefs = po_local::prefs::LocalPrefs::load();
+        // Remembered, so that one tap (`/model load`) brings the same model back.
+        if let Some(name) = was.or_else(|| prefs.default_model.clone()) {
+            prefs.last_model = Some(name);
+        }
         prefs.default_model = None;
         let _ = prefs.save();
+    }
+}
+
+/// The model `/model load` brings back: the one just unloaded, else the session's, else the
+/// first local one it knows.
+pub(crate) fn last_model(agent: &Agent) -> Option<String> {
+    let prefs = po_local::prefs::LocalPrefs::load();
+    prefs
+        .last_model
+        .or(prefs.default_model)
+        .or_else(|| agent.router().pinned().map(str::to_owned))
+        .or_else(|| agent.router().models().iter().find(|m| m.origin.is_local()).map(|m| m.id.clone()))
+}
+
+/// Puts the model of `id` back in memory when its server is up but empty (a Strata that was
+/// unloaded): the same `/v1/load` as `/server load`, with the time it took reported.
+pub(crate) async fn ensure_loaded(agent: &Agent, id: &str, reply: &mut Reply) {
+    let Some(spec) = agent.router().get(id) else { return };
+    let Origin::Local { endpoint, .. } = &spec.origin else { return };
+    let root = endpoint.trim_end_matches('/').trim_end_matches("/v1").trim_end_matches('/').to_owned();
+    let Some(port) = root.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else { return };
+    let Some(live) = strata::probe(&[port]).await.first().cloned() else { return };
+    if live.loaded {
+        return;
+    }
+    reply.dim(t!("cmd.server.loading"));
+    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(600)).build() else { return };
+    let started = std::time::Instant::now();
+    match client.post(format!("{root}/v1/load")).json(&serde_json::json!({})).send().await {
+        Ok(response) if response.status().is_success() => {
+            reply.accent(t!("cmd.server.loaded", secs = format!("{:.0}", started.elapsed().as_secs_f64())));
+        }
+        Ok(response) if response.status().as_u16() == 409 => reply.warn(t!("cmd.server.busy")),
+        Ok(response) => reply.warn(t!("cmd.server.refused", status = response.status())),
+        Err(err) => reply.warn(t!("cmd.server.unreachable", root = root, err = err)),
     }
 }
 

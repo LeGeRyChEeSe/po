@@ -234,6 +234,7 @@
     <string name="thinking_finished">Thought for %1$d tokens</string>
     <string name="thinking_step_finished">Step %1$d · %2$d tokens</string>
     <string name="tool_running_one">Running %1$s…</string>
+    <string name="model_reload">Load model</string>
     <string name="model_unload">Unload model</string>
     <string name="model_unload_desc">Free PC GPU VRAM immediately</string>
     <string name="model_launch_default">Launch &amp; set as default</string>
@@ -304,7 +305,7 @@
     <string name="subagent_more_tools">+ %1$d earlier calls</string>
     <string name="subagent_result">Result</string>
     <string name="subagent_full">See its whole conversation</string>
-    <string name="model_not_in_memory">Unloaded · loads again at the next request</string>
+    <string name="model_not_in_memory">Unloaded · tap “Load model” or pick one below</string>
     <string name="goals_summary">Goals %1$d/%2$d met</string>
     <string name="goals_failed">%1$d failed</string>
     <string name="no_gpu">No dedicated GPU found (CPU inference).</string>
