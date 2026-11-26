@@ -921,7 +921,9 @@ async fn start(kind: Kind, agent: &mut Agent, local: &mut LocalManager, engines:
 pub(crate) async fn start_model(model: &crate::engines_ops::Model, agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines, game: bool, reply: &mut Reply) {
     let prefs = LocalPrefs::load();
     let game = game || prefs.game_mode;
-    let mut profile = prefs.model(model.name());
+    // The active profile's settings for this model ("<model>-<profil>") apply at the start too:
+    // the same switch as the session's sampling.
+    let mut profile = crate::engines_ops::effective_profile(&prefs, model.name(), agent.role());
     // Cards chosen for it that are no longer there (a card removed, another kind): Po chooses
     // for this start, and says so; the choice stays saved for when the card is back.
     if let Some(placement) = &profile.placement {

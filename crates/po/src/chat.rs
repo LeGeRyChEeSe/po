@@ -824,6 +824,9 @@ pub async fn run(
     }
     // The profile the session was using, else the project's (`/profile`).
     crate::roles::apply_at_start(&mut agent, &workspace_dir);
+    // A profile that names a model's settings ("<model>-<profil>") applies from the first turn:
+    // the defaults above were set before the profile was known.
+    crate::engines_ops::apply_session_defaults(&mut agent, &po_local::prefs::LocalPrefs::load());
     // `--work <mode>` (or PO_WORK_MODE): the work mode chosen at launch wins over the session's.
     if let Some(mode) = std::env::var("PO_WORK_MODE").ok().as_deref().and_then(po_agent::work_mode::WorkMode::parse) {
         agent.work_mode().set(mode);

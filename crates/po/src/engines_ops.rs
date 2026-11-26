@@ -133,12 +133,29 @@ pub fn session_defaults(profile: &ModelProfile) -> po_agent::ModelDefaults {
     }
 }
 
-/// Gives every model of the router whose name has a profile its session defaults: the Strata
-/// already running when Po opened is used with its profile too.
+/// The settings a model is given for this session: those named after the active profile
+/// (`<model>-<profil>`) when there are one, else the model's own. This is what makes
+/// `/profil decenseure` change the model's settings too - one switch, nothing to set by hand.
+///
+/// The profile never erases the model's own: without a profile, its settings come back, and a
+/// model started with one gets the same settings as the session.
+pub fn effective_profile(prefs: &LocalPrefs, model_id: &str, role: Option<&str>) -> ModelProfile {
+    if let Some(role) = role {
+        let key = format!("{model_id}-{role}");
+        if let Some(profile) = prefs.models.get(&key) {
+            return profile.clone();
+        }
+    }
+    prefs.model(model_id)
+}
+
+/// Gives every model of the router its session defaults: the Strata already running when Po
+/// opened is used with its profile too. The active profile wins when it names a model profile.
 pub fn apply_session_defaults(agent: &mut Agent, prefs: &LocalPrefs) {
+    let role = agent.role().map(str::to_owned);
     let ids: Vec<String> = agent.router().models().iter().map(|m| m.id.clone()).collect();
     for id in ids {
-        let profile = prefs.model(&id);
+        let profile = effective_profile(prefs, &id, role.as_deref());
         if profile.is_empty() {
             agent.settings.model_defaults.remove(&id);
         } else {
@@ -607,6 +624,31 @@ mod tests {
             ram_free_mib: 6000,
             cpu_threads: 24,
         }
+    }
+
+    #[test]
+    fn a_model_reads_the_settings_named_after_the_active_profile() {
+        let mut prefs = po_local::prefs::LocalPrefs::default();
+        prefs.models.insert("qwen".into(), po_local::prefs::ModelProfile { temperature: Some(0.6), ..Default::default() });
+        prefs.models.insert("qwen-decenseure".into(), po_local::prefs::ModelProfile { temperature: Some(0.9), preset: Some("decenseure".into()), ..Default::default() });
+
+        // The active profile wins when it names this model.
+        let p = effective_profile(&prefs, "qwen", Some("decenseure"));
+        assert_eq!(p.temperature, Some(0.9));
+        assert_eq!(p.preset.as_deref(), Some("decenseure"));
+
+        // Without a profile, or with one that names nothing: the model's own settings.
+        let p = effective_profile(&prefs, "qwen", None);
+        assert_eq!(p.temperature, Some(0.6));
+        assert_eq!(p.preset, None);
+        let p = effective_profile(&prefs, "qwen", Some("teacher"));
+        assert_eq!(p.temperature, Some(0.6), "a profile with no model settings named: the model's own");
+
+        // A model with only a named profile and no base of its own.
+        let mut bare = po_local::prefs::LocalPrefs::default();
+        bare.models.insert("x-dev".into(), po_local::prefs::ModelProfile { temperature: Some(0.2), ..Default::default() });
+        assert_eq!(effective_profile(&bare, "x", Some("dev")).temperature, Some(0.2));
+        assert!(effective_profile(&bare, "x", None).is_empty());
     }
 
     #[test]

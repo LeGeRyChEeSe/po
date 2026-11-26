@@ -77,7 +77,7 @@ fn choices(key: &str) -> Vec<String> {
 }
 
 /// The model the settings are for: the one pinned, else the one answering, else the first.
-fn current(agent: &Agent) -> Option<(String, bool)> {
+pub(crate) fn current(agent: &Agent) -> Option<(String, bool)> {
     let id = agent.router().pinned().map(str::to_owned).or_else(|| agent.session_model().map(|m| m.id)).or_else(|| agent.router().models().first().map(|m| m.id.clone()))?;
     let local = agent.router().get(&id).is_some_and(|m| m.origin.is_local());
     Some((id, local))

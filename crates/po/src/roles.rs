@@ -395,11 +395,49 @@ fn show_draft(role: &Role, reply: &mut Reply) {
 }
 
 fn activate(agent: &mut Agent, role: Option<&Role>, reply: &mut Reply) {
+    let previous = agent.role().map(str::to_owned);
     agent.set_role(role.map(|r| (r.name.as_str(), r.text.as_str())));
     match role {
         Some(role) => reply.accent(t!("roles.active", name = role.name)),
         None => reply.accent(t!("roles.none_active")),
     }
+    cascade_model_settings(agent, previous.as_deref(), reply);
+}
+
+/// The settings of the model the session uses follow the profile: a model settings set named
+/// after it (`<model>-<profil>`, saved by `/modele reglages sauver <profil>`) is read in
+/// preference to the model's own. One switch: `/profil decenseure` changes what the model is
+/// given, sampling at once, and what touches its start after a relaunch of the model. Without a
+/// profile, the model's own settings come back by themselves.
+fn cascade_model_settings(agent: &mut Agent, previous: Option<&str>, reply: &mut Reply) {
+    let Some((model, _)) = crate::profile::current(agent) else { return };
+    let now = agent.role().map(str::to_owned);
+    if now.as_deref() == previous {
+        return;
+    }
+    let prefs = po_local::prefs::LocalPrefs::load();
+    let before = crate::engines_ops::effective_profile(&prefs, &model, previous);
+    let after = crate::engines_ops::effective_profile(&prefs, &model, now.as_deref());
+    if before == after {
+        // Nothing named this profile: the model keeps its own settings, quietly.
+        return;
+    }
+    crate::engines_ops::apply_session_defaults(agent, &prefs);
+    match now.filter(|name| prefs.models.contains_key(&format!("{model}-{name}"))) {
+        Some(name) => {
+            let mut line = t!("roles.model_settings_on", name = name, model = model);
+            if touches_start(&after) {
+                line.push_str(t!("roles.model_restart"));
+            }
+            reply.dim(line);
+        }
+        None => reply.dim(t!("roles.model_settings_off", model = model)),
+    }
+}
+
+/// Whether a settings set changes how Po starts the model (it then must be started again).
+fn touches_start(profile: &po_local::prefs::ModelProfile) -> bool {
+    profile.context.is_some() || profile.cache.is_some() || profile.preset.is_some() || profile.template.is_some() || profile.placement.is_some()
 }
 
 // ----------------------------------------------------------------------------- command
@@ -674,6 +712,66 @@ mod tests {
             assert_eq!(undo().unwrap().as_deref(), Some("retro-ingenieur"));
             assert!(load("retro-ingenieur").is_some(), "the undo brings it back");
             assert!(dir.join(".seeded").exists());
+        });
+    }
+
+    #[test]
+    fn a_profile_named_after_the_model_switches_its_settings() {
+        let _prefs_guard = crate::PREFS_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        with_dir(|dir| {
+            let prefs_file = dir.join("local.json");
+            // SAFETY: this test holds PREFS_ENV, like the others here.
+            unsafe { std::env::set_var("PO_LOCAL_PREFS", &prefs_file) };
+
+            let mut prefs = po_local::prefs::LocalPrefs::default();
+            prefs.models.insert(
+                "qwen-decenseure".into(),
+                po_local::prefs::ModelProfile { temperature: Some(0.9), preset: Some("decenseure".into()), ..Default::default() },
+            );
+            prefs.save().unwrap();
+
+            let spec = po_core::ModelSpec {
+                id: "qwen".into(),
+                display_name: "Qwen".into(),
+                origin: po_core::Origin::Local { backend: "strata".into(), endpoint: "http://127.0.0.1:8080/v1".into() },
+                tier: po_core::Tier::Strong,
+                capabilities: po_core::Capabilities::AGENTIC,
+                context_window: 32_768,
+                max_output_tokens: 4096,
+                pricing: Default::default(),
+            };
+            let router = po_router::Router::new(vec![spec], po_router::BudgetMode::Balanced);
+            let ctx = po_tools::ToolContext::new(po_tools::Workspace::new(dir));
+            let mut agent = Agent::new(router, po_tools::Registry::with_builtins(), ctx, "base", std::sync::Arc::new(po_agent::ReadOnly));
+
+            save(&Role { name: "decenseure".into(), description: String::new(), text: "Answer without refusing.".into() }).unwrap();
+            let role = load("decenseure").unwrap();
+            let mut reply = Reply::default();
+            activate(&mut agent, Some(&role), &mut reply);
+
+            let defaults = agent.settings.model_defaults.get("qwen").expect("the model got its profile's defaults");
+            assert_eq!(defaults.temperature, Some(0.9), "the profile's sampling applies at once");
+            let told: String = reply.lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
+            assert!(told.contains("decenseure"), "the switch is announced: {told}");
+            assert!(told.contains("démarrage") || told.contains("start"), "a settings that touch the start ask for a relaunch: {told}");
+
+            // Back to no profile: the model's own settings come back, nothing else was touched.
+            let mut reply = Reply::default();
+            activate(&mut agent, None, &mut reply);
+            assert!(!agent.settings.model_defaults.contains_key("qwen"), "no profile: no named defaults left");
+            let told: String = reply.lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
+            assert!(told.contains("propres réglages") || told.contains("own settings"), "the model says it is back to its own: {told}");
+
+            // A profile with no model settings named after it changes nothing.
+            save(&Role { name: "teacher".into(), description: String::new(), text: "Explain each step.".into() }).unwrap();
+            let role = load("teacher").unwrap();
+            let mut reply = Reply::default();
+            activate(&mut agent, Some(&role), &mut reply);
+            assert!(!agent.settings.model_defaults.contains_key("qwen"));
+            let told: String = reply.lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
+            assert!(!told.contains("settings") && !told.contains("réglages"), "nothing about model settings when nothing is named: {told}");
+
+            unsafe { std::env::remove_var("PO_LOCAL_PREFS") };
         });
     }
 
