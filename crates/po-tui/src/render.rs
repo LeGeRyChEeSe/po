@@ -222,6 +222,20 @@ fn low_parts(lines: &[Line], all: &[(usize, usize)], live: bool) -> Vec<Part> {
             .take_while(|&i| Some(i) != last_work)
             .find(|&i| fam(i) == Family::Assistant)
             .filter(|&i| !(still_writing && i + 1 == all.len()));
+        // A turn that ended normally (its closing row is there) has said its last word: the last
+        // message with text is the answer, even if some work row landed after it (a reasoning
+        // header placed late, a delegation noted at the end). Without this the answer was merged
+        // into the folded work line and the turn ended on a single line with nothing to read.
+        let completed = (turn_start..turn_end).any(|i| fam(i) == Family::TurnEnd);
+        let answer = answer.or_else(|| {
+            completed
+                .then(|| {
+                    (turn_start..turn_end)
+                        .rev()
+                        .find(|&i| fam(i) == Family::Assistant && lines[all[i].0..all[i].1].iter().any(|l| !l.text.trim().is_empty()))
+                })
+                .flatten()
+        });
         for (i, &(start, end)) in all.iter().enumerate().take(turn_end).skip(turn_start) {
             let merged = Some(i) != answer
                 && (is_work(fam(i)) || matches!(fam(i), Family::Assistant | Family::Image));
@@ -1737,6 +1751,16 @@ mod tests {
         lines.push(Line::new(LineKind::Thinking, "the build passed, now the tests"));
         let rows = at(&lines);
         assert!(rows.len() == 1 && !rows[0].contains("now the tests") && rows[0].contains(" 3 "), "{rows:#?}");
+    }
+
+    #[test]
+    fn low_shows_the_answer_of_a_finished_turn_even_when_work_lands_after_it() {
+        let mut lines = a_chatty_turn();
+        // A reasoning header placed after the answer, before the closing row.
+        lines.insert(8, Line::new(LineKind::ThinkingSummary, "Thought · 1 s"));
+        let rows = rendered_at(&lines, Verbosity::Low, false, false);
+        assert!(rows.iter().any(|r| r.contains("Done: the map is cleaned.")), "the answer is shown: {rows:#?}");
+        assert!(!rows.iter().any(|r| r.contains("▸")), "no folded work line left: {rows:#?}");
     }
 
     #[test]
