@@ -1058,6 +1058,34 @@ impl SessionSettings {
 /// rather than wait.
 const MAX_VERIFICATION_ROUNDS: usize = 2;
 
+/// Tools that only read: several of them in one reply run together (see `Agent::run_tools`).
+fn reads_only(name: &str) -> bool {
+    matches!(name, "read" | "grep" | "glob" | "list" | "web_search" | "web_fetch")
+}
+
+/// A shell command that rewrites a file in place (`sed -i`, `perl -pi`): blind, a wrong pattern
+/// breaks lines nobody sees - twice in one session of 2026-11-29 ("Ma sed a abîmé une ligne non
+/// touchée"). `edit` checks the text it replaces.
+fn rewrites_in_place(command: &str) -> bool {
+    command.split(['\n', ';', '|', '&']).any(|segment| {
+        // The program is the first word that is not an assignment (`LANG=C sed -i ...`).
+        let mut words = segment.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-'));
+        let Some(program) = words.next() else { return false };
+        // Every option, wherever it stands (`sed -e 's/a/b/' -i f`).
+        let flags: Vec<&str> = words.filter(|f| f.starts_with('-')).collect();
+        match program.rsplit(['/', '\\']).next().unwrap_or(program) {
+            "sed" => flags.iter().any(|f| *f == "--in-place" || f.starts_with("--in-place=") || (!f.starts_with("--") && f.contains('i'))),
+            "perl" => flags.iter().any(|f| !f.starts_with("--") && f.contains('i')),
+            _ => false,
+        }
+    })
+}
+
+/// Sent instead of running a command that rewrites a file in place.
+const IN_PLACE_REFUSED: &str = "refused: this command rewrites a file in place (`sed -i`, `perl -pi`), blind - a wrong \
+pattern breaks lines unseen. Use `edit` (it checks the exact text it replaces; `all: true` for every occurrence), or \
+`write` for a whole new content.";
+
 /// A call still running this long after the user wrote goes on in the background (see
 /// `Agent::user_waiting`); a shorter one is waited for, as before.
 const DETACH_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -3217,7 +3245,32 @@ impl Agent {
 
         let mut outcomes = Vec::new();
         let mut tasks: Vec<(String, Value)> = Vec::new();
+        // Results of read-only calls run together ahead of their turn in the loop.
+        let mut prefetched: HashMap<String, ToolOutcome> = HashMap::new();
         for (index, (id, name, input)) in calls.iter().cloned().enumerate() {
+            // A run of calls that only read and need no approval: run together, in tasks of
+            // their own, instead of one after the other - several files or pages for the time of
+            // one. Only a run: a read after an edit in the same reply must see the edit.
+            if !prefetched.contains_key(&id) && self.runs_freely(&name, &input) {
+                let run: Vec<(String, String, Value)> =
+                    calls[index..].iter().take_while(|(_, n, i)| self.runs_freely(n, i)).cloned().collect();
+                if run.len() >= 2 {
+                    let guards: Vec<(String, AbortOnDrop)> = run
+                        .into_iter()
+                        .map(|(call_id, call_name, call_input)| {
+                            let (registry, ctx, task_id) = (self.registry.clone(), self.ctx.clone(), call_id.clone());
+                            let handle = tokio::spawn(async move { registry.dispatch(&task_id, &call_name, call_input, &ctx).await });
+                            (call_id, AbortOnDrop(Some(handle)))
+                        })
+                        .collect();
+                    for (call_id, mut guard) in guards {
+                        if let Some(handle) = guard.0.take() {
+                            let outcome = handle.await.unwrap_or_else(|err| ToolOutcome::error(&call_id, format!("the call stopped: {err}")));
+                            prefetched.insert(call_id, outcome);
+                        }
+                    }
+                }
+            }
             if input.get(po_core::tool::INVALID_ARGUMENTS).is_some() {
                 // A call the output limit cut is counted as that, not twice.
                 if !self.last_reply_cut {
@@ -3299,6 +3352,11 @@ impl Agent {
             };
 
             let summary = summarize_call(&name, &input);
+            if name == "bash" && rewrites_in_place(input.get("command").and_then(Value::as_str).unwrap_or("")) {
+                sink(AgentEvent::ToolDenied { name: name.clone(), summary });
+                outcomes.push(ToolOutcome::error(&id, IN_PLACE_REFUSED));
+                continue;
+            }
             if name == "bash"
                 && let Some(path) = reaches_refused_file(
                     input.get("command").and_then(Value::as_str).unwrap_or(""),
@@ -3395,7 +3453,9 @@ impl Agent {
             sink(AgentEvent::ToolStarted { name: name.clone(), summary });
             let edited = matches!(name.as_str(), "edit" | "write").then(|| input.get("path").and_then(Value::as_str).map(str::to_owned)).flatten();
             let read = (name == "read").then(|| input.get("path").and_then(Value::as_str).map(str::to_owned)).flatten();
-            let mut outcome = if detachable(&name) && opened.is_none() {
+            let mut outcome = if let Some(outcome) = prefetched.remove(&id) {
+                outcome
+            } else if detachable(&name) && opened.is_none() {
                 match self.dispatch_detachable(&id, &name, &summary_of_call, input).await {
                     Some(outcome) => outcome,
                     None => {
@@ -3453,6 +3513,13 @@ impl Agent {
             outcomes.push(outcome);
         }
         outcomes
+    }
+
+    /// A call that only reads and goes through without anyone asked: it may run beside others.
+    fn runs_freely(&self, name: &str, input: &Value) -> bool {
+        reads_only(name)
+            && input.get(po_core::tool::INVALID_ARGUMENTS).is_none()
+            && self.registry.get(name).is_some_and(|tool| matches!(tool.permission(input), Permission::Allow))
     }
 
     /// Runs a call that may take long, watching for a message of the user: past `DETACH_AFTER`
@@ -6758,6 +6825,69 @@ mod tests {
         assert!(note.contains("exact names: ") && note.contains("bash") && note.contains(DONE), "{note}");
         let stopped = po_i18n::t!("agent.notice.stopped_without_answer").to_owned();
         assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if *n == stopped)));
+    }
+
+    #[test]
+    fn a_command_that_rewrites_a_file_in_place_is_told_apart() {
+        for blind in [
+            "sed -i 's/a/b/' src/main.rs",
+            "cd app && sed -i.bak -e 's/x/y/' f.txt",
+            "sed -E -i 's/a/b/g' f",
+            "sed --in-place 's/a/b/' f",
+            "/usr/bin/sed -ni 's/a/b/p' f",
+            "perl -pi -e 's/a/b/' f.rs",
+            "LANG=C sed -e 's/a/b/' -i f",
+        ] {
+            assert!(rewrites_in_place(blind), "{blind}");
+        }
+        for fine in ["sed -n '10,20p' src/main.rs", "grep -n sed -i notes.txt", "sed 's/a/b/' f > g", "echo sed-i", "cargo build"] {
+            assert!(!rewrites_in_place(fine), "{fine}");
+        }
+    }
+
+    /// Reads of one reply run together: two commands of one second each... are not reads; two
+    /// `web_fetch` would need the network. Two `read` and a `grep` are timed by their results.
+    #[tokio::test]
+    async fn reads_of_one_reply_run_together_and_keep_their_order() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        std::fs::write(h._dir.path().join("a.txt"), "alpha").unwrap();
+        std::fs::write(h._dir.path().join("b.txt"), "beta").unwrap();
+        let mut reply = tool_call_reply("r1", "read", json!({"path": "a.txt"}));
+        for (id, name, input) in [("r2", "read", json!({"path": "b.txt"})), ("g1", "grep", json!({"pattern": "beta"}))] {
+            reply.message.content.push(ContentBlock::ToolUse { id: id.into(), name: name.into(), input });
+        }
+        let (cloud, seen) = ScriptedProvider::new("cloud", vec![reply, text_reply("lu")]);
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let seen = seen.lock().unwrap();
+        let results: Vec<(String, String)> = seen[1]
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { tool_use_id, content, .. } => Some((tool_use_id.clone(), content.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["r1", "r2", "g1"]);
+        assert!(results[0].1.contains("alpha") && results[1].1.contains("beta") && results[2].1.contains("b.txt"), "{results:?}");
+    }
+
+    #[tokio::test]
+    async fn sed_in_place_is_refused_with_the_way_to_edit() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        std::fs::write(h._dir.path().join("f.txt"), "a").unwrap();
+        let (cloud, seen) = ScriptedProvider::new(
+            "cloud",
+            vec![tool_call_reply("s", "bash", json!({"command": "sed -i 's/a/b/' f.txt"})), text_reply("ok")],
+        );
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        assert_eq!(std::fs::read_to_string(h._dir.path().join("f.txt")).unwrap(), "a", "nothing ran");
+        let seen = seen.lock().unwrap();
+        assert!(matches!(&seen[1].messages.last().unwrap().content[0], ContentBlock::ToolResult { content, is_error: true, .. } if content == IN_PLACE_REFUSED));
     }
 
     #[test]
