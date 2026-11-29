@@ -289,16 +289,29 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     },
                     navigationIcon = { IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
                     actions = {
-                        IconButton(onClick = { state.openHardware(screen.pc) }) {
-                            Icon(PoIcons.Hardware, stringResource(R.string.hardware_title), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        val agents = state.subagents.filter { it.id != LABS_VIEW }
+                        val jobs = status?.jobs.orEmpty()
+                        // The title opens the hardware too: its own icon only while the bar has room,
+                        // else the chips squeezed the title down to "…" (seen with four of them).
+                        if (status?.labsState == null && jobs.isEmpty() && agents.isEmpty()) {
+                            IconButton(onClick = { state.openHardware(screen.pc) }) {
+                                Icon(PoIcons.Hardware, stringResource(R.string.hardware_title), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         status?.labsState?.let { LabsChip(it) { labsOpen = true } }
-                        status?.jobs?.takeIf { it.isNotEmpty() }?.let { JobsChip(it) { jobsOpen = true } }
-                        val agents = state.subagents.filter { it.id != LABS_VIEW }
+                        // In the bar while one runs; the ended ones stay a tap away in the menu.
+                        if (jobs.any { it.state == "running" }) JobsChip(jobs) { jobsOpen = true }
                         if (agents.isNotEmpty()) SubagentsChip(agents) { agentsOpen = true }
                         if (status != null && status.contextWindow > 0u) ContextGauge(status.contextUsed.toLong(), status.contextWindow.toLong()) { contextOpen = true }
                         IconButton(onClick = { overflow = true }) { Icon(Icons.Default.MoreVert, null) }
                         DropdownMenu(overflow, { overflow = false }) {
+                        if (jobs.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.jobs_title)) },
+                                leadingIcon = { Icon(PoIcons.Terminal, null) },
+                                onClick = { overflow = false; jobsOpen = true }
+                            )
+                        }
                         if (readOnly) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.resume_here)) },
