@@ -141,6 +141,31 @@ pub fn strata_start_overrides(profile: &ModelProfile, game: bool) -> Result<stra
     Ok(overrides)
 }
 
+/// The reasoning level the session's model gets when the session sets none: the one its model
+/// settings send with each request, else the one the server Po started runs with (its config
+/// copy). Shown beside "server's setting", which alone said nothing of the level.
+pub fn inherited_effort(agent: &po_agent::Agent) -> Option<String> {
+    let model = agent.session_model()?;
+    if let Some(level) = agent.settings.model_defaults.get(&model.id).and_then(|d| d.reasoning_effort.clone()) {
+        return Some(level);
+    }
+    let po_core::Origin::Local { endpoint, .. } = &model.origin else { return None };
+    let port = crate::running::port_of(endpoint)?;
+    let entries = std::fs::read_dir(strata::work_dir().join(port.to_string())).ok()?;
+    entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).find_map(|e| {
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+        (config["model_name"].as_str() == Some(model.id.as_str())).then(|| config["reasoning_effort"].as_str().map(str::to_owned))?
+    })
+}
+
+/// "Server's setting", with the level it gives when known.
+pub fn server_setting_label(agent: &po_agent::Agent, label: &str) -> String {
+    match inherited_effort(agent) {
+        Some(level) => format!("{label} ({level})"),
+        None => label.to_owned(),
+    }
+}
+
 /// The sampling a session gets from a model's profile.
 pub fn session_defaults(profile: &ModelProfile) -> po_agent::ModelDefaults {
     po_agent::ModelDefaults {

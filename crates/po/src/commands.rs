@@ -792,7 +792,7 @@ fn effort(agent: &mut Agent, argument: Option<&str>, value: Option<&str>, reply:
         None => {
             reply.plain(t!(
                 "cmd.effort.state",
-                level = agent.settings.reasoning_effort.as_deref().unwrap_or(t!("cmd.server_setting"))
+                level = agent.settings.reasoning_effort.clone().unwrap_or_else(|| crate::engines_ops::server_setting_label(agent, t!("cmd.server_setting")))
             ));
             reply.dim(budget_state(agent));
         }

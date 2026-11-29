@@ -65,7 +65,8 @@ fn session(agent: &Agent) -> Tab {
         )
         .hint(po_i18n::t!("common.language.hint")),
     ];
-    let server = t!("cmd.panel.server");
+    let server = crate::engines_ops::server_setting_label(agent, t!("cmd.panel.server"));
+    let server = server.as_str();
     let effort = options(&[
         (server, "/reflexion defaut"),
         ("none", "/reflexion none"),

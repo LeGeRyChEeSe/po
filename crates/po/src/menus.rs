@@ -370,7 +370,8 @@ fn effort(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Option<
         Some(a) if a.starts_with("budget") => None,
         Some("defaut" | "défaut" | "default" | "auto" | "none" | "low" | "medium" | "high") => None,
         typed => {
-            let mut items = vec![Item::run(t!("menu.server_default"), format!("{cmd} {}", w("defaut", "default"))).current(level.is_none())];
+            let server = crate::engines_ops::server_setting_label(agent, t!("menu.server_default"));
+            let mut items = vec![Item::run(server, format!("{cmd} {}", w("defaut", "default"))).current(level.is_none())];
             for (value, label) in [("none", t!("menu.effort.none")), ("low", t!("menu.effort.low")), ("medium", t!("menu.effort.medium")), ("high", t!("menu.effort.high"))] {
                 items.push(Item::run(label, format!("{cmd} {value}")).detail(value).current(level.as_deref() == Some(value)));
             }
