@@ -1217,3 +1217,79 @@ en = "Unknown or incomplete Po Labs action: {action}"
 [tui.labs.remote_after_turn]
 fr = "Le tour en cours doit finir d'abord (pause ou arrêt sont possibles tout de suite)"
 en = "The turn in progress must end first (pause or stop work at once)"
+
+[tui.hold.line]
+fr = "{reason} : moteur arrêté exprès par un script depuis {minutes} min, relancé tout seul à la fin"
+en = "{reason}: engine stopped on purpose by a script for {minutes} min, started again by itself at the end"
+
+[tui.hold.button]
+fr = "Reprendre la main"
+en = "Take the hand back"
+
+[tui.hold.asked]
+fr = "reprise demandée : le script arrête son travail et rend le moteur… ({secs} s)"
+en = "hand back asked: the script stops its work and gives the engine back… ({secs} s)"
+
+[tui.hold.silent]
+fr = "le script ne répond pas depuis {secs} s"
+en = "the script has not answered for {secs} s"
+
+[tui.hold.force]
+fr = "Forcer la reprise"
+en = "Force it"
+
+[tui.jobs.title]
+fr = "Scripts en arrière-plan"
+en = "Background jobs"
+
+[tui.jobs.note]
+fr = "Lancés par Po, ils tournent détachés : ils survivent à la session et à un plantage de Po."
+en = "Started by Po, they run detached: they outlive the session and a crash of Po."
+
+[tui.jobs.none]
+fr = "aucun script en arrière-plan"
+en = "no background job"
+
+[tui.jobs.indicator]
+fr = "{n} script(s)"
+en = "{n} job(s)"
+
+[tui.jobs.running]
+fr = "en cours"
+en = "running"
+
+[tui.jobs.done]
+fr = "terminé"
+en = "done"
+
+[tui.jobs.failed]
+fr = "échec (code {code})"
+en = "failed (code {code})"
+
+[tui.jobs.ended]
+fr = "terminé (code inconnu)"
+en = "ended (code unknown)"
+
+[tui.jobs.stopped]
+fr = "arrêté"
+en = "stopped"
+
+[tui.jobs.output]
+fr = "Voir sa sortie"
+en = "See its output"
+
+[tui.jobs.stop]
+fr = "L'arrêter, avec ce qu'il a lancé"
+en = "Stop it, with what it started"
+
+[tui.jobs.no_output]
+fr = "(aucune sortie pour l'instant)"
+en = "(no output yet)"
+
+[tui.jobs.unknown]
+fr = "aucun script {id}"
+en = "no job {id}"
+
+[tui.jobs.stopped_toast]
+fr = "{label} arrêté"
+en = "{label} stopped"

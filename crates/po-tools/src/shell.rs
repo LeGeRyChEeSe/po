@@ -101,14 +101,20 @@ impl Tool for BashTool {
                  error are returned together. For building, testing, running programs, git, the \
                  machine's state and network APIs. Not for files, in the workspace or outside it: read \
                  them with `read`, search them with `grep` / `glob`, change them with `edit` / \
-                 `write` (never `sed -i` or a script that rewrites a file).",
+                 `write` (never `sed -i` or a script that rewrites a file). With `background`, \
+                 the command starts detached from Po and the call returns at once: it keeps running \
+                 after this turn, this session and even a crash of Po - for servers, watchdogs and \
+                 long jobs that must not stop with you; its output goes to a log, read or stopped \
+                 with `jobs`, and you are told when it ends.",
                 detected_shell().description
             ),
             json!({
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
-                    "timeout_seconds": {"type": "integer", "description": "120 by default, 600 at most"}
+                    "timeout_seconds": {"type": "integer", "description": "120 by default, 600 at most"},
+                    "background": {"type": "boolean", "description": "true: start it detached, as a job that outlives Po (see `jobs`)"},
+                    "description": {"type": "string", "description": "with `background`: what it is for, in a few words, shown in the user's list of jobs"}
                 },
                 "required": ["command"]
             }),
@@ -137,6 +143,27 @@ impl Tool for BashTool {
         }
         if let Some(reason) = forbidden_reason(command) {
             return ToolOutcome::error(id, format!("command refused - {reason}"));
+        }
+
+        // Detached: a job of its own, which nothing that ends Po ends.
+        if input.get("background").and_then(Value::as_bool).unwrap_or(false) {
+            let label = input.get("description").and_then(Value::as_str).unwrap_or("");
+            return match crate::jobs::start(command, ctx.workspace.root(), label, None) {
+                Ok(job) => {
+                    let log = crate::jobs::log_path(&job.id).map(|p| p.display().to_string()).unwrap_or_default();
+                    ToolOutcome::ok(
+                        id,
+                        format!(
+                            "Started in the background as job {} (pid {}), detached from Po: it keeps running after this turn, \
+                             this session or a crash of Po. Its output goes to {log}. Use `jobs` to read it or stop it; the \
+                             end of the job is reported to you.",
+                            job.id, job.pid
+                        ),
+                    )
+                    .with_display(po_i18n::t!("tools.bash.background", id = job.id, label = job.label))
+                }
+                Err(err) => ToolOutcome::error(id, format!("cannot start in the background: {err}")),
+            };
         }
 
         let timeout = input

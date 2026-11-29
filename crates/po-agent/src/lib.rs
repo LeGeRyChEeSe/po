@@ -124,6 +124,16 @@ fn changes_something(name: &str, input: &Value, workspace: &std::path::Path) -> 
     }
 }
 
+/// Two folders written differently (separators, case on Windows, a trailing slash) are the same.
+fn same_dir(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let s = s.trim().replace('\\', "/");
+        let s = s.trim_end_matches('/').to_owned();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
 /// Whether the user is due a word on the progress, after `steps` silent steps over `elapsed`.
 fn update_due(steps: usize, elapsed: std::time::Duration) -> bool {
     steps >= UPDATE_AFTER_STEPS || (steps >= 2 && elapsed.as_secs() >= UPDATE_AFTER_SECS)
@@ -220,6 +230,11 @@ pub enum AgentEvent {
     Retrying { model: String, attempt: usize, error: String },
     /// A model is set aside for the session, and the rest will go through another.
     ModelDisabled { model: String, reason: String },
+    /// The local engine of `model` was stopped on purpose by a script (`po hold`: a video
+    /// generation has the card); the call waits for it instead of failing.
+    ModelHeld { model: String, reason: String },
+    /// It is back after a pause of `minutes`; the call went again.
+    ModelBack { model: String, minutes: u64 },
     /// Information to display that is not a model response (compaction, fallback, quota).
     Notice(String),
     /// The context as the next request carries it, at each step of a turn: the gauge and its
@@ -2240,10 +2255,29 @@ impl Agent {
             background: self.background.iter().filter(|job| !job.handle.is_finished()).count(),
             failing: awareness::repeated_failures(&self.failures, self.turn_no),
             refused_files: self.refused_files.clone(),
+            jobs: self.job_lines(),
             hints: model.map(|m| senses.friction_hints(&m.id)).unwrap_or_default(),
             reminders: Vec::new(),
             away_minutes: None,
         })
+    }
+
+    /// The jobs of this project as the model is told of them: running, or how they ended.
+    fn job_lines(&self) -> Vec<String> {
+        let root = self.ctx.workspace.root().display().to_string();
+        po_tools::jobs::list()
+            .into_iter()
+            .filter(|(job, _)| same_dir(&job.cwd, &root))
+            .map(|(job, state)| {
+                let how = match state {
+                    po_tools::jobs::State::Running => "running".to_owned(),
+                    po_tools::jobs::State::Ended(Some(code)) => format!("ended, code {code}"),
+                    po_tools::jobs::State::Ended(None) => "ended".to_owned(),
+                    po_tools::jobs::State::Stopped => "stopped".to_owned(),
+                };
+                format!("job[{}]: {how} - {} (`jobs` to read its output)", job.id, job.label)
+            })
+            .collect()
     }
 
     /// What `/state` shows: the state as the model last read it, as it stands now, and what it
@@ -2290,6 +2324,7 @@ impl Agent {
         let now = awareness::SelfState {
             phone_connected: (interface != awareness::Interface::Headless).then(|| senses.phone_connected()),
             context_step: awareness::context_step(used, window).filter(|step| *step >= 90),
+            jobs: self.job_lines(),
             ..Default::default()
         };
         let mut told = Vec::new();
@@ -4528,11 +4563,7 @@ impl Agent {
                 match self.call(&current, sink).await {
                     Ok(response) => {
                         if let Some(since) = held {
-                            sink(AgentEvent::Notice(po_i18n::t!(
-                                "agent.notice.model_back",
-                                model = current.display_name,
-                                minutes = since.elapsed().as_secs().div_ceil(60)
-                            )));
+                            sink(AgentEvent::ModelBack { model: current.display_name.clone(), minutes: since.elapsed().as_secs().div_ceil(60) });
                         }
                         return Ok(response);
                     }
@@ -4542,7 +4573,7 @@ impl Agent {
                         let reason = self.hold_on(&current).unwrap_or_default();
                         if held.is_none() {
                             held = Some(std::time::Instant::now());
-                            sink(AgentEvent::Notice(po_i18n::t!("agent.notice.model_held", model = current.display_name, reason = reason)));
+                            sink(AgentEvent::ModelHeld { model: current.display_name.clone(), reason: reason.clone() });
                             self.push_turn_note(&format!(
                                 "[Po: the local engine of {} was stopped on purpose by a script ({reason}) and will be started again by it - \
                                  nothing to do about it, do not restart it yourself. This request went again once it was back.]",
@@ -6090,9 +6121,9 @@ mod tests {
         h.agent.turn("hi", &mut |e| h.events.push(e)).await.unwrap();
 
         assert!(h.events.contains(&AgentEvent::Text("back".into())));
-        let notices: Vec<&String> = h.events.iter().filter_map(|e| match e { AgentEvent::Notice(n) => Some(n), _ => None }).collect();
-        assert_eq!(notices.iter().filter(|n| n.contains("ComfyUI video")).count(), 1, "said once: {notices:?}");
-        assert!(notices.last().is_some_and(|n| n.contains("qwen")), "and that it is back: {notices:?}");
+        let held = h.events.iter().filter(|e| matches!(e, AgentEvent::ModelHeld { reason, .. } if reason == "ComfyUI video")).count();
+        assert_eq!(held, 1, "said once");
+        assert!(h.events.iter().any(|e| matches!(e, AgentEvent::ModelBack { .. })), "and that it is back");
         assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::ModelDisabled { .. })), "the model is not set aside");
         let told = h.agent.session.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("stopped on purpose by a script (ComfyUI video)")));
         assert!(told, "the model knows why its request went again");

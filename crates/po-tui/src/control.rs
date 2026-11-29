@@ -606,6 +606,8 @@ impl Mirror {
             A::Delegated { model, agent, task, background } => E::Delegated { agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background },
             A::ModelDisabled { model, reason } => E::Error { text: po_i18n::t!("tui.model.disabled", model = model, reason = reason) },
             A::Notice(text) => E::Notice { text: text.clone() },
+            A::ModelHeld { model, reason } => E::Notice { text: po_i18n::t!("agent.notice.model_held", model = model, reason = reason) },
+            A::ModelBack { model, minutes } => E::Notice { text: po_i18n::t!("agent.notice.model_back", model = model, minutes = minutes) },
             A::ContextWarning { message, .. } => {
                 let status = {
                     let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());

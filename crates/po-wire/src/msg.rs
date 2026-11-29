@@ -46,6 +46,11 @@ pub enum Input {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// An action on a job running in the background: "stop".
+    Job { action: String, id: String },
+    /// The hand back during a pause a script put on the local engine: asked of the script, or
+    /// forced once it let the patience run out.
+    TakeBack,
 }
 
 /// A command's choices, as the terminal's arrow menu offers them.

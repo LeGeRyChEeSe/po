@@ -338,6 +338,88 @@ fn alive(job: &Job) -> bool {
     }
 }
 
+/// How long it has run, or ran, in words a list reads at a glance: "45 s", "12 min", "3 h 05".
+pub fn age(job: &Job) -> String {
+    let secs = job.ended.unwrap_or_else(now).saturating_sub(job.started);
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        _ => format!("{} h {:02}", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// The `jobs` tool: what the model started with `bash` and `background`, as the user's list
+/// shows it - see it, read its output, stop it.
+pub struct JobsTool;
+
+#[async_trait::async_trait]
+impl crate::Tool for JobsTool {
+    fn name(&self) -> &str {
+        "jobs"
+    }
+
+    fn spec(&self) -> po_core::ToolSpec {
+        po_core::ToolSpec::new(
+            "jobs",
+            "The commands started with `bash` and `background`, which run detached from Po (they outlive the session \
+             and a crash of Po): `list` them with where each stands, read the end of one's `output`, or `stop` one \
+             with every process it started.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "output", "stop"]},
+                    "id": {"type": "string", "description": "the job, for `output` and `stop` (e.g. j3fa2)"},
+                    "lines": {"type": "integer", "description": "for `output`: how many last lines, 60 by default"}
+                },
+                "required": ["action"]
+            }),
+        )
+    }
+
+    fn permission(&self, input: &serde_json::Value) -> po_core::tool::Permission {
+        // Seeing them only reads; stopping one acts on the machine, as a command does (refused
+        // in plan mode, asked in builder mode).
+        match input.get("action").and_then(serde_json::Value::as_str) {
+            Some("stop") => po_core::tool::Permission::Ask,
+            _ => po_core::tool::Permission::Allow,
+        }
+    }
+
+    async fn run(&self, id: &str, input: serde_json::Value, ctx: &crate::ToolContext) -> po_core::ToolOutcome {
+        let action = input.get("action").and_then(serde_json::Value::as_str).unwrap_or("list");
+        let job_id = input.get("id").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_owned();
+        match action {
+            "list" => {
+                let jobs = list();
+                if jobs.is_empty() {
+                    return po_core::ToolOutcome::ok(id, "no job");
+                }
+                let lines: Vec<String> = jobs
+                    .iter()
+                    .map(|(job, state)| format!("{} · {} · {} · {} · in {}", job.id, state.word(), age(job), job.label, job.cwd))
+                    .collect();
+                po_core::ToolOutcome::ok(id, lines.join("\n"))
+            }
+            "output" if !job_id.is_empty() => {
+                let lines = input.get("lines").and_then(serde_json::Value::as_u64).unwrap_or(60).clamp(1, 2000) as usize;
+                match (get(&job_id), output(&job_id, lines)) {
+                    (Some(job), Some(text)) => {
+                        let head = format!("{} · {} · {}\n", job.id, state(&job).word(), age(&job));
+                        po_core::ToolOutcome::ok(id, ctx.clamp(&(head + if text.is_empty() { "(no output yet)" } else { &text })))
+                    }
+                    _ => po_core::ToolOutcome::error(id, format!("no job {job_id}: `list` shows them")),
+                }
+            }
+            "stop" if !job_id.is_empty() => match stop(&job_id) {
+                Ok(label) => po_core::ToolOutcome::ok(id, format!("{job_id} ({label}) stopped, with what it started")),
+                Err(err) => po_core::ToolOutcome::error(id, err),
+            },
+            "output" | "stop" => po_core::ToolOutcome::error(id, "give the job's `id` (`list` shows them)"),
+            other => po_core::ToolOutcome::error(id, format!("unknown action \"{other}\": list, output or stop")),
+        }
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
@@ -459,6 +541,33 @@ mod tests {
         assert_eq!(state(&get(&job.id).unwrap()), State::Stopped);
         assert!(stop(&job.id).is_err(), "stopped once");
         assert!(wait_for(|| !alive(&get(&job.id).unwrap())), "its process is gone");
+    }
+
+    /// The model's path: `bash` with `background` starts a job and returns at once; `jobs`
+    /// lists it, reads its output and stops it.
+    #[tokio::test]
+    // The lock only serialises the tests that point PO_JOBS_DIR elsewhere.
+    #[allow(clippy::await_holding_lock)]
+    async fn bash_in_the_background_starts_a_job_that_jobs_lists_reads_and_stops() {
+        use crate::Tool;
+        let (_guard, dir) = scratch();
+        let ctx = crate::ToolContext::new(crate::Workspace::new(dir.path()));
+        let started = crate::shell::BashTool
+            .run("b", serde_json::json!({"command": "echo watching; sleep 30", "background": true, "description": "a watchdog"}), &ctx)
+            .await;
+        assert!(!started.is_error, "{}", started.content);
+        let id = list().first().map(|(job, _)| job.id.clone()).expect("a job");
+        assert!(started.content.contains(&id) && started.content.contains("detached"), "{}", started.content);
+
+        let listed = JobsTool.run("l", serde_json::json!({"action": "list"}), &ctx).await;
+        assert!(listed.content.contains("running") && listed.content.contains("a watchdog"), "{}", listed.content);
+        assert!(wait_for(|| output(&id, 5).is_some_and(|o| o.contains("watching"))));
+        let read = JobsTool.run("o", serde_json::json!({"action": "output", "id": &id}), &ctx).await;
+        assert!(read.content.contains("watching"), "{}", read.content);
+        assert_eq!(JobsTool.permission(&serde_json::json!({"action": "stop", "id": &id})), po_core::tool::Permission::Ask);
+        let stopped = JobsTool.run("s", serde_json::json!({"action": "stop", "id": &id}), &ctx).await;
+        assert!(!stopped.is_error, "{}", stopped.content);
+        assert_eq!(state(&get(&id).unwrap()), State::Stopped);
     }
 
     #[test]

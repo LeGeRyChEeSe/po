@@ -273,6 +273,33 @@ pub struct StatusRec {
     pub goals: Vec<GoalRec>,
     /// Po Labs and its notebook (`None`: off in this session).
     pub labs_state: Option<LabsRec>,
+    /// The jobs Po started in the background (see `po_wire::JobRec`).
+    pub jobs: Vec<JobRec>,
+    /// A pause a script put on the local engine (see `po_wire::HoldRec`).
+    pub hold: Option<HoldRec>,
+}
+
+/// A job running detached from Po.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct JobRec {
+    pub id: String,
+    pub label: String,
+    /// "running", "done", "failed", "ended", "stopped".
+    pub state: String,
+    pub code: Option<i32>,
+    pub age: String,
+    pub command: String,
+    /// The last lines of its output.
+    pub tail: String,
+}
+
+/// The local engine stopped on purpose by a script, and where the hand back stands.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct HoldRec {
+    pub reason: String,
+    pub since_secs: u64,
+    pub take_back: bool,
+    pub may_force: bool,
 }
 
 /// Po Labs as the terminal shows it (see `po_wire::LabsState`).
@@ -561,6 +588,20 @@ impl SessionUpdate {
                 model_loaded: s.model_loaded,
                 goals: s.goals.iter().map(|g| GoalRec { text: g.text.clone(), state: g.state.clone() }).collect(),
                 labs_state: s.labs_state.as_ref().map(LabsRec::from),
+                jobs: s
+                    .jobs
+                    .iter()
+                    .map(|j| JobRec {
+                        id: j.id.clone(),
+                        label: j.label.clone(),
+                        state: j.state.clone(),
+                        code: j.code,
+                        age: j.age.clone(),
+                        command: j.command.clone(),
+                        tail: j.tail.clone(),
+                    })
+                    .collect(),
+                hold: s.hold.as_ref().map(|h| HoldRec { reason: h.reason.clone(), since_secs: h.since_secs, take_back: h.take_back, may_force: h.may_force }),
             },
             busy: c.busy,
             approval: c.approval.as_ref().map(|a| ApprovalRec { id: a.id, tool: a.tool.clone(), summary: a.summary.clone() }),
@@ -589,6 +630,10 @@ pub enum InputRec {
     Requeue { index: u32, text: String },
     /// An action on Po Labs (see `po_wire::Input::Labs`).
     Labs { action: String, id: Option<u32>, text: Option<String> },
+    /// An action on a job running in the background: "stop".
+    Job { action: String, id: String },
+    /// The hand back during a pause a script put on the local engine.
+    TakeBack,
 }
 
 impl From<InputRec> for po_wire::Input {
@@ -604,6 +649,8 @@ impl From<InputRec> for po_wire::Input {
             InputRec::Unqueue { index } => po_wire::Input::Unqueue { index },
             InputRec::Requeue { index, text } => po_wire::Input::Requeue { index, text },
             InputRec::Labs { action, id, text } => po_wire::Input::Labs { action, id, text },
+            InputRec::Job { action, id } => po_wire::Input::Job { action, id },
+            InputRec::TakeBack => po_wire::Input::TakeBack,
         }
     }
 }

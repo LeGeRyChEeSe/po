@@ -163,6 +163,7 @@ async fn run(args: &[String]) -> Result<(), String> {
         // A script takes the local engine's card for a while (a video generation), then gives it back.
         Some("hold" | "suspendre") => crate::background::hold(extra.as_deref()).await,
         Some("release" | "liberer" | "libérer") => crate::background::release(extra.as_deref()).await,
+        Some("hold-state") => crate::background::hold_state(),
         Some("sessions") => sessions(extra.as_deref()),
         Some("doctor") => doctor(forced, demo, assume_tty),
         Some("local") => {

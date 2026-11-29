@@ -529,6 +529,11 @@ impl Input {
     }
 
     /// Goes back down the history, until an empty input is reached.
+    /// Walking the history with the arrows.
+    pub fn browsing_history(&self) -> bool {
+        self.history_index.is_some()
+    }
+
     pub fn history_next(&mut self) {
         let Some(current) = self.history_index else {
             return;

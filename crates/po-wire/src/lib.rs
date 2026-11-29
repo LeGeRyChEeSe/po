@@ -307,6 +307,44 @@ pub struct Status {
     /// shows (`None`: Po Labs is off in this session).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labs_state: Option<LabsState>,
+    /// The jobs Po started in the background (they run detached, outlive the session): the
+    /// running ones first, then those that ended lately.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<JobRec>,
+    /// The local engine is stopped on purpose by a script (`po hold`) and the turn waits for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<HoldRec>,
+}
+
+/// A job running detached, as the terminal's list shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JobRec {
+    pub id: String,
+    pub label: String,
+    /// "running", "done", "failed", "ended", "stopped".
+    pub state: String,
+    /// Its exit code when known.
+    pub code: Option<i32>,
+    /// How long it has run, or ran ("12 min").
+    pub age: String,
+    /// The start of its command.
+    pub command: String,
+    /// The last lines of its output.
+    pub tail: String,
+}
+
+/// A pause a script put on the local engine, and where the hand back stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HoldRec {
+    pub reason: String,
+    /// Seconds since it began.
+    pub since_secs: u64,
+    /// The hand back was asked of the script.
+    pub take_back: bool,
+    /// The script did not answer in time: the hand back can be forced.
+    pub may_force: bool,
 }
 
 /// Po Labs as the terminal shows it: what it does, what it proposes, its notebook.

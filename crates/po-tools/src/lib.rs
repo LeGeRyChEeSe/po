@@ -103,6 +103,7 @@ impl Registry {
         registry.register(Arc::new(search::GlobTool));
         registry.register(Arc::new(search::GrepTool));
         registry.register(Arc::new(shell::BashTool));
+        registry.register(Arc::new(jobs::JobsTool));
         registry.register(Arc::new(web::WebSearchTool));
         registry.register(Arc::new(web::WebFetchTool));
         registry

@@ -204,6 +204,8 @@ pub struct App {
     behind: Option<ViewStash>,
     /// The notebook is open in the big card.
     pub labs_notebook_open: bool,
+    /// How far down the notebook is scrolled, in rows.
+    pub labs_notebook_scroll: usize,
     /// Asked by a shortcut, a touch, the timer or a command, done at the next free moment.
     pub labs_launch: bool,
     pub labs_back: bool,
@@ -260,6 +262,11 @@ pub struct App {
     pub labs_activity: Option<String>,
     /// Why Po Labs' last run alongside failed: the phone shows it as the terminal's error line.
     pub labs_failed: Option<String>,
+    /// The local engine is stopped on purpose by a script (`po hold`) and the turn waits for it:
+    /// shown above the input with a button to take the hand back.
+    pub model_hold: Option<ModelHold>,
+    /// A touch or the phone asked for the hand back: done by the loop, which has the host.
+    pub take_back_wanted: bool,
     /// Restart asked while Po Labs still works or the input is not empty: done once both are free.
     restart_noted: bool,
     /// Po Labs came back from working alongside: its session is to be saved.
@@ -603,11 +610,14 @@ impl App {
             labs_works: None,
             labs_activity: None,
             labs_failed: None,
+            model_hold: None,
+            take_back_wanted: false,
             restart_noted: false,
             labs_save: false,
             labs_front: false,
             behind: None,
             labs_notebook_open: false,
+            labs_notebook_scroll: 0,
             labs_launch: false,
             labs_back: false,
             last_activity: std::time::Instant::now(),
@@ -1314,6 +1324,16 @@ impl App {
                     .push(Line::new(LineKind::Error, po_i18n::t!("tui.model.disabled", model = model, reason = reason)));
             }
             AgentEvent::Notice(text) => self.note(text),
+            AgentEvent::ModelHeld { model, reason } => {
+                self.note(po_i18n::t!("agent.notice.model_held", model = model, reason = reason));
+                self.model_hold = Some(ModelHold { reason, since: std::time::Instant::now(), take_back: None });
+                publish_status(self);
+            }
+            AgentEvent::ModelBack { model, minutes } => {
+                self.note(po_i18n::t!("agent.notice.model_back", model = model, minutes = minutes));
+                self.model_hold = None;
+                publish_status(self);
+            }
             AgentEvent::Context { used, window, breakdown } => {
                 self.status.context = Some((used, window));
                 self.context_breakdown = Some(breakdown);
@@ -1419,6 +1439,10 @@ pub enum KeyAction {
     Escape,
     /// F3: dictate (start or finish).
     Dictate,
+    /// ↓ in an empty input: the list of the jobs running detached (as Claude Code's shells).
+    Jobs,
+    /// F4: the hand back during a pause a script put on the local engine.
+    TakeBack,
 }
 
 /// What a key does when the model picker is open.
@@ -1505,6 +1529,7 @@ pub fn map_key(key: KeyEvent, input: &mut Input, awaiting_approval: bool, busy: 
         (KeyCode::Char('r'), true) => KeyAction::StopServer,
         (KeyCode::F(1), _) => KeyAction::ToggleHelp,
         (KeyCode::F(3), _) => KeyAction::Dictate,
+        (KeyCode::F(4), _) => KeyAction::TakeBack,
         (KeyCode::PageUp, _) => KeyAction::ScrollUp,
         (KeyCode::PageDown, _) => KeyAction::ScrollDown,
         // Explicit new line. Shift+Enter is only distinguishable on Windows and with the Kitty
@@ -1579,6 +1604,8 @@ pub fn map_key(key: KeyEvent, input: &mut Input, awaiting_approval: bool, busy: 
             input.history_previous();
             KeyAction::None
         }
+        // Past the end of the history, as in Claude Code: the jobs running in the background.
+        (KeyCode::Down, _) if input.is_empty() && !input.browsing_history() => KeyAction::Jobs,
         (KeyCode::Down, _) => {
             input.history_next();
             KeyAction::None
@@ -1710,6 +1737,18 @@ pub trait Host {
 
     /// End of a turn: the host saves the conversation, so an abrupt stop does not lose it.
     fn after_turn(&mut self, _agent: &Agent) {}
+
+    /// During a pause a script put on the local engine (`po hold`), the user wants the hand
+    /// back: the script is asked to stop its work and give the engine back. What to tell them.
+    fn take_back(&mut self) -> String {
+        String::new()
+    }
+
+    /// The script did not give the engine back: the model is started again and the pause
+    /// lifted, whatever still runs on the card. What to tell the user.
+    fn force_back(&mut self) -> String {
+        String::new()
+    }
 
     /// The Po Labs session: an agent of its own, working in Po's source, built when first
     /// needed (resuming the one left paused, if any). `None` when Po's source is not here.
@@ -2036,6 +2075,125 @@ impl App {
         }
         book.review_ready().then(|| LabsAsk::Share(book.to_review().len()))
     }
+}
+
+/// A pause a script put on the local engine (`po hold`), as the session lives it.
+#[derive(Debug, Clone)]
+pub struct ModelHold {
+    pub reason: String,
+    pub since: std::time::Instant,
+    /// When the user asked for the hand back: the script stops its work and gives the engine
+    /// back; past [`TAKE_BACK_PATIENCE`] without it, Po offers to force.
+    pub take_back: Option<std::time::Instant>,
+}
+
+/// How long the script has to give the engine back before Po offers to force.
+pub const TAKE_BACK_PATIENCE: Duration = Duration::from_secs(60);
+
+impl ModelHold {
+    /// The script did not answer the request for the hand back in time.
+    pub fn may_force(&self) -> bool {
+        self.take_back.is_some_and(|at| at.elapsed() >= TAKE_BACK_PATIENCE)
+    }
+}
+
+/// The hand back during a pause: asked of the script first, forced once it let the patience
+/// run out. What to tell the user.
+fn take_back<H: Host + ?Sized>(app: &mut App, host: &mut H) {
+    let Some(hold) = app.model_hold.as_mut() else { return };
+    let said = if hold.may_force() {
+        host.force_back()
+    } else if hold.take_back.is_none() {
+        hold.take_back = Some(std::time::Instant::now());
+        host.take_back()
+    } else {
+        return;
+    };
+    if !said.is_empty() {
+        app.note(said);
+    }
+    publish_status(app);
+}
+
+/// How a job stands, in the user's words.
+fn job_state_label(state: po_tools::jobs::State) -> String {
+    match state {
+        po_tools::jobs::State::Running => po_i18n::t!("tui.jobs.running").to_owned(),
+        po_tools::jobs::State::Ended(Some(0)) => po_i18n::t!("tui.jobs.done").to_owned(),
+        po_tools::jobs::State::Ended(Some(code)) => po_i18n::t!("tui.jobs.failed", code = code),
+        po_tools::jobs::State::Ended(None) => po_i18n::t!("tui.jobs.ended").to_owned(),
+        po_tools::jobs::State::Stopped => po_i18n::t!("tui.jobs.stopped").to_owned(),
+    }
+}
+
+/// The jobs running detached, the running ones first: each opens its own menu.
+fn jobs_menu() -> menu::Menu {
+    let jobs = po_tools::jobs::list();
+    let items: Vec<menu::Item> = jobs
+        .iter()
+        .map(|(job, state)| {
+            let mark = if state.running() { "●" } else { "○" };
+            menu::Item::run(format!("{mark} {}", job.label), format!("/scripts {}", job.id))
+                .detail(format!("{} · {} · {}", job.id, job_state_label(*state), po_tools::jobs::age(job)))
+        })
+        .collect();
+    let note = if jobs.is_empty() { po_i18n::t!("tui.jobs.none") } else { po_i18n::t!("tui.jobs.note") };
+    menu::Menu::new(po_i18n::t!("tui.jobs.title"), items).note(note)
+}
+
+/// One job: its command, where it runs, and what can be done with it.
+fn job_menu(id: &str) -> Option<menu::Menu> {
+    let job = po_tools::jobs::get(id)?;
+    let state = po_tools::jobs::state(&job);
+    let mut items = vec![menu::Item::show(po_i18n::t!("tui.jobs.output"), format!("/scripts log {}", job.id))];
+    if state.running() {
+        items.push(menu::Item::run(po_i18n::t!("tui.jobs.stop"), format!("/scripts stop {}", job.id)).then("/scripts"));
+    }
+    let note = format!("{} · {} · {}
+$ {}
+{}", job.id, job_state_label(state), po_tools::jobs::age(&job), po_tools::jobs::short(&job.command, 120), job.cwd);
+    Some(menu::Menu::new(job.label.clone(), items).note(note).back("/scripts"))
+}
+
+/// ↓ in an empty input: the jobs, as Claude Code shows its shells - nothing when there is none.
+fn open_jobs(app: &mut App) {
+    if po_tools::jobs::list().is_empty() {
+        app.toast(po_i18n::t!("tui.jobs.none"));
+    } else {
+        app.menu = Some(jobs_menu());
+    }
+}
+
+/// `/scripts …`: the list, one job's menu, its output, stopping it.
+fn jobs_command(app: &mut App, argument: Option<&str>, id: Option<&str>) {
+    match (argument, id) {
+        (None, _) => app.menu = Some(jobs_menu()),
+        (Some("log" | "sortie"), Some(id)) => {
+            let Some(job) = po_tools::jobs::get(id) else {
+                app.toast(po_i18n::t!("tui.jobs.unknown", id = id));
+                return;
+            };
+            let state = po_tools::jobs::state(&job);
+            app.transcript.push(Line::new(LineKind::CardTitle, format!("{} · {} · {}", job.label, job.id, job_state_label(state))));
+            let text = po_tools::jobs::output(id, 40).unwrap_or_default();
+            let lines = if text.trim().is_empty() {
+                vec![CardLine::Dim(po_i18n::t!("tui.jobs.no_output").to_owned())]
+            } else {
+                text.lines().map(|l| CardLine::Plain(l.to_owned())).collect()
+            };
+            push_output(app, lines);
+            app.transcript.scroll_to_bottom();
+        }
+        (Some("stop" | "arreter" | "arrêter"), Some(id)) => match po_tools::jobs::stop(id) {
+            Ok(label) => app.toast(po_i18n::t!("tui.jobs.stopped_toast", label = label)),
+            Err(err) => app.toast(err),
+        },
+        (Some(id), _) => match job_menu(id) {
+            Some(menu) => app.menu = Some(menu),
+            None => app.toast(po_i18n::t!("tui.jobs.unknown", id = id)),
+        },
+    }
+    publish_status(app);
 }
 
 /// What the proposal above the input asks.
@@ -2733,6 +2891,10 @@ pub enum Hit {
     LabsReviewNext,
     /// Back from the Po Labs session to the user's session.
     LabsBack,
+    /// The button of the pause line: the hand back (asked of the script, then forced).
+    TakeBack,
+    /// The jobs indicator under the input: their list.
+    Jobs,
 }
 
 /// A link clicked: opened in the browser, its address shown (a terminal reached from another
@@ -2777,7 +2939,16 @@ fn on_mouse_at(app: &mut App, event: MouseEvent, max_scroll: usize, block: Optio
                     app.labs_launch = true;
                 } else {
                     app.labs_notebook_open = !app.labs_notebook_open;
+                    app.labs_notebook_scroll = 0;
                 }
+                return true;
+            }
+            Hit::TakeBack => {
+                app.take_back_wanted = true;
+                return true;
+            }
+            Hit::Jobs => {
+                open_jobs(app);
                 return true;
             }
             Hit::LabsYes => {
@@ -2882,6 +3053,15 @@ fn on_mouse_at(app: &mut App, event: MouseEvent, max_scroll: usize, block: Optio
             _ => {}
         }
     }
+    // The Po Labs notebook open: scrolling walks it.
+    if app.labs_notebook_open && app.labs_review.is_none() {
+        match event.kind {
+            MouseEventKind::ScrollUp => app.labs_notebook_scroll = app.labs_notebook_scroll.min(max_scroll).saturating_sub(3),
+            MouseEventKind::ScrollDown => app.labs_notebook_scroll = (app.labs_notebook_scroll + 3).min(max_scroll),
+            _ => return false,
+        }
+        return true;
+    }
     // Big card open: scrolling applies to the subagent's conversation.
     if app.monitor_open {
         let selected = app.monitor_selected;
@@ -2936,6 +3116,10 @@ fn tui_command(
     let command = words.next().unwrap_or("");
     let argument = words.next();
     match (command, argument) {
+        ("/scripts" | "/jobs", argument) => {
+            jobs_command(app, argument, words.next());
+            true
+        }
         ("/contributions", _) => {
             app.labs_review_request = true;
             true
@@ -3631,7 +3815,35 @@ pub fn publish_status(app: &App) {
             })
             .collect(),
         labs_state: labs_state(app),
+        jobs: jobs_state(),
+        hold: app.model_hold.as_ref().map(|h| po_wire::HoldRec {
+            reason: h.reason.clone(),
+            since_secs: h.since.elapsed().as_secs(),
+            take_back: h.take_back.is_some(),
+            may_force: h.may_force(),
+        }),
     });
+}
+
+/// The jobs as the phone lists them: those running, then those that ended lately, each with
+/// the end of its output.
+fn jobs_state() -> Vec<po_wire::JobRec> {
+    po_tools::jobs::list()
+        .into_iter()
+        .take(12)
+        .map(|(job, state)| po_wire::JobRec {
+            id: job.id.clone(),
+            label: job.label.clone(),
+            state: state.word().to_owned(),
+            code: match state {
+                po_tools::jobs::State::Ended(code) => code,
+                _ => None,
+            },
+            age: po_tools::jobs::age(&job),
+            command: po_tools::jobs::short(&job.command, 160),
+            tail: po_wire::clip(&po_tools::jobs::output(&job.id, 12).unwrap_or_default(), 1500),
+        })
+        .collect()
 }
 
 /// Po Labs as the terminal shows it, for the phone: what it does, what it proposes, its
@@ -3829,6 +4041,15 @@ fn remote_answer(app: &mut App, input: &po_wire::Input) -> (String, bool) {
             None => (po_i18n::t!("tui.control.queue_gone").to_owned(), true),
         },
         po_wire::Input::Pause => (po_i18n::t!("tui.control.nothing_running").to_owned(), false),
+        // A job running in the background, stopped from the phone as from the list (↓).
+        po_wire::Input::Job { action, id } if action == "stop" => {
+            let answer = match po_tools::jobs::stop(id) {
+                Ok(label) => (po_i18n::t!("tui.jobs.stopped_toast", label = label), false),
+                Err(err) => (err, true),
+            };
+            publish_status(app);
+            answer
+        }
         // During a turn: the notebook can change at once; the rest waits for the turn's end.
         po_wire::Input::Labs { action, id, text } => {
             let text = text.as_deref().map(str::trim).filter(|t| !t.is_empty());
@@ -4143,7 +4364,20 @@ fn control_read(app: &App, backend: &view::Backend, action: &control::Action) ->
 
 /// Keys of the big card: switch between subagents, scroll.
 fn card_key(app: &mut App, key: KeyEvent, max_scroll: usize, height: usize) -> bool {
-    if !app.monitor_open || key.kind == KeyEventKind::Release {
+    if key.kind == KeyEventKind::Release {
+        return false;
+    }
+    // The Po Labs notebook in the big card: the arrows and the page keys walk it.
+    if app.labs_notebook_open && !app.monitor_open && app.labs_review.is_none() {
+        let step = if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) { (height / 2).max(1) } else { 1 };
+        match key.code {
+            KeyCode::Up | KeyCode::PageUp => app.labs_notebook_scroll = app.labs_notebook_scroll.min(max_scroll).saturating_sub(step),
+            KeyCode::Down | KeyCode::PageDown => app.labs_notebook_scroll = (app.labs_notebook_scroll + step).min(max_scroll),
+            _ => return false,
+        }
+        return true;
+    }
+    if !app.monitor_open {
         return false;
     }
     let count = app.monitor.views.len();
@@ -4357,6 +4591,7 @@ async fn event_loop(
             } else if !front && app.labs_book.awaiting_verdict() {
                 // One change at a time: the one on trial waits for the user's verdict first.
                 app.labs_notebook_open = true;
+                app.labs_notebook_scroll = 0;
             } else if !front && app.labs_book.trial.is_none() && labs_start_draft(&mut app, agent, host, true) {
                 // A kept change has its contribution written before the next request.
             } else if !front && !app.labs_book.has_work() && !app.labs_book.to_review().is_empty() && !agent.is_paused() {
@@ -4660,6 +4895,10 @@ async fn event_loop(
                         app.labs_front_request = true;
                         app.labs_launch = true;
                         (po_i18n::t!("tui.labs.resumed").to_owned(), false)
+                    }
+                    control::Action::Input(po_wire::Input::TakeBack) => {
+                        take_back(&mut app, host);
+                        (po_i18n::t!("common.done").to_owned(), false)
                     }
                     control::Action::Input(input) => remote_answer(&mut app, &input),
                     control::Action::Menu(line) => (menu_json(keep_alive(host.command_menu(&line, agent)).await.as_ref()), false),
@@ -5021,6 +5260,8 @@ async fn event_loop(
                             }
                             KeyAction::CycleWorkMode => cycle_work_mode(&mut app),
                             KeyAction::Dictate => app.toggle_voice(),
+                            KeyAction::Jobs => open_jobs(&mut app),
+                            KeyAction::TakeBack => take_back(&mut app, host),
                             KeyAction::Escape => {
                                 if control::mirror().current_loading().is_some() || progress().is_some() {
                                     host.cancel_model();
@@ -5122,6 +5363,9 @@ async fn event_loop(
                             continue;
                         }
                         if on_mouse_at(&mut app, event, max, backend.block_at(event.column, event.row), backend.hit(event.column, event.row)) {
+                            if std::mem::take(&mut app.take_back_wanted) {
+                                take_back(&mut app, host);
+                            }
                             backend.draw(&app, terminal)?;
                         }
                     }
@@ -5241,9 +5485,16 @@ async fn run_turn(
 
     app.last_interrupted = interrupted;
     stop_running_tools(app);
+    // No turn waits for the engine any more: the pause line goes (the next call says it again).
+    let held = app.model_hold.take().is_some();
+    if held {
+        publish_status(app);
+    }
     if interrupted {
-        // Background subagents stop with the agent; those of the turn keep what they did.
-        let stopped = agent.cancel_background();
+        // Background subagents stop with the agent; those of the turn keep what they did. Not
+        // during a pause a script put on the engine: what runs in the background may be that
+        // very script, which must start the engine again.
+        let stopped = if held { 0 } else { agent.cancel_background() };
         match agent.keep_after_interruption(checkpoint) {
             po_agent::Interrupted::Resumable => {
                 // Paused rather than lost: ▶, the pause key or a message takes it up again.
@@ -5494,6 +5745,10 @@ async fn drive_turn(
                         publish_status(app);
                         (po_i18n::t!("tui.labs.resumed").to_owned(), false)
                     }
+                    control::Action::Input(po_wire::Input::TakeBack) => {
+                        take_back(app, host);
+                        (po_i18n::t!("common.done").to_owned(), false)
+                    }
                     control::Action::Input(input) => remote_answer(app, &input),
                     control::Action::Menu(line) => (menu_json(turn_menu(app, &line).as_ref()), false),
                     control::Action::Commands => (commands_json(app), false),
@@ -5538,6 +5793,9 @@ async fn drive_turn(
                         continue;
                     }
                     if on_mouse_at(app, *event, max, backend.block_at(event.column, event.row), backend.hit(event.column, event.row)) {
+                        if std::mem::take(&mut app.take_back_wanted) {
+                            take_back(app, host);
+                        }
                         backend.draw(app, terminal)?;
                     }
                 }
@@ -5668,6 +5926,8 @@ async fn drive_turn(
                         KeyAction::ToggleExpand => app.expanded = !app.expanded,
                         KeyAction::CycleWorkMode => cycle_work_mode(app),
                         KeyAction::Dictate => app.toggle_voice(),
+                        KeyAction::Jobs => open_jobs(app),
+                        KeyAction::TakeBack => take_back(app, host),
                         KeyAction::OpenSettings => {
                             app.panel = Some(settings::Panel::new(app.tabs_cache.clone()));
                         }
@@ -6530,6 +6790,42 @@ mod tests {
 
     fn mouse_event(kind: MouseEventKind, column: u16) -> MouseEvent {
         MouseEvent { kind, column, row: 5, modifiers: KeyModifiers::NONE }
+    }
+
+    /// ↓ past the history, in an empty input, lists the jobs (as Claude Code's shells); F4 is
+    /// the hand back during a pause of the local engine.
+    #[test]
+    fn down_in_an_empty_input_lists_the_jobs_and_f4_takes_the_hand_back() {
+        let mut input = Input::default();
+        assert_eq!(map_key(key(KeyCode::Down), &mut input, false, false), KeyAction::Jobs);
+        input.insert('x');
+        assert_eq!(map_key(key(KeyCode::Down), &mut input, false, false), KeyAction::None, "typing: not the list");
+        assert_eq!(map_key(key(KeyCode::F(4)), &mut input, false, true), KeyAction::TakeBack);
+    }
+
+    /// The hand back is asked of the script once; forced only after its patience ran out.
+    #[test]
+    fn the_hand_back_is_asked_first_and_forced_only_after_the_script_stayed_silent() {
+        let mut hold = ModelHold { reason: "video".into(), since: std::time::Instant::now(), take_back: None };
+        assert!(!hold.may_force());
+        hold.take_back = Some(std::time::Instant::now());
+        assert!(!hold.may_force(), "the script has its minute");
+        hold.take_back = std::time::Instant::now().checked_sub(TAKE_BACK_PATIENCE);
+        assert!(hold.may_force());
+    }
+
+    /// The Po Labs notebook in the big card scrolls with the wheel, within what it holds.
+    #[test]
+    fn the_po_labs_notebook_scrolls_within_its_bounds() {
+        let mut app = App::new();
+        app.labs_notebook_open = true;
+        assert!(on_mouse_at(&mut app, mouse_event(MouseEventKind::ScrollDown, 10), 5, None, Hit::None));
+        assert_eq!(app.labs_notebook_scroll, 3);
+        on_mouse_at(&mut app, mouse_event(MouseEventKind::ScrollDown, 10), 5, None, Hit::None);
+        assert_eq!(app.labs_notebook_scroll, 5, "no further than its end");
+        on_mouse_at(&mut app, mouse_event(MouseEventKind::ScrollUp, 10), 5, None, Hit::None);
+        assert_eq!(app.labs_notebook_scroll, 2);
+        assert_eq!(app.transcript.scroll(), 0, "the conversation behind does not move");
     }
 
     #[test]

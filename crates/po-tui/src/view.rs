@@ -57,6 +57,11 @@ pub struct Backend {
     /// The buttons of the contribution on review, and its page arrows.
     labs_contribs: Vec<(Rect, crate::labs::ContribAction)>,
     labs_review_nav: Option<(Rect, Rect)>,
+    /// How far the notebook in the big card scrolls, when it is open.
+    labs_max: Option<usize>,
+    /// The button of the pause line (the hand back), and the jobs indicator.
+    hold_button: Option<Rect>,
+    jobs_area: Option<Rect>,
     /// The rows of the open menu or catalog list, and the item each one shows.
     overlay_rows: Vec<(Rect, usize)>,
 }
@@ -91,6 +96,9 @@ impl Backend {
             labs_verdicts: Vec::new(),
             labs_contribs: Vec::new(),
             labs_review_nav: None,
+            labs_max: None,
+            hold_button: None,
+            jobs_area: None,
             overlay_rows: Vec::new(),
         })
     }
@@ -138,6 +146,12 @@ impl Backend {
         if inside(self.labs_close) {
             return crate::Hit::LabsBack;
         }
+        if inside(self.hold_button) {
+            return crate::Hit::TakeBack;
+        }
+        if inside(self.jobs_area) {
+            return crate::Hit::Jobs;
+        }
         if inside(self.labs_yes) {
             return crate::Hit::LabsYes;
         }
@@ -164,7 +178,7 @@ impl Backend {
 
     /// Maximum scroll of the big card, or of the conversation when it is closed.
     pub fn card_max_scroll(&self) -> Option<usize> {
-        self.card.as_ref().map(|c| c.max_scroll)
+        self.card.as_ref().map(|c| c.max_scroll).or(self.labs_max)
     }
 
     /// Expandable block displayed at this screen position, and the conversation row where it was
@@ -280,6 +294,9 @@ impl Backend {
         let mut labs_verdicts = Vec::new();
         let mut labs_contribs = Vec::new();
         let mut labs_review_nav = None;
+        let mut labs_max = None;
+        let mut hold_button = None;
+        let mut jobs_area = None;
         let mut overlay_rows = Vec::new();
         let mut deck_nav = None;
         let result: io::Result<()> = self
@@ -293,8 +310,10 @@ impl Backend {
                 // Messages waiting for the next safe point stay in sight, right above the input.
                 let waiting = (app.queued.len().min(3) as u16).min(area.height / 4);
                 // The Po Labs proposal: one row, two when the screen is narrow.
-                let proposal = app.labs_proposal().map(|ask| labs_proposal_lines(app, ask, area.width as usize, &colors));
-                let proposal_rows = proposal.as_ref().map_or(0, |(lines, _)| lines.len() as u16);
+                // A pause of the local engine takes the proposal's place: it is what the turn waits on.
+                let hold = app.model_hold.as_ref().map(|h| hold_lines(h, area.width as usize, &colors));
+                let proposal = app.labs_proposal().filter(|_| hold.is_none()).map(|ask| labs_proposal_lines(app, ask, area.width as usize, &colors));
+                let proposal_rows = hold.as_ref().map(|(lines, _)| lines.len() as u16).or(proposal.as_ref().map(|(lines, _)| lines.len() as u16)).unwrap_or(0);
                 let warning_rows = if app.context_warning.is_some() { 1 } else { 0 };
                 // Some air around the status line, as in Claude Code: stacked against the
                 // conversation and the input, the bottom of the screen read as one block
@@ -317,6 +336,11 @@ impl Backend {
                     .split(area);
                 if waiting > 0 {
                     frame.render_widget(queued_widget(app, chunks[2].width as usize, &colors, unicode), chunks[2]);
+                }
+                if let Some((lines, button)) = hold {
+                    let zone = chunks[3];
+                    hold_button = button.map(|(x, y, w)| Rect { x: zone.x + x, y: zone.y + y, width: w, height: 1 });
+                    frame.render_widget(Paragraph::new(lines), zone);
                 }
                 if let Some((lines, buttons)) = proposal {
                     let zone = chunks[3];
@@ -429,7 +453,8 @@ impl Backend {
                     labs_review_nav = nav;
                 } else if app.labs_notebook_open {
                     let zone = Rect { y: chunks[3].y + 1, height: chunks[1].y.saturating_sub(chunks[3].y + 1), ..area };
-                    let (close, verdicts, follow) = labs_notebook(frame, app, zone, rounded, &colors);
+                    let (close, verdicts, follow, max) = labs_notebook(frame, app, zone, rounded, &colors);
+                    labs_max = Some(max);
                     labs_close = Some(close);
                     labs_verdicts = verdicts;
                     if follow.is_some() {
@@ -452,6 +477,15 @@ impl Backend {
                 // The Po Labs indicator, discreet but always there: when off, it invites to try.
                 let labs = labs_indicator(app.labs, unicode >= UnicodeLevel::Bmp, &colors);
                 let labs_width = (labs.width() as u16).min(chunks[4].width.saturating_sub(button_width) / 3);
+                // The jobs running detached, when there are: ↓ (or a touch) lists them.
+                if let Some(jobs) = jobs_indicator(&colors) {
+                    let width = (jobs.width() as u16).min(chunks[4].width.saturating_sub(button_width + labs_width) / 3);
+                    if width > 0 {
+                        let spot = Rect { x: chunks[4].x + chunks[4].width - button_width - labs_width - width, width, ..chunks[4] };
+                        frame.render_widget(Paragraph::new(jobs), spot);
+                        jobs_area = Some(spot);
+                    }
+                }
                 let labs_rect = Rect {
                     x: chunks[4].x + chunks[4].width - button_width - labs_width,
                     width: labs_width,
@@ -459,7 +493,8 @@ impl Backend {
                 };
                 frame.render_widget(Paragraph::new(labs), labs_rect);
                 labs_area = Some(labs_rect);
-                let info = Rect { width: chunks[4].width - button_width - labs_width, ..chunks[4] };
+                let jobs_width = jobs_area.map_or(0, |r: Rect| r.width);
+                let info = Rect { width: chunks[4].width - button_width - labs_width - jobs_width, ..chunks[4] };
                 frame.render_widget(meta_widget(app, info.width as usize, &colors, unicode >= UnicodeLevel::Bmp), info);
                 if let Some(button) = button {
                     let area = Rect { x: info.x + info.width, width: button_width, ..chunks[4] };
@@ -709,6 +744,9 @@ impl Backend {
         self.labs_contribs = labs_contribs;
         self.overlay_rows = overlay_rows;
         self.labs_review_nav = labs_review_nav;
+        self.labs_max = labs_max;
+        self.hold_button = hold_button;
+        self.jobs_area = jobs_area;
         self.deck_nav = deck_nav;
         result
     }
@@ -944,6 +982,55 @@ fn segment_spans(
 /// The proposal above the input, and where its two buttons are: `(x, row, width)` each.
 type ButtonSpot = (u16, u16, u16);
 
+/// The pause a script put on the local engine, above the input: why, since when, and its
+/// button - the hand back, asked of the script; forced once it let the patience run out.
+fn hold_lines(hold: &crate::ModelHold, width: usize, colors: &Palette) -> (Vec<TuiLine<'static>>, Option<ButtonSpot>) {
+    let dim = colors.style(Color::DarkGray, true);
+    let amber = colors.style(Color::Yellow, false);
+    let (text, button) = match hold.take_back {
+        None => (
+            po_i18n::t!("tui.hold.line", reason = hold.reason, minutes = hold.since.elapsed().as_secs() / 60),
+            Some((po_i18n::t!("tui.hold.button").to_owned(), colors.style(Color::Green, false).add_modifier(Modifier::BOLD))),
+        ),
+        Some(at) if !hold.may_force() => (po_i18n::t!("tui.hold.asked", secs = at.elapsed().as_secs()), None),
+        Some(at) => (
+            po_i18n::t!("tui.hold.silent", secs = at.elapsed().as_secs()),
+            Some((po_i18n::t!("tui.hold.force").to_owned(), colors.style(Color::Red, false).add_modifier(Modifier::BOLD))),
+        ),
+    };
+    let head = format!("  ⏸ {text}");
+    let head_width = display_width(&head, UnicodeLevel::Full);
+    let Some((label, style)) = button else {
+        return (vec![TuiLine::from(crate::render::clip(vec![Span::styled(head, amber)], width, UnicodeLevel::Full))], None);
+    };
+    let label = format!("[F4 {label}]");
+    let label_width = label.chars().count() as u16;
+    if head_width + 2 + label_width as usize <= width {
+        let x = (head_width + 2) as u16;
+        let line = TuiLine::from(vec![Span::styled(head, amber), Span::raw("  "), Span::styled(label, style)]);
+        return (vec![line], Some((x, 0, label_width)));
+    }
+    let first = TuiLine::from(crate::render::clip(vec![Span::styled(head, amber)], width, UnicodeLevel::Full));
+    let second = TuiLine::from(vec![Span::raw("    "), Span::styled(label, style), Span::styled("", dim)]);
+    (vec![first, second], Some((4, 1, label_width)))
+}
+
+/// The jobs indicator under the input: how many run detached, `None` when none does. Counted
+/// at most every two seconds: the records are files, and frames come often.
+fn jobs_indicator(colors: &Palette) -> Option<TuiLine<'static>> {
+    static SEEN: std::sync::Mutex<Option<(std::time::Instant, usize)>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let count = match *seen {
+        Some((at, count)) if at.elapsed() < std::time::Duration::from_secs(2) => count,
+        _ => {
+            let count = po_tools::jobs::running();
+            *seen = Some((std::time::Instant::now(), count));
+            count
+        }
+    };
+    (count > 0).then(|| TuiLine::from(Span::styled(format!(" {} ↓ ", po_i18n::t!("tui.jobs.indicator", n = count)), colors.style(Color::Cyan, false))))
+}
+
 fn labs_proposal_lines(app: &App, ask: crate::LabsAsk, width: usize, colors: &Palette) -> (Vec<TuiLine<'static>>, (ButtonSpot, ButtonSpot)) {
     let dim = colors.style(Color::DarkGray, true);
     let mut head = vec![Span::raw("  ")];
@@ -1056,7 +1143,7 @@ fn labs_notebook(
     zone: Rect,
     rounded: bool,
     colors: &Palette,
-) -> (Rect, Vec<(Rect, crate::labs::Verdict)>, Option<Rect>) {
+) -> (Rect, Vec<(Rect, crate::labs::Verdict)>, Option<Rect>, usize) {
     let buf = frame.buffer_mut();
     Clear.render(zone, buf);
     let mut title = vec![Span::raw(" ")];
@@ -1165,16 +1252,29 @@ fn labs_notebook(
     };
     lines.push(TuiLine::from(Span::styled(hint, dim)));
     let text = Rect { x: body.x + 1, width: body.width.saturating_sub(1), ..body };
-    Paragraph::new(lines).render(text, buf);
+    // Longer than the card: it scrolls (wheel, finger, PgUp/PgDn), the rest announced by an
+    // arrow on the frame - the requests below the fold were out of reach (reported).
+    let max = lines.len().saturating_sub(text.height as usize);
+    let offset = app.labs_notebook_scroll.min(max);
+    Paragraph::new(lines).scroll((offset as u16, 0)).render(text, buf);
+    let shown = |row: usize| row >= offset && row - offset < text.height as usize;
     let buttons = buttons
         .into_iter()
-        .filter(|(row, ..)| (*row as u16) < text.height)
-        .map(|(row, x, w, verdict)| (Rect { x: text.x + x as u16, y: text.y + row as u16, width: w as u16, height: 1 }, verdict))
+        .filter(|(row, ..)| shown(*row))
+        .map(|(row, x, w, verdict)| (Rect { x: text.x + x as u16, y: text.y + (row - offset) as u16, width: w as u16, height: 1 }, verdict))
         .collect();
-    let follow = follow.filter(|_| text.height > 0).map(|(x, w)| Rect { x: text.x + x as u16, y: text.y, width: w as u16, height: 1 });
+    let follow = follow.filter(|_| shown(0)).map(|(x, w)| Rect { x: text.x + x as u16, y: text.y, width: w as u16, height: 1 });
+    let arrow = colors.style(Color::Yellow, false).add_modifier(Modifier::BOLD);
+    if offset > 0 && zone.width > 12 {
+        Paragraph::new(Span::styled(" ▲ ", arrow)).render(Rect { x: zone.x + zone.width - 9, y: zone.y, width: 3, height: 1 }, buf);
+    }
+    if offset < max && zone.width > 12 && zone.height > 1 {
+        Paragraph::new(Span::styled(format!(" ▼ {} ", max - offset), arrow))
+            .render(Rect { x: zone.x + zone.width.saturating_sub(12), y: zone.y + zone.height - 1, width: 10, height: 1 }, buf);
+    }
     let close = Rect { x: zone.x + zone.width.saturating_sub(5), y: zone.y, width: 3, height: 1 };
     Paragraph::new(Span::styled(" ✕ ", colors.style(Color::Yellow, false))).render(close, buf);
-    (close, buttons, follow)
+    (close, buttons, follow, max)
 }
 
 /// Buttons and arrows of the review card.

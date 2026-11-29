@@ -771,3 +771,19 @@ en = "No model to start again (none ran at `po hold`): `po release <model>` star
 [chat.hold.released]
 fr = "Pause levée : les sessions Po reprennent."
 en = "Pause lifted: Po sessions go on."
+
+[chat.hold.take_back_hint]
+fr = "Si l'utilisateur reprend la main, `po hold-state` répond `take-back` : arrêter le travail, rendre la mémoire, puis `po release`."
+en = "If the user takes the hand back, `po hold-state` answers `take-back`: stop the work, give the memory back, then `po release`."
+
+[chat.hold.take_back_asked]
+fr = "Reprise demandée au script : il arrête son travail et rend le moteur. Sans réponse d'ici une minute, F4 force la reprise."
+en = "Hand back asked of the script: it stops its work and gives the engine back. Without an answer within a minute, F4 forces it."
+
+[chat.hold.take_back_none]
+fr = "Aucune pause en cours."
+en = "No pause in force."
+
+[chat.hold.forced]
+fr = "Reprise forcée : la pause est levée dès que le modèle a redémarré (le travail du script peut encore occuper la carte)."
+en = "Hand back forced: the pause lifts once the model has started again (the script's work may still hold the card)."

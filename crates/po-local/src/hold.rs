@@ -26,6 +26,10 @@ pub struct Hold {
     pub model: Option<String>,
     #[serde(default = "default_max")]
     pub max_secs: u64,
+    /// The user wants the hand back: the script that holds the engine stops its work, gives the
+    /// memory back and runs `po release` (`po hold-state` says `take-back`).
+    #[serde(default)]
+    pub take_back: bool,
 }
 
 fn default_max() -> u64 {
@@ -38,7 +42,7 @@ fn now() -> u64 {
 
 impl Hold {
     pub fn new(reason: impl Into<String>, port: u16, model: Option<String>) -> Self {
-        Self { reason: reason.into(), since: now(), port, model, max_secs: DEFAULT_MAX_SECS }
+        Self { reason: reason.into(), since: now(), port, model, max_secs: DEFAULT_MAX_SECS, take_back: false }
     }
 
     /// Past its time: forgotten as if lifted.
@@ -84,6 +88,14 @@ pub fn set(hold: &Hold) -> std::io::Result<()> {
     std::fs::write(path, serde_json::to_string_pretty(hold)?)
 }
 
+/// The user asks for the hand back: written in the pause, for the script to see. False when
+/// there is no pause in force.
+pub fn request_take_back() -> bool {
+    let Some(mut hold) = active() else { return false };
+    hold.take_back = true;
+    set(&hold).is_ok()
+}
+
 /// Lifts the pause, whatever it was. Returns the one that was in force.
 pub fn clear() -> Option<Hold> {
     let path = file_path()?;
@@ -123,6 +135,9 @@ mod tests {
         assert!(active().is_none());
         set(&Hold::new("ComfyUI video", 8080, Some("qwen".into()))).unwrap();
         assert_eq!(active_for("http://127.0.0.1:8080/v1").map(|h| h.reason), Some("ComfyUI video".into()));
+        assert!(!active().unwrap().take_back);
+        assert!(request_take_back());
+        assert!(active().unwrap().take_back, "the script sees the user wants the hand back");
         assert!(active_for("http://127.0.0.1:9090/v1").is_none());
         assert_eq!(clear().and_then(|h| h.model), Some("qwen".into()));
         assert!(active().is_none());

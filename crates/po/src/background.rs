@@ -233,6 +233,22 @@ pub async fn hold(reason: Option<&str>) -> Result<(), String> {
         Some(model) => println!("{}", po_i18n::t!("chat.hold.release_hint", model = model)),
         None => println!("{}", po_i18n::t!("chat.hold.release_hint_unknown")),
     }
+    println!("{}", po_i18n::t!("chat.hold.take_back_hint"));
+    Ok(())
+}
+
+/// `po hold-state`: one word for a script that holds the engine - `none`, `held`, or
+/// `take-back` when the user wants the hand back (stop the work, give the memory back, then
+/// `po release`).
+pub fn hold_state() -> Result<(), String> {
+    println!(
+        "{}",
+        match po_local::hold::active() {
+            None => "none",
+            Some(hold) if hold.take_back => "take-back",
+            Some(_) => "held",
+        }
+    );
     Ok(())
 }
 

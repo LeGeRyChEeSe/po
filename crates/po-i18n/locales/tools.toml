@@ -52,6 +52,10 @@ en = "{n} files for `{pattern}`"
 fr = "{n} correspondances"
 en = "{n} matches"
 
+[tools.bash.background]
+fr = "lancé en arrière-plan : {id} · {label}"
+en = "started in the background: {id} · {label}"
+
 [tools.bash.display]
 fr = "$ {command} - code {code} en {secs} s"
 en = "$ {command} - code {code} in {secs} s"

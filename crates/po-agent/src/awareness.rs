@@ -156,6 +156,10 @@ pub struct SelfState {
     pub background: usize,
     pub failing: Vec<(String, String)>,
     pub refused_files: Vec<String>,
+    /// The jobs started with `bash` and `background` in this project, one line each with its
+    /// stable key (`job[j3fa2]: ...`): the model sees one start and end, at the next turn or with
+    /// the next tool results.
+    pub jobs: Vec<String>,
     pub hints: Vec<String>,
     /// Set-aside questions due for a reminder this turn, with the turns since: an event, not a
     /// lasting fact, so never part of the diff.
@@ -198,6 +202,7 @@ impl SelfState {
             let shown: Vec<&str> = self.refused_files.iter().take(5).map(String::as_str).collect();
             lines.push(format!("refused files: {} (outside the workspace)", shown.join(", ")));
         }
+        lines.extend(self.jobs.iter().take(6).cloned());
         lines.extend(self.hints.iter().take(3).cloned());
         lines
     }

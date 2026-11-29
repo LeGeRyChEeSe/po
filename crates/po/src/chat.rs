@@ -1604,6 +1604,14 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
         AgentEvent::Notice(text) => {
             println!("{}  · {}{}", palette.dim, po_term::width::sanitize_line(&text), palette.reset);
         }
+        AgentEvent::ModelHeld { model, reason } => {
+            let text = po_i18n::t!("agent.notice.model_held", model = model, reason = reason);
+            println!("{}  ⏸ {}{}", palette.warn, po_term::width::sanitize_line(&text), palette.reset);
+        }
+        AgentEvent::ModelBack { model, minutes } => {
+            let text = po_i18n::t!("agent.notice.model_back", model = model, minutes = minutes);
+            println!("{}  ▶ {}{}", palette.accent, po_term::width::sanitize_line(&text), palette.reset);
+        }
         AgentEvent::ContextWarning { message, .. } => {
             println!("{}  ⚠ {}{}", palette.accent, po_term::width::sanitize_line(&message), palette.reset);
         }
@@ -1824,6 +1832,32 @@ impl po_tui::Host for PoHost {
         let a = &mut self.autosave;
         let mut id = a.id.clone();
         let _ = save_session(&a.store, agent, &a.workspace, a.mode, &mut id);
+    }
+
+    fn take_back(&mut self) -> String {
+        if po_local::hold::request_take_back() {
+            po_i18n::t!("chat.hold.take_back_asked").to_owned()
+        } else {
+            po_i18n::t!("chat.hold.take_back_none").to_owned()
+        }
+    }
+
+    fn force_back(&mut self) -> String {
+        // `po release`, on its own: it starts the model that ran and lifts the pause once it
+        // answers, so the turn waiting for it goes on by itself. Detached, its output kept out
+        // of the screen.
+        let Ok(exe) = std::env::current_exe() else { return String::new() };
+        let mut release = std::process::Command::new(exe);
+        release.arg("release").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            release.creation_flags(0x0800_0000 | 0x0000_0200);
+        }
+        match release.spawn() {
+            Ok(_) => po_i18n::t!("chat.hold.forced").to_owned(),
+            Err(err) => err.to_string(),
+        }
     }
 
     fn labs_agent(&mut self, main: &Agent) -> Option<Agent> {
