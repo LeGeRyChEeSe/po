@@ -1058,6 +1058,44 @@ impl SessionSettings {
 /// rather than wait.
 const MAX_VERIFICATION_ROUNDS: usize = 2;
 
+/// A call still running this long after the user wrote goes on in the background (see
+/// `Agent::user_waiting`); a shorter one is waited for, as before.
+const DETACH_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Tools whose call may take long and leaves nothing half done when it goes on alone: a command,
+/// a page read. An edit or a write is quick, and a file opened for it must close after it.
+fn detachable(name: &str) -> bool {
+    matches!(name, "bash" | "web_fetch" | "web_search")
+}
+
+/// Stands for a call that went on in the background, in the step's results.
+fn detached_result(seconds: u64) -> String {
+    format!(
+        "Still running, in the background (for {seconds} s so far): the user sent you a message meanwhile, \
+         right below. Answer it now. This call's result will be given to you as soon as it ends - do not run it again."
+    )
+}
+
+/// A call that went on in the background when the user wrote during it.
+struct DetachedCall {
+    id: String,
+    summary: String,
+    started: std::time::Instant,
+    handle: tokio::task::JoinHandle<ToolOutcome>,
+}
+
+/// Aborts a spawned call when the turn stops while waiting for it (Escape): dropping the call's
+/// future is what kills its process tree, as when it ran in place.
+struct AbortOnDrop(Option<tokio::task::JoinHandle<ToolOutcome>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
 /// Resumes granted when a response is cut off by the output limit. A local model that reasons at
 /// length can hit it before having written its answer; handing back that cut text as if it were
 /// complete would be worse than saying so.
@@ -1084,6 +1122,27 @@ fn done_tool_spec() -> ToolSpec {
 
 /// Sent after a reply with no tool call, outside plan mode: the next request requires a call.
 const END_NOTE: &str = "[Harness: your reply has no tool call, and a turn ends only through the `done` tool. If the task is finished, or you are waiting for the user, call `done` now, without repeating what you wrote. Otherwise make the next tool call now.]";
+
+/// The note sent after a reply without a call, naming the tools: forced to call without the
+/// list in view, the model wrote names of its own (`run`, `exec` for `bash`), which the server
+/// drops, and the turn went round on empty calls (2026-11-29, 45k tokens in). After a forced
+/// reply that still held no valid call, it says why.
+fn end_note(tools: &[ToolSpec], after_failed_call: bool) -> String {
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    let mut note = String::from(END_NOTE.trim_end_matches(']'));
+    if after_failed_call {
+        note.push_str(" Your last reply held no valid tool call: a call to a name that is not one of your tools is dropped.");
+    }
+    note.push_str(&format!(" Your tools, by their exact names: {}.]", names.join(", ")));
+    note
+}
+
+/// A reply's text that is only the markup of a call the server could not read (`<tool_call>
+/// </tool_call>`): not words for the user.
+fn is_call_debris(text: &str) -> bool {
+    let rest = text.replace("<tool_call>", "").replace("</tool_call>", "");
+    text.contains("<tool_call>") && rest.trim().is_empty()
+}
 
 /// Replies in a row without any call (the forced ones included) before the turn is stopped: a
 /// server that ignores `tool_choice` must not keep the turn going for ever. Not 1: a forced reply
@@ -1352,6 +1411,11 @@ pub struct Agent {
     pub title: Option<String>,
     /// Pause requested by the interface (settings changed during the turn), and the paused turn.
     pause: Arc<AtomicBool>,
+    /// The user wrote during the turn and the message waits for the next safe point: a long call
+    /// in progress goes on in the background so the model can answer (see `DETACH_AFTER`).
+    user_waiting: Arc<AtomicBool>,
+    /// Calls that went on in the background; their results join the next step's.
+    detached: Vec<DetachedCall>,
     paused: Option<TurnState>,
     /// The running subagents' conversations, step by step.
     progress: SubagentProgress,
@@ -1480,6 +1544,8 @@ impl Agent {
             monitor: None,
             title: None,
             pause: Arc::new(AtomicBool::new(false)),
+            user_waiting: Arc::new(AtomicBool::new(false)),
+            detached: Vec::new(),
             paused: None,
         }
     }
@@ -2008,6 +2074,7 @@ impl Agent {
     /// tool results, before the model thinks again. It joins the results message, so the model
     /// reads it right away instead of at the end of the whole turn.
     pub fn inject_user_message(&mut self, text: &str) {
+        self.user_waiting.store(false, Ordering::Relaxed);
         let block = ContentBlock::text(format!("{}\n\n{}", text.trim(), session::INJECTED_NOTE));
         match self.session.messages.last_mut() {
             Some(last) if last.role == po_core::Role::User => last.content.push(block),
@@ -2383,6 +2450,12 @@ impl Agent {
     /// tool results, before calling the model again.
     pub fn pause_handle(&self) -> Arc<AtomicBool> {
         self.pause.clone()
+    }
+
+    /// Set by the interface when the user sends a message during the turn, with the pause: a
+    /// long call in progress then goes on in the background instead of holding the message.
+    pub fn message_handle(&self) -> Arc<AtomicBool> {
+        self.user_waiting.clone()
     }
 
     /// Resumes a paused turn, where it stopped: the subagents paused with it go on first, from
@@ -2793,7 +2866,7 @@ impl Agent {
                     ContentBlock::Thinking { text, .. } if !text.is_empty() => {
                         sink(AgentEvent::Thinking(text.clone()))
                     }
-                    ContentBlock::Text { text } if !text.is_empty() => {
+                    ContentBlock::Text { text } if !text.is_empty() && !is_call_debris(text) => {
                         sink(AgentEvent::Text(text.clone()))
                     }
                     _ => {}
@@ -2806,7 +2879,7 @@ impl Agent {
                 sink(AgentEvent::CallStats(stats));
             }
 
-            self.force_call = false;
+            let forced = std::mem::replace(&mut self.force_call, false);
             let explicit_end = self.ends_explicitly();
             let wants_tools = response.wants_tools();
             let cut = response.stop_reason == StopReason::MaxTokens;
@@ -2840,6 +2913,9 @@ impl Agent {
             }
             let wants_tools = wants_tools && !done_alone;
             let mut final_text = response.message.visible_text();
+            if is_call_debris(&final_text) {
+                final_text.clear();
+            }
             if done_alone {
                 let (mut message, mut answer) = without_done(&response.message);
                 // Seen on Strata (2026-11-29): the reply written, then `done` carrying it again.
@@ -2857,7 +2933,7 @@ impl Agent {
                 }
                 if message.content.iter().any(|b| matches!(b, ContentBlock::Text { text } if !text.trim().is_empty())) {
                     self.session.push(message);
-                } else if self.session.messages.last().is_some_and(|m| m.role == po_core::Role::User && m.content.len() == 1 && matches!(&m.content[0], ContentBlock::Text { text } if text == END_NOTE)) {
+                } else if self.session.messages.last().is_some_and(|m| m.role == po_core::Role::User && m.content.len() == 1 && matches!(&m.content[0], ContentBlock::Text { text } if text.starts_with(END_NOTE.trim_end_matches(']')))) {
                     // A bare `done` answering the note: the turn ends on the words before it.
                     self.session.messages.pop();
                 } else {
@@ -2909,6 +2985,19 @@ impl Agent {
             // The model wants to hand control back while subagents are still working for it: we
             // wait for them, and it resumes with their results. Handing back control without
             // them would leave their work without a recipient.
+            // The same for a call gone on in the background: the turn does not end before its
+            // result, which the model may have to act on.
+            if !wants_tools && !self.detached.is_empty() {
+                sink(AgentEvent::Notice(po_i18n::t!("agent.notice.waiting_detached", n = self.detached.len())));
+                let text = self.wait_detached(sink).await;
+                self.session.push(Message::user(text));
+                // A message of the user ended the wait: it goes in at this safe point.
+                if self.pause.swap(false, Ordering::Relaxed) {
+                    self.paused = Some(TurnState { start: iteration + 1, usage: turn_usage, cost_before, verification_round, continuations, loops });
+                    return Ok(());
+                }
+                continue;
+            }
             if !wants_tools && !self.background.is_empty() {
                 sink(AgentEvent::Notice(match self.background.len() {
                     1 => po_i18n::t!("agent.notice.waiting_background_one").to_owned(),
@@ -2954,7 +3043,8 @@ impl Agent {
             } else if explicit_end {
                 bare_replies += 1;
                 if bare_replies < MAX_BARE_REPLIES {
-                    self.session.push(Message::user(END_NOTE));
+                    let tools = self.main_tools(&model);
+                    self.session.push(Message::user(end_note(&tools, forced)));
                     self.force_call = true;
                     continue;
                 }
@@ -3057,6 +3147,10 @@ impl Agent {
             // tools': the model receives them as early as possible, without an extra message.
             if self.background.iter().any(|job| job.handle.is_finished()) {
                 blocks.push(ContentBlock::text(self.collect_background(false, sink).await));
+            }
+            // Calls gone on in the background that ended meanwhile: handed in the same way.
+            if self.detached.iter().any(|call| call.handle.is_finished()) {
+                blocks.push(ContentBlock::text(self.collect_detached(false, sink).await));
             }
             // The phone coming or going, the context nearly full: told with the results, once.
             if let Some(note) = self.mid_turn_note(prompt, model.context_window) {
@@ -3297,10 +3391,28 @@ impl Agent {
                 Permission::Allow => {}
             }
 
+            let summary_of_call = summary.clone();
             sink(AgentEvent::ToolStarted { name: name.clone(), summary });
             let edited = matches!(name.as_str(), "edit" | "write").then(|| input.get("path").and_then(Value::as_str).map(str::to_owned)).flatten();
             let read = (name == "read").then(|| input.get("path").and_then(Value::as_str).map(str::to_owned)).flatten();
-            let mut outcome = self.registry.dispatch(&id, &name, input, &self.ctx).await;
+            let mut outcome = if detachable(&name) && opened.is_none() {
+                match self.dispatch_detachable(&id, &name, &summary_of_call, input).await {
+                    Some(outcome) => outcome,
+                    None => {
+                        // Gone on in the background: the model reads the user's message now.
+                        sink(AgentEvent::ToolFinished {
+                            name,
+                            summary: po_i18n::t!("agent.display.detached").to_owned(),
+                            is_error: false,
+                        });
+                        let seconds = self.detached.last().map(|c| c.started.elapsed().as_secs()).unwrap_or(0);
+                        outcomes.push(ToolOutcome::ok(&id, detached_result(seconds)));
+                        continue;
+                    }
+                }
+            } else {
+                self.registry.dispatch(&id, &name, input, &self.ctx).await
+            };
             if let Some(dir) = opened {
                 self.ctx.workspace.forbid_write(&dir);
                 self.outside_open = None;
@@ -3341,6 +3453,31 @@ impl Agent {
             outcomes.push(outcome);
         }
         outcomes
+    }
+
+    /// Runs a call that may take long, watching for a message of the user: past `DETACH_AFTER`
+    /// with one waiting, the call goes on in the background and `None` comes back. The call runs
+    /// in a task of its own either way, aborted if the turn stops while waiting for it.
+    async fn dispatch_detachable(&mut self, id: &str, name: &str, summary: &str, input: Value) -> Option<ToolOutcome> {
+        let (registry, ctx, call_id, call_name) = (self.registry.clone(), self.ctx.clone(), id.to_owned(), name.to_owned());
+        let started = std::time::Instant::now();
+        let mut guard = AbortOnDrop(Some(tokio::spawn(async move { registry.dispatch(&call_id, &call_name, input, &ctx).await })));
+        loop {
+            let handle = guard.0.as_mut()?;
+            tokio::select! {
+                joined = handle => {
+                    guard.0 = None;
+                    return Some(joined.unwrap_or_else(|err| ToolOutcome::error(id, format!("the call stopped: {err}"))));
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                    if self.user_waiting.load(Ordering::Relaxed) && started.elapsed() >= DETACH_AFTER {
+                        let handle = guard.0.take()?;
+                        self.detached.push(DetachedCall { id: id.to_owned(), summary: summary.to_owned(), started, handle });
+                        return None;
+                    }
+                }
+            }
+        }
     }
 
     /// Tools declared to the main agent. Subagents on the same server receive exactly the same
@@ -3936,7 +4073,58 @@ impl Agent {
         for job in self.background.drain(..) {
             job.handle.abort();
         }
+        // Calls gone on in the background stop with the turn: aborting drops their future, which
+        // kills their process tree.
+        for call in self.detached.drain(..) {
+            call.handle.abort();
+        }
         count
+    }
+
+    /// Waits for the calls gone on in the background, or for a message of the user, whichever
+    /// comes first: the user is never kept waiting behind a long command. What finished is
+    /// handed in, and what still runs is said.
+    async fn wait_detached(&mut self, sink: &mut (impl FnMut(AgentEvent) + Send)) -> String {
+        while !self.detached.iter().all(|call| call.handle.is_finished()) && !self.user_waiting.load(Ordering::Relaxed) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let mut text = self.collect_detached(false, sink).await;
+        if !self.detached.is_empty() {
+            let still: Vec<String> = self.detached.iter().map(|c| format!("`{}` (id {})", c.summary, c.id)).collect();
+            text.push_str(&format!(
+                "
+
+[Still running in the background: {}. The user sent you a message meanwhile: answer it; the results will come.]",
+                still.join(", ")
+            ));
+        }
+        text.trim().to_owned()
+    }
+
+    /// Results of the calls gone on in the background, all of them (`wait_all`) or those already
+    /// finished, as one text for the model; empty when there is none.
+    async fn collect_detached(&mut self, wait_all: bool, sink: &mut (impl FnMut(AgentEvent) + Send)) -> String {
+        let (done, running): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.detached).into_iter().partition(|call| wait_all || call.handle.is_finished());
+        self.detached = running;
+        let mut text = String::new();
+        for call in done {
+            let seconds = call.started.elapsed().as_secs();
+            let outcome = match call.handle.await {
+                Ok(outcome) => outcome,
+                Err(err) => ToolOutcome::error(&call.id, format!("the call stopped: {err}")),
+            };
+            sink(AgentEvent::Notice(po_i18n::t!("agent.notice.detached_done", call = call.summary, s = seconds)));
+            sink(AgentEvent::ToolOutput { output: tool_output(&outcome) });
+            text.push_str(&format!(
+                "[Result of the call that went on in the background (id {}, `{}`), {} after {seconds} s:]\n{}\n\n",
+                call.id,
+                call.summary,
+                if outcome.is_error { "failed" } else { "finished" },
+                outcome.content
+            ));
+        }
+        text.trim_end().to_owned()
     }
 
     /// Compaction requested by the user (`/compact`). Returns the estimated sizes before and
@@ -6565,9 +6753,104 @@ mod tests {
         // The turn ended on the last words, without the `done` nor the note left in the history.
         let last = h.agent.session.messages.last().unwrap();
         assert_eq!(last.visible_text(), "Le bloc est corrigé.");
-        assert!(!h.agent.session.messages.last().is_some_and(|m| m.visible_text() == END_NOTE));
+        assert!(!h.agent.session.messages.last().is_some_and(|m| m.visible_text().starts_with("[Harness")));
+        let note = seen[1].messages.last().unwrap().visible_text();
+        assert!(note.contains("exact names: ") && note.contains("bash") && note.contains(DONE), "{note}");
         let stopped = po_i18n::t!("agent.notice.stopped_without_answer").to_owned();
         assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if *n == stopped)));
+    }
+
+    #[test]
+    fn an_unread_call_left_as_text_is_not_words_for_the_user() {
+        assert!(is_call_debris("<tool_call>  </tool_call>"));
+        assert!(is_call_debris("<tool_call>\n</tool_call>\n"));
+        assert!(!is_call_debris("Je lance le build."));
+        assert!(!is_call_debris("<tool_call> exec ls </tool_call>"), "a call with something in it is left to the parsers");
+    }
+
+    #[test]
+    fn the_note_after_a_failed_forced_call_says_why() {
+        let tools = vec![ToolSpec::new("bash", "", json!({})), ToolSpec::new(DONE, "", json!({}))];
+        assert!(!end_note(&tools, false).contains("no valid tool call"));
+        let again = end_note(&tools, true);
+        assert!(again.contains("no valid tool call") && again.ends_with("bash, done.]"), "{again}");
+    }
+
+    /// Plays a script, and on its second request clears the "message waiting" flag, as the
+    /// interface does when it hands the message in at the safe point.
+    struct HandsIn {
+        replies: Mutex<Vec<CompletionResponse>>,
+        seen: Arc<Mutex<Vec<Completion>>>,
+        waiting: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Provider for HandsIn {
+        fn name(&self) -> &str {
+            "hands-in"
+        }
+        async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
+            if request.require_tool {
+                return Ok(auto_done());
+            }
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(request.clone());
+            if seen.len() == 2 {
+                self.waiting.store(false, Ordering::Relaxed);
+            }
+            Ok(self.replies.lock().unwrap().remove(0))
+        }
+    }
+
+    /// A message of the user during a long command: the command goes on in the background, the
+    /// model reads the message at once, and the command's result comes after.
+    #[tokio::test]
+    async fn a_long_call_goes_on_in_the_background_when_the_user_writes() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        h.agent.work_mode().set(WorkMode::Bypass);
+        let waiting = h.agent.message_handle();
+        waiting.store(true, Ordering::Relaxed);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        h.agent.attach(
+            "opus",
+            Arc::new(HandsIn {
+                replies: Mutex::new(vec![
+                    tool_call_reply("b1", "bash", json!({"command": "sleep 3; echo fini-en-fond"})),
+                    text_reply("Je réponds à ton message pendant que la commande tourne."),
+                    text_reply("La commande a fini."),
+                ]),
+                seen: Arc::clone(&seen),
+                waiting: waiting.clone(),
+            }),
+        );
+        let started = std::time::Instant::now();
+        h.agent.turn("lance-la", &mut |e| h.events.push(e)).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        let first = seen[1].messages.last().unwrap();
+        assert!(
+            matches!(&first.content[0], ContentBlock::ToolResult { content, .. } if content.starts_with("Still running")),
+            "the model reads the message without waiting for the command: {first:?}"
+        );
+        let later = seen[2].messages.last().unwrap().visible_text();
+        assert!(later.contains("went on in the background") && later.contains("fini-en-fond"), "{later}");
+        assert!(started.elapsed() >= std::time::Duration::from_secs(3), "the command was not cut short");
+        assert!(h.agent.detached.is_empty());
+    }
+
+    /// Without a message waiting, a call is waited for in place, as before.
+    #[tokio::test]
+    async fn without_a_message_a_call_is_waited_for() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        let (cloud, seen) = ScriptedProvider::new(
+            "cloud",
+            vec![tool_call_reply("b1", "bash", json!({"command": "sleep 2; echo sur-place"})), text_reply("ok")],
+        );
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let seen = seen.lock().unwrap();
+        let result = &seen[1].messages.last().unwrap().content[0];
+        assert!(matches!(result, ContentBlock::ToolResult { content, .. } if content.contains("sur-place")), "{result:?}");
     }
 
     #[tokio::test]

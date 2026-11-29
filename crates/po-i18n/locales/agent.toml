@@ -301,3 +301,15 @@ en = "review {round}/{rounds}: findings to address"
 [agent.review.failed]
 fr = "relecture impossible (le relecteur n'a pas répondu) : changements non relus"
 en = "review not possible (the reviewer did not answer): changes not reviewed"
+
+[agent.display.detached]
+fr = "continue en arrière-plan (message reçu)"
+en = "goes on in the background (message received)"
+
+[agent.notice.detached_done]
+fr = "terminé en arrière-plan après {s} s : {call}"
+en = "finished in the background after {s} s: {call}"
+
+[agent.notice.waiting_detached]
+fr = "attente de {n} appel(s) en arrière-plan avant de rendre la main"
+en = "waiting for {n} call(s) in the background before handing back"

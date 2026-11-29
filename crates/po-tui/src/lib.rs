@@ -4912,6 +4912,8 @@ async fn run_turn(
     // the session stays consistent.
     let checkpoint = agent.session.messages.len();
     let pause = agent.pause_handle();
+    let waiting = agent.message_handle();
+    waiting.store(false, std::sync::atomic::Ordering::Relaxed);
     let mut first = true;
     let (finished, interrupted) = loop {
         let mut sink = |event| {
@@ -4919,11 +4921,11 @@ async fn run_turn(
         };
         let (finished, interrupted) = if let Some(prompt) = prompt.filter(|_| first) {
             let turn = agent.turn(prompt, &mut sink);
-            drive_turn(app, host, turn, &mut rx, events, approvals, questions, monitor, control, voice, backend, terminal, &pause, mouse, labs_run)
+            drive_turn(app, host, turn, &mut rx, events, approvals, questions, monitor, control, voice, backend, terminal, &pause, &waiting, mouse, labs_run)
                 .await?
         } else {
             let turn = agent.resume(&mut sink);
-            drive_turn(app, host, turn, &mut rx, events, approvals, questions, monitor, control, voice, backend, terminal, &pause, mouse, labs_run)
+            drive_turn(app, host, turn, &mut rx, events, approvals, questions, monitor, control, voice, backend, terminal, &pause, &waiting, mouse, labs_run)
                 .await?
         };
         first = false;
@@ -5065,6 +5067,8 @@ async fn drive_turn(
     backend: &mut view::Backend,
     terminal: &Terminal,
     pause: &AtomicBool,
+    // A message of the user waits: a long call in progress goes on in the background.
+    waiting: &AtomicBool,
     mouse: &mut MouseCapture,
     labs_run: &mut Option<LabsRun>,
 ) -> std::io::Result<(Option<Result<(), po_agent::AgentError>>, bool)> {
@@ -5177,6 +5181,7 @@ async fn drive_turn(
                     control::Action::Prompt(text) => {
                         if !text.starts_with('!') {
                             pause.store(true, std::sync::atomic::Ordering::Relaxed);
+                            waiting.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                         app.toast(po_i18n::t!("tui.toast.queued", text = text));
                         app.queued.push_back(text);
@@ -5372,6 +5377,7 @@ async fn drive_turn(
                             // step in progress; a `!command` waits for the end of the turn.
                             if !text.starts_with('!') {
                                 pause.store(true, std::sync::atomic::Ordering::Relaxed);
+                                waiting.store(true, std::sync::atomic::Ordering::Relaxed);
                             }
                             app.queued.push_back(text);
                         }
