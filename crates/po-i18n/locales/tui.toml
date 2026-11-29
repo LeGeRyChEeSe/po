@@ -967,8 +967,8 @@ fr = "travaille en parallèle · {activity}"
 en = "working alongside · {activity}"
 
 [tui.labs.started_parallel]
-fr = "Po Labs travaille en parallèle, sur un emplacement à lui ; touchez sa carte pour le suivre"
-en = "Po Labs works alongside, on a slot of its own; tap its card to follow it"
+fr = "Po Labs travaille en parallèle, sur un emplacement à lui ; touchez Po Labs en haut pour le suivre"
+en = "Po Labs works alongside, on a slot of its own; tap Po Labs at the top to follow it"
 
 [tui.labs.pausing_parallel]
 fr = "Po Labs se met en pause après l'outil en cours…"
@@ -987,12 +987,24 @@ fr = "Po Labs a installé une nouvelle version : Po redémarrera dès que Po Lab
 en = "Po Labs installed a new version: Po restarts once Po Labs is done and the input is empty"
 
 [tui.labs.state_open]
-fr = "session ouverte · touchez pour y aller"
-en = "session open · tap to go there"
+fr = "session ouverte"
+en = "session open"
 
 [tui.labs.state_back]
 fr = "◀ touchez pour revenir à la session"
 en = "◀ tap to go back to the session"
+
+[tui.labs.pending_short]
+fr = "{n} en attente"
+en = "{n} waiting"
+
+[tui.labs.follow]
+fr = "suivre"
+en = "follow"
+
+[tui.labs.failed]
+fr = "Son dernier essai a échoué : {error}"
+en = "Its last run failed: {error}"
 
 [tui.labs.notebook]
 fr = "carnet de demandes"

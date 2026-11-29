@@ -283,6 +283,15 @@ impl Transcript {
         }
     }
 
+    /// Adds to the detail of the line at an absolute position, in place: a reasoning kept folded
+    /// grows under its header as it streams, without copying what came before.
+    pub fn append_detail_at(&mut self, position: usize, fragment: &str) {
+        let Some(index) = position.checked_sub(self.dropped) else { return };
+        if let Some(line) = self.lines.get_mut(index) {
+            line.detail.get_or_insert_with(String::new).push_str(fragment);
+        }
+    }
+
     /// Line at an absolute position, if it is still there.
     pub fn get(&self, position: usize) -> Option<&Line> {
         self.lines.get(position.checked_sub(self.dropped)?)

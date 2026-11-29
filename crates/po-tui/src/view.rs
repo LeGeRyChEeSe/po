@@ -288,7 +288,7 @@ impl Backend {
                 let area = frame.area();
                 // The input grows with its content, never taking more than a third of the screen.
                 let inner = area.width.saturating_sub(2).max(1) as usize;
-                let wanted = input_rows(app.input.text(), inner, unicode) as u16;
+                let wanted = input_layout(app.input.text(), app.input.cursor(), inner).0 as u16;
                 let input_height = wanted.clamp(1, (area.height / 3).max(1)) + 2;
                 // Messages waiting for the next safe point stay in sight, right above the input.
                 let waiting = (app.queued.len().min(3) as u16).min(area.height / 4);
@@ -359,11 +359,28 @@ impl Backend {
                     frame.render_widget(Paragraph::new(Span::styled(label, colors.style(Color::Yellow, false))), close);
                     labs_close = Some(close);
                 } else {
-                    frame.render_widget(title_widget(app, chunks[3].width as usize, &colors), chunks[3]);
+                    // Po Labs, when it has something to show, says where it stands in one line at
+                    // the right of the title row: a card of its own in the conversation's column
+                    // took up to half of the screen (reported). A touch opens its big card.
+                    let row = chunks[3];
+                    let labs = app.labs_card_shown().then(|| labs_top_line(app, (row.width / 2) as usize, &colors));
+                    let labs_width = labs.as_ref().map_or(0, |l| l.width() as u16);
+                    let title_len = app.title.as_ref().map_or(2, |t| t.chars().count()) as u16 + 4;
+                    // Centered on the row when there is room on both sides, else on what is left.
+                    let title_zone =
+                        if labs_width == 0 || title_len + 2 * labs_width <= row.width { row } else { Rect { width: row.width - labs_width, ..row } };
+                    frame.render_widget(title_widget(app, title_zone.width as usize, &colors), title_zone);
+                    if let Some(line) = labs {
+                        let spot = Rect { x: row.x + row.width - labs_width, width: labs_width, ..row };
+                        frame.render_widget(Paragraph::new(line), spot);
+                        labs_card = Some(spot);
+                    }
                 }
-                // As long as a subagent is visible, it has its column on the right: the conversation
-                // narrows instead of being covered (observed: the frame hid the text).
-                let (conversation, column) = split_for_monitor(app, chunks[0]);
+                // A running subagent's card lies over the conversation, at the top right: the
+                // conversation keeps its width, and what the card covers shows when scrolled
+                // (reported: a column of its own left an empty band under the card).
+                let conversation = chunks[0];
+                let column = monitor_column(app, conversation);
                 let (widget, max, keys) = transcript_widget(app, unicode, &colors, conversation);
                 max_scroll = max;
                 row_keys = keys;
@@ -401,9 +418,6 @@ impl Backend {
                     panel_entries = vec![(deck, app.front_card())];
                     deck_nav = nav;
                 }
-                if let Some(column) = column.filter(|_| app.labs_card_shown()) {
-                    labs_card = Some(labs_small_card(frame, app, column, rounded, &colors));
-                }
                 if app.monitor_open {
                     let zone = Rect { y: chunks[3].y + 1, height: chunks[1].y.saturating_sub(chunks[3].y + 1), ..area };
                     card = monitor_card(frame, app, zone, rounded, &colors, unicode);
@@ -415,9 +429,12 @@ impl Backend {
                     labs_review_nav = nav;
                 } else if app.labs_notebook_open {
                     let zone = Rect { y: chunks[3].y + 1, height: chunks[1].y.saturating_sub(chunks[3].y + 1), ..area };
-                    let (close, verdicts) = labs_notebook(frame, app, zone, rounded, &colors);
+                    let (close, verdicts, follow) = labs_notebook(frame, app, zone, rounded, &colors);
                     labs_close = Some(close);
                     labs_verdicts = verdicts;
+                    if follow.is_some() {
+                        labs_yes = follow;
+                    }
                 }
                 frame.render_widget(
                     status_widget(app, chunks[1].width as usize, &colors, unicode >= UnicodeLevel::Bmp),
@@ -425,7 +442,7 @@ impl Backend {
                 );
                 transcript_rows = chunks[0].height as usize;
                 frame.render_widget(
-                    input_widget(app, rounded, &colors, inner, (input_height - 2) as usize, unicode),
+                    input_widget(app, rounded, &colors, inner, (input_height - 2) as usize),
                     chunks[2],
                 );
                 // The "dictate" button takes the right of the information row, wide enough for a
@@ -697,9 +714,16 @@ impl Backend {
     }
 }
 
-/// Screen rows the input occupies, cursor included, wrapping of long lines included.
-fn input_rows(text: &str, width: usize, level: UnicodeLevel) -> usize {
-    text.split('\n').map(|line| (display_width(line, level) + 1).div_ceil(width).max(1)).sum()
+/// Screen rows the input occupies in `width` columns, its cursor mark included, and the rows up
+/// to the cursor's. Counted by the wrapping that draws it - by words: counted by characters, a
+/// word sent to the next row was not, the frame stayed a row short and hid the row being typed
+/// until enough words caught up (reported, reproduced: 34 times in 150 words).
+fn input_layout(text: &str, cursor: usize, width: usize) -> (usize, usize) {
+    let rows = |s: &str| Paragraph::new(ratatui::text::Text::raw(s)).wrap(Wrap { trim: false }).line_count(width.max(1) as u16).max(1);
+    let (before, after) = split_at_char(text, cursor);
+    // The word under the cursor wraps whole: its end decides the cursor's row too.
+    let word_end = after.find(|c: char| c.is_whitespace()).unwrap_or(after.len());
+    (rows(&format!("{before}▏{after}")), rows(&format!("{before}▏{}", &after[..word_end])))
 }
 
 /// Colors, reduced to what the terminal can display.
@@ -958,15 +982,11 @@ fn labs_proposal_lines(app: &App, ask: crate::LabsAsk, width: usize, colors: &Pa
     (vec![TuiLine::from(crate::render::clip(head, width, UnicodeLevel::Full)), second], (yes_spot, later_spot))
 }
 
-/// The Po Labs card, at the bottom of the right column (the subagents' cards take the top):
-/// its state and the first request, in a frame of its own colors. Returns where it is.
-fn labs_small_card(frame: &mut ratatui::Frame, app: &App, column: Rect, rounded: bool, colors: &Palette) -> Rect {
-    let inner = column.width.saturating_sub(4) as usize;
-    let dim = colors.style(Color::DarkGray, true);
+/// Where Po Labs stands, in a few words: the top row's line and the head of its big card.
+fn labs_state_text(app: &App) -> String {
     let pending = app.labs_book.pending();
     let paused = app.other_agent.as_ref().is_some_and(|a| a.is_paused()) && !app.labs_front;
-    let elsewhere = app.labs_elsewhere.as_ref();
-    let state = if let Some(other) = elsewhere {
+    if let Some(other) = app.labs_elsewhere.as_ref() {
         // Held by another session: shown greyed, without intruding.
         if other.activity.is_empty() {
             po_i18n::t!("tui.labs.state_elsewhere", project = other.project)
@@ -976,7 +996,8 @@ fn labs_small_card(frame: &mut ratatui::Frame, app: &App, column: Rect, rounded:
     } else if app.labs_front {
         po_i18n::t!("tui.labs.state_back").to_owned()
     } else if let Some(activity) = &app.labs_activity {
-        po_i18n::t!("tui.labs.state_parallel", activity = activity)
+        // No step yet: no dangling separator.
+        po_i18n::t!("tui.labs.state_parallel", activity = activity).trim_end_matches([' ', '·']).to_owned()
     } else if paused {
         po_i18n::t!("tui.labs.state_paused", key = crate::labs::shortcut("labs").label())
     } else if let Some(busy) = &app.labs_busy {
@@ -999,51 +1020,43 @@ fn labs_small_card(frame: &mut ratatui::Frame, app: &App, column: Rect, rounded:
         po_i18n::t!("tui.labs.state_share", n = app.labs_book.to_review().len())
     } else {
         po_i18n::t!("tui.labs.state_pending", n = pending.len())
-    };
-    let text_style = if elsewhere.is_some() { dim } else { colors.style(Color::Reset, false) };
-    let mut lines = vec![TuiLine::from(Span::styled(truncate(&state, inner, UnicodeLevel::Full).to_owned(), text_style))];
-    if !app.labs_front {
-        if let Some(trial) = &app.labs_book.trial {
-            lines.push(TuiLine::from(Span::styled(
-                truncate(&trial.summary, inner, UnicodeLevel::Full).to_owned(),
-                if elsewhere.is_some() { dim } else { colors.style(Color::Yellow, false) },
-            )));
-        }
-        for item in pending.iter().take(if app.labs_book.trial.is_some() { 1 } else { 2 }) {
-            lines.push(TuiLine::from(Span::styled(
-                truncate(&format!("#{} {}", item.id, item.summary), inner, UnicodeLevel::Full).to_owned(),
-                dim,
-            )));
-        }
     }
-    let height = (lines.len() as u16 + 2).min(column.height);
-    let rect = Rect { y: column.y + column.height - height, height, ..column };
-    let buf = frame.buffer_mut();
-    Clear.render(rect, buf);
-    let mut title = vec![Span::raw(" ")];
-    if elsewhere.is_some() {
-        title.push(Span::styled("Po Labs", dim));
+}
+
+/// Po Labs in the title row: its name, where it stands and, while it does something else, how
+/// many requests wait - at most `max` columns. A red dot when its last run alongside failed.
+fn labs_top_line(app: &App, max: usize, colors: &Palette) -> TuiLine<'static> {
+    let dim = colors.style(Color::DarkGray, true);
+    let elsewhere = app.labs_elsewhere.is_some();
+    let mut spans = Vec::new();
+    if app.labs_failed.is_some() && app.labs_activity.is_none() {
+        spans.push(Span::styled("● ", colors.style(Color::Red, false)));
+    }
+    if elsewhere {
+        spans.push(Span::styled("Po Labs", dim));
     } else {
-        title.extend(crate::render::wave("Po Labs", colors, true));
+        spans.extend(crate::render::wave("Po Labs", colors, true));
     }
-    title.push(Span::raw(" "));
-    let border = if elsewhere.is_some() { dim } else { colors.style(Color::Yellow, false) };
-    let block = card_block(TuiLine::from(title), border, rounded);
-    let body = block.inner(rect);
-    block.render(rect, buf);
-    Paragraph::new(lines).render(Rect { x: body.x + 1, width: body.width.saturating_sub(1), ..body }, buf);
-    rect
+    let mut state = labs_state_text(app);
+    let pending = app.labs_book.pending().len();
+    if pending > 0 && state != po_i18n::t!("tui.labs.state_pending", n = pending) {
+        state.push_str(&format!(" · {}", po_i18n::t!("tui.labs.pending_short", n = pending)));
+    }
+    let style = if app.labs_book.awaiting_verdict() && !elsewhere { colors.style(Color::Yellow, false) } else { dim };
+    spans.push(Span::styled(format!(" · {state} "), style));
+    TuiLine::from(crate::render::clip(spans, max, UnicodeLevel::Full))
 }
 
 /// The notebook in the big card: the change on trial with its verdict buttons, then the requests
-/// waiting for Po Labs, as the model wrote them. Returns where its cross and its buttons are.
+/// waiting for Po Labs, as the model wrote them, under where it stands. Returns where its cross,
+/// its verdict buttons and its button to follow its session are.
 fn labs_notebook(
     frame: &mut ratatui::Frame,
     app: &App,
     zone: Rect,
     rounded: bool,
     colors: &Palette,
-) -> (Rect, Vec<(Rect, crate::labs::Verdict)>) {
+) -> (Rect, Vec<(Rect, crate::labs::Verdict)>, Option<Rect>) {
     let buf = frame.buffer_mut();
     Clear.render(zone, buf);
     let mut title = vec![Span::raw(" ")];
@@ -1056,6 +1069,25 @@ fn labs_notebook(
     let dim = colors.style(Color::DarkGray, true);
     let mut lines = Vec::new();
     let mut buttons = Vec::new();
+    // Where it stands first, the card standing in for the small one of the title row; its
+    // session, open or working alongside, can be followed from here.
+    let mut state = vec![Span::styled(labs_state_text(app), colors.style(Color::Cyan, false))];
+    let mut follow = None;
+    if !app.labs_front && app.labs_elsewhere.is_none() && (app.other_agent.is_some() || app.labs_activity.is_some()) {
+        let label = format!("[{} {}]", crate::labs::shortcut("labs").label(), po_i18n::t!("tui.labs.follow"));
+        let x = display_width(&labs_state_text(app), UnicodeLevel::Full) + 2;
+        if x + label.chars().count() <= width {
+            follow = Some((x, label.chars().count()));
+            state.push(Span::raw("  "));
+            state.push(Span::styled(label, colors.style(Color::Green, false).add_modifier(Modifier::BOLD)));
+        }
+    }
+    lines.push(TuiLine::from(state));
+    if let Some(failed) = app.labs_failed.as_ref().filter(|_| app.labs_activity.is_none()) {
+        let error = vec![Span::styled(po_i18n::t!("tui.labs.failed", error = failed), colors.style(Color::Red, false))];
+        lines.extend(crate::render::wrap_spans(error, width).into_iter().map(TuiLine::from));
+    }
+    lines.push(TuiLine::from(""));
     if let Some(trial) = &app.labs_book.trial {
         let ids: Vec<String> = trial.ids.iter().map(|id| format!("#{id}")).collect();
         let heading = match trial.contribution {
@@ -1139,9 +1171,10 @@ fn labs_notebook(
         .filter(|(row, ..)| (*row as u16) < text.height)
         .map(|(row, x, w, verdict)| (Rect { x: text.x + x as u16, y: text.y + row as u16, width: w as u16, height: 1 }, verdict))
         .collect();
+    let follow = follow.filter(|_| text.height > 0).map(|(x, w)| Rect { x: text.x + x as u16, y: text.y, width: w as u16, height: 1 });
     let close = Rect { x: zone.x + zone.width.saturating_sub(5), y: zone.y, width: 3, height: 1 };
     Paragraph::new(Span::styled(" ✕ ", colors.style(Color::Yellow, false))).render(close, buf);
-    (close, buttons)
+    (close, buttons, follow)
 }
 
 /// Buttons and arrows of the review card.
@@ -1353,24 +1386,19 @@ pub fn card_color(index: usize) -> Color {
     CARD_COLORS[index % CARD_COLORS.len()]
 }
 
-/// Splits the conversation area when subagents are to be displayed: their column on the right
-/// (a bit less than half the width), the conversation on the left. On a screen too narrow for
-/// two readable columns, the deck takes a band at the top, covering nothing.
-fn split_for_monitor(app: &App, area: Rect) -> (Rect, Option<Rect>) {
-    // The Po Labs card has its place under the subagents' even when none runs.
-    if (app.visible_deck().is_empty() && !app.labs_card_shown()) || area.height < 6 {
-        return (area, None);
+/// Where the subagents' deck lies over the conversation, when one is to be displayed: the top of
+/// a column on the right (a bit less than half the width), or a band across the top on a screen
+/// too narrow for two. The deck takes only the rows its card needs, at most half of them: the
+/// conversation runs under it, whole, and what it covers shows when scrolled.
+fn monitor_column(app: &App, area: Rect) -> Option<Rect> {
+    if app.visible_deck().is_empty() || area.height < 6 {
+        return None;
     }
     if area.width >= 50 {
         let width = (area.width * 9 / 20).clamp(28, 56);
-        let conversation = Rect { width: area.width - width - 1, ..area };
-        let column = Rect { x: area.x + area.width - width, width, ..area };
-        return (conversation, Some(column));
+        return Some(Rect { x: area.x + area.width - width, width, height: (area.height / 2).max(5), ..area });
     }
-    let height = (area.height / 3).max(7);
-    let band = Rect { height, ..area };
-    let conversation = Rect { y: area.y + height, height: area.height - height, ..area };
-    (conversation, Some(band))
+    Some(Rect { height: (area.height / 3).max(7).min(area.height), ..area })
 }
 
 /// Content of a small card: the subagent, for how long, and what it says it is doing, in full -
@@ -2017,7 +2045,6 @@ fn input_widget<'a>(
     colors: &Palette,
     width: usize,
     visible: usize,
-    level: UnicodeLevel,
 ) -> Paragraph<'a> {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -2075,7 +2102,7 @@ fn input_widget<'a>(
     lines.push(TuiLine::from(current));
 
     // When the input exceeds the visible height, we scroll to keep the cursor in view.
-    let rows_to_cursor = input_rows(before, width, level);
+    let rows_to_cursor = input_layout(text, cursor, width).1;
     let scroll = rows_to_cursor.saturating_sub(visible) as u16;
     Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((scroll, 0))
 }
@@ -2667,6 +2694,57 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The input's frame is as tall as its text drawn - wrapped by words - and the row being
+    /// typed is the cursor's: never a row short, whatever the words' lengths.
+    #[test]
+    fn the_input_frame_holds_every_row_of_its_words_and_the_cursor_row() {
+        let width = 40usize;
+        let mut text = String::new();
+        for i in 0..60 {
+            text.push_str(["supercalifragilistique ", "développement ", "de ", "configuration "][i % 4]);
+            let end = text.chars().count();
+            let (rows, cursor_rows) = input_layout(&text, end, width);
+            // Drawn as the input draws it: where its last row is.
+            let area = Rect { x: 0, y: 0, width: width as u16, height: 80 };
+            let mut buf = Buffer::empty(area);
+            Paragraph::new(format!("{text}▏")).wrap(Wrap { trim: false }).render(area, &mut buf);
+            let drawn = (0..area.height).rev().find(|&y| (0..area.width).any(|x| buf[(x, y)].symbol() != " ")).unwrap() as usize + 1;
+            assert_eq!(rows, drawn, "{} words", i + 1);
+            assert_eq!(cursor_rows, drawn, "the cursor is on the last row");
+        }
+        // A cursor inside a word that wraps goes with it.
+        let text = format!("{}configuration", "x ".repeat(16));
+        let (_, cursor_rows) = input_layout(&text, 34, 40);
+        assert_eq!(cursor_rows, 2, "the word under the cursor moved to the second row");
+    }
+
+    /// Po Labs in the title row: where it stands, the requests waiting while it does something
+    /// else, never wider than given.
+    #[test]
+    fn po_labs_says_where_it_stands_in_one_line_of_the_title_row() {
+        po_i18n::set_lang(po_i18n::Lang::Fr);
+        let colors = Palette::new(ColorDepth::Ansi256);
+        let text = |line: TuiLine| line.spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        let mut app = App::new();
+        app.labs = true;
+        let mut book = crate::labs::Notebook::default();
+        book.add("Show videos inline", "improvement", false);
+        book.add("A GIF freezes", "bug", true);
+        app.labs_book = book;
+        assert_eq!(text(labs_top_line(&app, 80, &colors)), "Po Labs · 2 demande(s) en attente ");
+
+        app.labs_activity = Some(String::new());
+        assert_eq!(text(labs_top_line(&app, 80, &colors)), "Po Labs · travaille en parallèle · 2 en attente ", "no step yet: no dangling separator");
+        app.labs_activity = Some("lit main.rs".into());
+        let line = text(labs_top_line(&app, 30, &colors));
+        assert!(line.starts_with("Po Labs · travaille"), "{line}");
+        assert!(display_width(&line, UnicodeLevel::Full) <= 30, "{line}");
+
+        app.labs_activity = None;
+        app.labs_failed = Some("transport".into());
+        assert!(text(labs_top_line(&app, 80, &colors)).starts_with("● Po Labs"), "a failed run shows");
+    }
 
     #[test]
     fn a_touch_on_a_menu_row_finds_its_item_even_scrolled_and_under_a_note() {

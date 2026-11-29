@@ -1044,6 +1044,9 @@ impl App {
         let mut line = Line::new(LineKind::ThinkingSummary, label);
         if let Some(text) = text.filter(|_| !self.thinking_streamed) {
             line = line.with_detail(text);
+        } else if let Some(kept) = self.transcript.get(position).and_then(|l| l.detail.clone()).filter(|_| !self.thinking_streamed) {
+            // Kept folded as it streamed, with no whole text to close it: what came stays.
+            line = line.with_detail(kept);
         }
         self.transcript.replace_at(position, line);
         self.thinking_open = false;
@@ -1166,6 +1169,14 @@ impl App {
             AgentEvent::ThinkingText(fragment) => {
                 if self.show_thinking {
                     self.append_thinking(&fragment);
+                } else {
+                    // Not shown as it flows, but kept folded under its header: a touch on the
+                    // block shows it live, as the phone does (reported: the terminal only had it
+                    // once the reasoning was over).
+                    self.ensure_thinking_header();
+                    if let Some(position) = self.thinking_header {
+                        self.transcript.append_detail_at(position, &fragment);
+                    }
                 }
             },
             AgentEvent::CallStats(stats) => {
@@ -2757,15 +2768,12 @@ fn on_mouse_at(app: &mut App, event: MouseEvent, max_scroll: usize, block: Optio
                 return true;
             }
             Hit::LabsCard => {
+                // Its line in the title row opens its big card, which says where it stands, holds
+                // its notebook and the button to follow it; a second touch closes it.
                 if app.labs_front {
                     app.labs_back = true;
                 } else if app.labs_elsewhere.is_some() {
                     // Held by another session: say where, or take it on a second request.
-                    app.labs_launch = true;
-                } else if app.labs_activity.is_none() && app.labs_book.awaiting_verdict() {
-                    // The change on trial first: the card shows it with its verdict buttons.
-                    app.labs_notebook_open = !app.labs_notebook_open;
-                } else if app.other_agent.is_some() || app.labs_activity.is_some() {
                     app.labs_launch = true;
                 } else {
                     app.labs_notebook_open = !app.labs_notebook_open;
@@ -2773,6 +2781,7 @@ fn on_mouse_at(app: &mut App, event: MouseEvent, max_scroll: usize, block: Optio
                 return true;
             }
             Hit::LabsYes => {
+                app.labs_notebook_open = false;
                 app.labs_launch = true;
                 return true;
             }
@@ -6684,6 +6693,32 @@ The user asked for X; it was done.", po_agent::session::SUMMARY_MARKER)),
         app.absorb(AgentEvent::Thinking("weighing\nthe options".into()));
         assert!(app.transcript.lines()[0].text.starts_with("Réflexion ·"));
         assert!(app.transcript.lines()[0].detail.is_none());
+    }
+
+    /// `/thinking` off: the reasoning is not shown as it flows, but a touch on its block shows it
+    /// live, as the phone does; it stays once closed, even without its whole text.
+    #[test]
+    fn a_reasoning_kept_folded_shows_live_when_its_block_is_opened() {
+        po_i18n::set_lang(po_i18n::Lang::Fr);
+        let mut app = App::new();
+        app.show_thinking = false;
+        app.absorb(AgentEvent::ThinkingText("weighing\nthe ".into()));
+        app.absorb(AgentEvent::ThinkingText("options".into()));
+        let lines = app.transcript.lines();
+        assert_eq!(lines.len(), 1, "only its header");
+        assert_eq!(lines[0].detail.as_deref(), Some("weighing\nthe options"));
+
+        let text = |expanded: bool| {
+            let opts = crate::render::Options { width: 60, unicode: po_term::UnicodeLevel::Full, expanded, live: true, frame: 0, verbosity: crate::render::Verbosity::High };
+            let (rows, _) = crate::render::tail_rows(app.transcript.lines(), &opts, &crate::view::Palette::new(po_term::ColorDepth::None), 20);
+            rows.iter().map(|r| r.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        assert!(!text(false).contains("weighing"), "folded: nothing of it");
+        assert!(text(true).contains("the options"), "opened: live");
+
+        app.absorb(AgentEvent::CallStats(po_agent::CallStats { ttft: 1.0, generation_tok_s: 0.0, prefill_tok_s: 0.0, cached_tokens: 0, completion_tokens: 0 }));
+        assert!(app.transcript.lines()[0].text.starts_with("Réflexion ·"));
+        assert_eq!(app.transcript.lines()[0].detail.as_deref(), Some("weighing\nthe options"), "kept once closed");
     }
 
     #[test]

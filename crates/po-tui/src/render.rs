@@ -529,9 +529,15 @@ fn render_block(
             let thinking_now = opts.live && is_last && !header.contains(" · ");
             rows.push(TuiLine::from(vec![Span::styled(g.thought, dim), Span::styled(header, dim)]));
             if opts.expanded || thinking_now {
-                // Streamed, the reasoning is made of lines; received in one piece, it is stored
-                // folded in the header.
-                let folded = block.iter().filter_map(|l| l.detail.as_deref()).flat_map(str::lines).map(str::to_owned);
+                // Streamed, the reasoning is made of lines; received in one piece, or kept folded
+                // while it flows (`/thinking` off), it is stored in the header - shown only when
+                // expanded, live included: folded, nothing of it shows.
+                let folded = block
+                    .iter()
+                    .filter(|_| opts.expanded)
+                    .filter_map(|l| l.detail.as_deref())
+                    .flat_map(str::lines)
+                    .map(str::to_owned);
                 let streamed = block.iter().filter(|l| l.kind == LineKind::Thinking).map(|l| l.text.clone());
                 let mut body = Vec::new();
                 for text in streamed.chain(folded).collect::<Vec<_>>() {
