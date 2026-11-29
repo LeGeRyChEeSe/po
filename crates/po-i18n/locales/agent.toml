@@ -88,6 +88,10 @@ en = "history truncated to fit {model}"
 fr = "réponse coupée par la limite de sortie - reprise automatique ({n}/{max})"
 en = "response cut by the output limit - automatic resume ({n}/{max})"
 
+[agent.notice.no_done]
+fr = "le modèle a répondu {n} fois de suite sans appeler d'outil ni terminer son tour (le serveur n'impose peut-être pas l'appel) - tour rendu"
+en = "the model replied {n} times in a row without calling a tool or ending its turn (the server may not enforce the call) - turn handed back"
+
 [agent.notice.output_cut_again]
 fr = "réponse encore coupée après deux reprises - demander la suite, ou /reflexion low"
 en = "response still cut after two resumes - ask for the rest, or /reflexion low"

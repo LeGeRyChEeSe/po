@@ -34,6 +34,9 @@ pub struct Completion {
     pub top_k: Option<u32>,
     pub min_p: Option<f32>,
     pub repeat_penalty: Option<f32>,
+    /// The reply must call one of `tools` (OpenAI `tool_choice: "required"`, Anthropic
+    /// `{"type": "any"}`). Ignored without tools: there would be nothing to call.
+    pub require_tool: bool,
 }
 
 impl Completion {
@@ -52,6 +55,7 @@ impl Completion {
             top_k: None,
             min_p: None,
             repeat_penalty: None,
+            require_tool: false,
         }
     }
 

@@ -328,6 +328,9 @@ pub fn to_wire(request: &Completion) -> Value {
     }
     if !request.tools.is_empty() {
         body["tools"] = json!(request.tools.iter().map(tool_to_wire).collect::<Vec<_>>());
+        if request.require_tool {
+            body["tool_choice"] = json!("required");
+        }
     }
     body
 }
@@ -685,6 +688,17 @@ mod tests {
         assert_eq!(wire["tools"][0]["type"], "function");
         assert_eq!(wire["tools"][0]["function"]["name"], "read");
         assert_eq!(wire["tools"][0]["function"]["parameters"]["type"], "object");
+    }
+
+    #[test]
+    fn a_required_call_is_asked_with_tool_choice() {
+        let tools = vec![ToolSpec::new("read", "Reads", json!({"type": "object"}))];
+        let mut request = request_for(vec![Message::user("x")]).with_tools(tools);
+        assert!(to_wire(&request).get("tool_choice").is_none(), "the model decides by default");
+        request.require_tool = true;
+        assert_eq!(to_wire(&request)["tool_choice"], "required");
+        request.tools.clear();
+        assert!(to_wire(&request).get("tool_choice").is_none(), "nothing to call without tools");
     }
 
     #[test]

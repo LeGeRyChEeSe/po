@@ -801,8 +801,13 @@ mod tests {
             "strata"
         }
         async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
-            self.seen.lock().unwrap().push(request.clone());
             let mut replies = self.replies.lock().unwrap();
+            // A call required after a reply without one: the model hands back (`done`), unless
+            // the script has a call ready. Not recorded, so the scripts count what they planned.
+            if request.require_tool && !replies.first().is_some_and(|r| r.message.has_tool_use()) {
+                return Ok(call("auto-done", "done", json!({})));
+            }
+            self.seen.lock().unwrap().push(request.clone());
             if replies.is_empty() {
                 return Err(ProviderError::Transport("script exhausted".into()));
             }
@@ -931,12 +936,7 @@ mod tests {
         let (mut agent, seen) = agent_for(
             &bench,
             shell("echo error[E0308]: mismatched types 1>&2 && exit 1"),
-            // "I will fix it." with nothing changed: asked once to do it (see `ACT_PROMPT`).
-            vec![
-                call("1", APPLY_TOOL, json!({"summary": "x"})),
-                say("I will fix it."),
-                say("The type error needs a choice from you first."),
-            ],
+            vec![call("1", APPLY_TOOL, json!({"summary": "x"})), say("The type error needs a choice from you first.")],
         );
         agent.turn("make the tool calls orange", &mut |_| {}).await.unwrap();
         assert_eq!(std::fs::read_to_string(&bench.install).unwrap(), "old build");

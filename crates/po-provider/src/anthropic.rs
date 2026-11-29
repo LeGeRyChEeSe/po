@@ -109,6 +109,11 @@ pub fn to_wire(request: &Completion) -> Value {
     }
     if !request.tools.is_empty() {
         body["tools"] = json!(request.tools.iter().map(tool_to_wire).collect::<Vec<_>>());
+        // The API refuses a forced call together with extended thinking: the call is then only
+        // asked for in words (the harness note that comes with it).
+        if request.require_tool && request.thinking_tokens.is_none() {
+            body["tool_choice"] = json!({"type": "any"});
+        }
     }
     if let Some(budget) = request.thinking_tokens {
         body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});

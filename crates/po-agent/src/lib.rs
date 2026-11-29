@@ -85,7 +85,7 @@ fn is_looping(calls: &std::collections::VecDeque<CallTrace>) -> bool {
 
 /// Joined to tool results when the model has worked a while without a word to the user: on a
 /// long task the user wants to follow along, not only read a report at the end.
-const UPDATE_REMINDER: &str = "[The user has not heard from you for a while. Before your next tool call, tell them in one or two short sentences what you found and what you are doing next, in their language, as plain text in your answer (not in your reasoning). Then continue the task.]";
+const UPDATE_REMINDER: &str = "[The user has not heard from you for a while. Before your next tool call, tell them in one or two short sentences what you found and what you are doing next, in their language, as plain text in your answer (not in your reasoning), Then continue the task.]";
 /// Steps with tools and no text before the user is told where things stand; fewer when they
 /// take long.
 const UPDATE_AFTER_STEPS: usize = 4;
@@ -1063,10 +1063,39 @@ const MAX_VERIFICATION_ROUNDS: usize = 2;
 /// complete would be worse than saying so.
 const MAX_CONTINUATIONS: usize = 2;
 
-/// Sent when a reply announces an action and the turn would end without it.
-const ACT_PROMPT: &str = "[Harness: your reply announces what you are about to do, but the turn would end here and \
-nothing has been changed yet. If the work is still to do, do it now with the tools. If it is already done or not \
-needed, say so in one sentence.]";
+/// The tool that ends a turn (outside plan mode). A turn no longer ends because a reply calls no
+/// tool: reading that as "finished" ended turns on "Je le corrige tout de suite." with nothing
+/// done, and no reading of the words can catch every way of saying it (2026-11-07 to 11-29). The
+/// model now ends its turn on purpose, or is made to call a tool (`tool_choice: required`).
+const DONE: &str = "done";
+
+fn done_tool_spec() -> ToolSpec {
+    ToolSpec::new(
+        DONE,
+        "Ends your turn and hands control back to the user. Call it only when the task is finished, when you          need the user (a question you wrote, a decision, something only they can do), or when you cannot go          further. Write your final message to the user as text in the same reply, or pass it as `answer` - never          both, and leave `answer` out when you already wrote that message. Call it alone, not with other tools.          A reply without any tool call does not end your turn.",
+        json!({
+            "type": "object",
+            "properties": {
+                "answer": {"type": "string", "description": "Your final message to the user, if not already written as text in this reply"}
+            }
+        }),
+    )
+}
+
+/// Sent after a reply with no tool call, outside plan mode: the next request requires a call.
+const END_NOTE: &str = "[Harness: your reply has no tool call, and a turn ends only through the `done` tool. If the task is finished, or you are waiting for the user, call `done` now, without repeating what you wrote. Otherwise make the next tool call now.]";
+
+/// Replies in a row without any call (the forced ones included) before the turn is stopped: a
+/// server that ignores `tool_choice` must not keep the turn going for ever. Not 1: a forced reply
+/// can still come back empty - Strata drops a call to an undeclared name (`Read` for `read`, seen
+/// once in 18 forced replies on 2026-11-29), and the next forced request goes through.
+const MAX_BARE_REPLIES: usize = 4;
+
+/// Answer to a `done` sent with nothing said to the user since the last tools ran.
+const DONE_NEEDS_WORDS: &str = "Turn not ended: the user has not read anything from you since your last tools ran. Write your final message to them (as text, or in `answer`), with this `done` call.";
+
+/// Answer to a `done` sent with other calls: they ran, and the model has not seen their results.
+const DONE_NOT_ALONE: &str = "Turn not ended: other calls ran in the same reply. Read their results, then call `done` alone once the task is finished.";
 
 /// Sent with a refusal: the model must not reach what was refused by another way.
 const OUTSIDE_BOUNDARY: &str = "This is a boundary, not an obstacle: do not reach the same file another way (a shell \
@@ -1177,40 +1206,34 @@ fn comparable_path(path: &str) -> String {
     path
 }
 
-/// A call that changes something: a file written or edited, a subagent (it may have), a shell
-/// command known to modify. A read, a search or an unknown command does not count.
-fn acts_on_something(name: &str, input: &Value) -> bool {
-    match name {
-        "write" | "edit" | "task" => true,
-        "bash" => input.get("command").and_then(Value::as_str).is_some_and(po_tools::shell::is_statically_mutating),
-        _ => false,
-    }
+/// Is `done` the only call of the reply?
+fn calls_done_alone(message: &Message) -> bool {
+    let mut calls = message.tool_uses();
+    matches!(calls.next(), Some((_, name, _)) if name == DONE) && calls.next().is_none()
 }
 
-/// Does the reply end by announcing an action rather than reporting one? Only its last
-/// paragraph counts, and only an opening in the first person about what comes next: "I'll fix…",
-/// "Let me…", "Je vais…", "J'implémente…". A summary of done work ("I fixed…", "J'ai corrigé…")
-/// never matches.
-fn announces_an_action(text: &str) -> bool {
-    let Some(last) = text.trim().rsplit("\n\n").next() else {
-        return false;
-    };
-    let last = last.trim();
-    if last.is_empty() || last.ends_with('?') {
-        return false;
+/// The reply without its `done` call, and the `answer` the call carried.
+fn without_done(message: &Message) -> (Message, Option<String>) {
+    let mut answer = None;
+    let content = message
+        .content
+        .iter()
+        .filter(|block| match block {
+            ContentBlock::ToolUse { name, input, .. } if name == DONE => {
+                answer = input.get("answer").and_then(Value::as_str).map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned);
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut stripped = Message { role: message.role, content };
+    if let Some(answer) = &answer {
+        stripped.content.push(ContentBlock::text(answer));
     }
-    // The last sentence of the paragraph: cut after ". ", "! " or a line break only, so that a
-    // file name (`src/slug.js`) or a version number does not split it.
-    let body = last.trim_end_matches(['.', ':', '…', '!']);
-    let start = [". ", "! ", "\n"].iter().filter_map(|sep| body.rfind(sep).map(|i| i + sep.len())).max().unwrap_or(0);
-    let sentence = body[start..].trim().to_lowercase().replace('’', "'");
-    const OPENINGS: [&str; 22] = [
-        "i'll ", "i will ", "let me ", "let's ", "now i'll ", "next, i'll ", "next i'll ", "i'm going to ",
-        "i am going to ", "i'm now ", "i am now ", "now let me ", "je vais ", "maintenant je ", "maintenant, je ",
-        "j'implémente ", "j'implique ", "je m'occupe ", "je commence ", "je passe ", "je corrige ", "je modifie ",
-    ];
-    OPENINGS.iter().any(|o| sentence.starts_with(o))
+    (stripped, answer)
 }
+
 const CONTINUE_PROMPT: &str = "[Your previous reply was cut off by the length limit. \
      Resume exactly where it stops, without repeating what is already written.]";
 /// What an answer needs at minimum: less than that and a model cannot even write one tool call.
@@ -1280,6 +1303,8 @@ pub struct Agent {
     /// Reminds the model to tell the user where things stand during a long turn (the session's
     /// agent; not a subagent, whose words go to its card).
     pub progress_updates: bool,
+    /// The next request must call a tool (see `DONE`): set after a reply without any call.
+    force_call: bool,
     /// What the model committed to for the current task (auto mode), checked by Po.
     pub goals: Option<goals::Goals>,
     /// Subagents paused with the turn, resumed first when it resumes.
@@ -1415,6 +1440,7 @@ impl Agent {
             session_key: None,
             max_steps: TURN_STEPS,
             progress_updates: true,
+            force_call: false,
             goals: None,
             paused_subagents: Vec::new(),
             progress: SubagentProgress::default(),
@@ -2578,10 +2604,15 @@ impl Agent {
         let mut silent_since = std::time::Instant::now();
         // The calls of the last stretch, to tell progress from going round in circles.
         let mut recent_calls: std::collections::VecDeque<CallTrace> = std::collections::VecDeque::new();
-        // Whether the turn changed anything yet, and whether the model was already asked to do
-        // what it announced (once per turn: a second announcement is taken as the answer).
-        let mut acted = false;
-        let mut nudged_to_act = false;
+        // Replies in a row without any call (see `MAX_BARE_REPLIES`).
+        let mut bare_replies = 0usize;
+        // The model wrote to the user since the last tools ran: a `done` without an answer then
+        // hands back on those words.
+        let mut said = false;
+        // What it wrote since then: a `done` whose `answer` repeats it is not shown twice.
+        let mut said_text = String::new();
+        // A silent `done` was already sent back once this turn.
+        let mut silent_done_seen = false;
         // The turn must never end in silence: `answered` turns true only when the model hands
         // back its own answer (or a clear accounting is given). Any other way out - an output
         // cut for good, a hand-back with nothing to say, a path not foreseen here - leaves it
@@ -2775,6 +2806,8 @@ impl Agent {
                 sink(AgentEvent::CallStats(stats));
             }
 
+            self.force_call = false;
+            let explicit_end = self.ends_explicitly();
             let wants_tools = response.wants_tools();
             let cut = response.stop_reason == StopReason::MaxTokens;
             self.last_reply_cut = cut;
@@ -2795,8 +2828,47 @@ impl Agent {
                     .message
                     .tool_uses()
                     .any(|(_, _, input)| input.get(po_core::tool::INVALID_ARGUMENTS).is_some());
-            let final_text = response.message.visible_text();
-            self.session.push(response.message.clone());
+            // `done` alone ends the turn: it is taken out of the history (the reply reads as the
+            // answer it is, and the next turn's request has no call left without a result), its
+            // `answer` shown as the reply's text.
+            let mut done_alone = explicit_end && wants_tools && !cut_call && calls_done_alone(&response.message);
+            // A `done` with not a word to the user since the last tools: asked once for the final
+            // message (`run_tools` answers it), so the turn does not end in silence.
+            let silent_done = done_alone && !said && response.message.visible_text().trim().is_empty() && without_done(&response.message).1.is_none();
+            if silent_done && !std::mem::replace(&mut silent_done_seen, true) {
+                done_alone = false;
+            }
+            let wants_tools = wants_tools && !done_alone;
+            let mut final_text = response.message.visible_text();
+            if done_alone {
+                let (mut message, mut answer) = without_done(&response.message);
+                // Seen on Strata (2026-11-29): the reply written, then `done` carrying it again.
+                let written = format!("{said_text}\n{final_text}");
+                if answer.as_deref().is_some_and(|a| written.contains(a)) {
+                    message.content.pop();
+                    answer = None;
+                }
+                if let Some(answer) = answer {
+                    sink(AgentEvent::Text(answer.clone()));
+                    if !final_text.trim().is_empty() {
+                        final_text.push_str("\n\n");
+                    }
+                    final_text.push_str(&answer);
+                }
+                if message.content.iter().any(|b| matches!(b, ContentBlock::Text { text } if !text.trim().is_empty())) {
+                    self.session.push(message);
+                } else if self.session.messages.last().is_some_and(|m| m.role == po_core::Role::User && m.content.len() == 1 && matches!(&m.content[0], ContentBlock::Text { text } if text == END_NOTE)) {
+                    // A bare `done` answering the note: the turn ends on the words before it.
+                    self.session.messages.pop();
+                } else {
+                    // Nothing to show for it: kept with its result, so the history stays whole.
+                    self.session.push(response.message.clone());
+                    let id = response.message.tool_uses().next().map(|(id, _, _)| id.to_owned()).unwrap_or_default();
+                    self.session.push(Message::tool_results(result_blocks(&[ToolOutcome::ok(&id, "Turn ended.")])));
+                }
+            } else {
+                self.session.push(response.message.clone());
+            }
 
             if cut_text {
                 if continuations >= MAX_CONTINUATIONS {
@@ -2849,6 +2921,11 @@ impl Agent {
 
             let has_text = !final_text.trim().is_empty();
             let has_tools = response.message.has_tool_use();
+            said |= has_text;
+            if has_text {
+                said_text.push_str(&final_text);
+                said_text.push('\n');
+            }
             if has_text {
                 silent_steps = 0;
                 silent_since = std::time::Instant::now();
@@ -2861,7 +2938,7 @@ impl Agent {
             if !cut && (has_tools || has_text) {
                 continuations = 0;
             }
-            if !has_tools && !has_text && continuations < MAX_CONTINUATIONS {
+            if !explicit_end && !has_tools && !has_text && continuations < MAX_CONTINUATIONS {
                 continuations += 1;
                 self.session.push(Message::user(
                     "You generated internal thinking but emitted neither tool calls nor a response. Please execute the appropriate tool call or provide your answer directly now.",
@@ -2869,18 +2946,22 @@ impl Agent {
                 continue;
             }
 
-            // The reply announces what it is about to do, and the turn would end there with nothing
-            // changed: asked once to carry it out. Seen without thinking (2026-11-07): "I am
-            // implementing slugify in src/slug.js…", then the turn ended, the tests still failing.
-            if !wants_tools
-                && !acted
-                && !nudged_to_act
-                && self.work_mode.get() != WorkMode::Plan
-                && announces_an_action(&final_text)
-            {
-                nudged_to_act = true;
-                self.session.push(Message::user(ACT_PROMPT));
-                continue;
+            // No call, outside plan mode: the turn goes on, and the next request must call a tool -
+            // the next step of the work, or `done`. Whatever the reply said ("je le corrige tout
+            // de suite", a question, a report), the model decides by calling, not Po by reading.
+            if wants_tools || done_alone {
+                bare_replies = 0;
+            } else if explicit_end {
+                bare_replies += 1;
+                if bare_replies < MAX_BARE_REPLIES {
+                    self.session.push(Message::user(END_NOTE));
+                    self.force_call = true;
+                    continue;
+                }
+                // The server let replies through without the call it was asked for: the turn is
+                // handed back on what was said, and the user told why.
+                self.friction(awareness::FrictionKind::OutputTruncated, "no_done", "replies without a call despite tool_choice");
+                sink(AgentEvent::Notice(po_i18n::t!("agent.notice.no_done", n = bare_replies)));
             }
 
             if !wants_tools && self.work_mode.get().is_auto() && self.goals.as_ref().is_some_and(|g| !g.verified) {
@@ -2892,7 +2973,7 @@ impl Agent {
                     }
                     GoalsOutcome::GiveUp => {
                         // The model did answer; the goals left unmet are already said (warning).
-                        answered = has_text;
+                        answered = said;
                         break;
                     }
                 }
@@ -2916,7 +2997,7 @@ impl Agent {
                 if self.settings.criteria.is_empty() {
                     // A genuine answer closes the turn silently; a hand-back with nothing to say
                     // still gets the last word below.
-                    answered = has_text;
+                    answered = said;
                     break;
                 }
                 // Acceptance criteria: control is only handed back once the model has gone
@@ -2958,12 +3039,13 @@ impl Agent {
             // The calls are known: a crash while they run (a long subagent) resumes them.
             self.checkpoint();
             let outcomes = self.run_tools(&response.message, sink).await;
+            said = false;
+            said_text.clear();
             for (id, name, input) in response.message.tool_uses() {
                 if let Some(outcome) = outcomes.iter().find(|o| o.tool_use_id == id) {
                     if outcome.is_error && is_ordinary_failure(name, &outcome.content) {
                         self.note_failure(name, &outcome.content);
                     }
-                    acted |= !outcome.is_error && acts_on_something(name, input);
                     recent_calls.push_back(CallTrace::of(name, input, outcome));
                     if recent_calls.len() > bound {
                         recent_calls.pop_front();
@@ -3054,6 +3136,11 @@ impl Agent {
             }
             if name == "question" {
                 outcomes.push(self.ask_user(&id, &input, sink).await);
+                continue;
+            }
+            // Alone, `done` reaches here only without a word to the user; with other calls, it waits.
+            if name == DONE {
+                outcomes.push(ToolOutcome::ok(&id, if calls.len() == 1 { DONE_NEEDS_WORDS } else { DONE_NOT_ALONE }));
                 continue;
             }
             if name == RECALL {
@@ -3265,6 +3352,9 @@ impl Agent {
         }
         tools.push(goals::tool_spec());
         tools.push(plan::tool_spec());
+        if self.ends_explicitly() {
+            tools.push(done_tool_spec());
+        }
         // Offered once something was compacted away: before, there is nothing to search.
         if !self.session.archive.is_empty() {
             tools.push(ToolSpec::new(
@@ -3283,6 +3373,12 @@ impl Agent {
             tools.push(task_tool_spec(&self.profiles, parallel, parallel >= 2));
         }
         tools
+    }
+
+    /// Does a turn end only through `done`? Everywhere but in plan mode, where the model only
+    /// reads and writes a plan: a reply there is its answer.
+    fn ends_explicitly(&self) -> bool {
+        self.work_mode.get() != WorkMode::Plan
     }
 
     /// A `plan` call: the plan is saved; in plan mode, the user is asked to launch it.
@@ -4170,6 +4266,8 @@ impl Agent {
                     .with_tools(tools.clone()),
             ),
         );
+        let mut request = request;
+        request.require_tool = self.force_call;
 
         if !provider.supports_streaming() {
             let response = provider.complete(&request).await?;
@@ -4309,33 +4407,6 @@ mod tests {
         assert_eq!(reach(r"cat D:\bench\runs\python\wordy\wordy_test.py"), None);
         assert_eq!(reach("cat /d/bench/other/notes.md"), None);
         assert_eq!(reaches_refused_file("cat /etc/wordy_test.py", &[], root), None);
-    }
-
-    #[test]
-    fn a_reply_that_only_announces_its_work_is_told_apart_from_a_report() {
-        // The reply seen on Strata without thinking, word for word.
-        assert!(announces_an_action(
-            "Le test attend : minuscules, accents supprimés, ponctuation/espaces remplacés par des tirets réduits \
-             à un seul, et vides en début/fin. J'implique `slugify` dans src/slug.js avec NFD + suppression des \
-             diacritiques."
-        ));
-        assert!(announces_an_action("The tests fail on the parser.\n\nI'll fix the tokenizer in src/lex.rs now."));
-        assert!(announces_an_action("Je vais corriger la fonction `parse`."));
-        assert!(announces_an_action("Let me update the config:"));
-        for report in [
-            "I fixed the tokenizer in src/lex.rs. All 12 tests pass.",
-            "J'ai corrigé `parse` dans src/lib.rs : les tests passent.",
-            "Done. I'll be here if you need anything else?",
-            "Should I also update the README?",
-            "",
-            "Je vais bien, merci ! Le fichier est à jour.",
-        ] {
-            assert!(!announces_an_action(report), "{report}");
-        }
-        assert!(acts_on_something("edit", &json!({})));
-        assert!(acts_on_something("bash", &json!({"command": "rm -f old.txt"})));
-        assert!(!acts_on_something("bash", &json!({"command": "ls src"})));
-        assert!(!acts_on_something("read", &json!({"path": "a"})));
     }
 
     #[test]
@@ -4527,13 +4598,24 @@ mod tests {
         }
 
         async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
-            self.seen.lock().unwrap().push(request.clone());
             let mut responses = self.responses.lock().unwrap();
+            // A call required after a reply without one (see `DONE`): unless the script has a
+            // call ready, the model hands back - as the scripts written before `done` expect.
+            // Not recorded, so that they keep counting the requests they planned.
+            if request.require_tool && !responses.first().is_some_and(|r| r.message.has_tool_use()) {
+                return Ok(auto_done());
+            }
+            self.seen.lock().unwrap().push(request.clone());
             if responses.is_empty() {
                 return Err(ProviderError::Transport("script exhausted".into()));
             }
             Ok(responses.remove(0))
         }
+    }
+
+    /// The `done` a test provider answers a required call with: the model hands back.
+    fn auto_done() -> CompletionResponse {
+        CompletionResponse { usage: Usage::default(), ..tool_call_reply("auto-done", DONE, json!({})) }
     }
 
     fn text_reply(text: &str) -> CompletionResponse {
@@ -5154,38 +5236,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_turn_that_only_announces_its_work_is_asked_once_to_do_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = ToolContext::new(Workspace::new(dir.path()));
-        let router = Router::new(vec![test_model("m", Tier::Frontier, true)], BudgetMode::Offline);
-        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "sys", Arc::new(AutoApprove));
-        agent.work_mode().set(WorkMode::Bypass);
-        let (provider, seen) = ScriptedProvider::new(
-            "local",
-            vec![
-                text_reply("The test expects a greeting. I'll write it in hello.txt."),
-                tool_call_reply("w1", "write", json!({"path": "hello.txt", "content": "hi\n"})),
-                text_reply("Wrote hello.txt."),
-            ],
-        );
-        agent.attach("m", provider);
-        agent.turn("make the test pass", &mut |_| {}).await.unwrap();
-        {
-            let seen = seen.lock().unwrap();
-            assert_eq!(seen.len(), 3, "asked once to act, then it acts and reports");
-            assert!(seen[1].messages.last().unwrap().visible_text().contains("announces what you are about to do"));
-        }
-        assert_eq!(std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(), "hi\n");
-
-        // A second announcement in the same turn is taken as the answer: no loop.
-        let (provider, seen) =
-            ScriptedProvider::new("local", vec![text_reply("I'll look into it."), text_reply("I'll look into it.")]);
-        agent.attach("m", provider);
-        agent.turn("and the other one?", &mut |_| {}).await.unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 2);
-    }
-
-    #[tokio::test]
     async fn the_context_gauge_follows_each_step_of_a_turn() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("notes.txt"), "x".repeat(4000)).unwrap();
@@ -5207,7 +5257,8 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(seen.len(), 2, "one figure per step, before each request: {seen:?}");
+        // Three steps: the read, the reply, then the required call that ends the turn (`done`).
+        assert_eq!(seen.len(), 3, "one figure per step, before each request: {seen:?}");
         assert!(seen[1].0 > seen[0].0 + 500, "the file read is counted at the next step: {seen:?}");
         assert!(seen[1].1 > seen[0].1);
     }
@@ -5263,7 +5314,8 @@ mod tests {
         // step, and a history alone would sit at the wrong place of the window.
         let budget = 20_000 - RESERVE_TOKENS;
         let declared = agent.estimated_request_tokens();
-        let target = (budget as f32 * 0.9) as u32;
+        // 88 %: the second step (a required call after the reply) counts the agent's own tools too.
+        let target = (budget as f32 * 0.88) as u32;
         agent.session.push(Message::user("x".repeat(((target - declared) * 4) as usize)));
 
         let mut events = Vec::new();
@@ -5280,7 +5332,7 @@ mod tests {
         );
         assert!(
             !events.iter().any(|e| matches!(e, AgentEvent::Notice(t) if t.contains("truncated") || t.contains("summar"))),
-            "and not compacted yet"
+            "and not compacted yet: {:?}", events.iter().filter(|e| matches!(e, AgentEvent::Notice(_))).collect::<Vec<_>>()
         );
 
         // A second turn while still above the threshold must NOT repeat the warning
@@ -5561,7 +5613,10 @@ mod tests {
             "flaky"
         }
 
-        async fn complete(&self, _request: &Completion) -> Result<CompletionResponse, ProviderError> {
+        async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
+            if request.require_tool {
+                return Ok(auto_done());
+            }
             *self.attempts.lock().unwrap() += 1;
             let mut remaining = self.remaining_failures.lock().unwrap();
             if *remaining > 0 {
@@ -6170,6 +6225,9 @@ mod tests {
                     Err(_) => Err(ProviderError::Transport("alone at the rendezvous".into())),
                 };
             }
+            if request.require_tool {
+                return Ok(auto_done());
+            }
             Ok(self.main.lock().unwrap().remove(0))
         }
     }
@@ -6479,6 +6537,131 @@ mod tests {
         agent.progress_updates = false;
         let _ = agent.turn("work", &mut |e| events.push(e)).await;
         assert_eq!(update_reminders(&agent), 0, "a subagent is never reminded");
+    }
+
+    /// A reply without a call does not end the turn, whatever it says: the next request requires
+    /// a call, and the turn goes on with the work (2026-11-29: "Mon édition précédente a laissé
+    /// un bloc inachevé ; je le corrige tout de suite." ended the turn with nothing done).
+    #[tokio::test]
+    async fn a_reply_without_a_call_does_not_end_the_turn() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        h.agent.work_mode().set(WorkMode::Bypass);
+        let (cloud, seen) = ScriptedProvider::new(
+            "cloud",
+            vec![
+                text_reply("Mon édition précédente a laissé un bloc inachevé ; je le corrige tout de suite."),
+                tool_call_reply("c1", "write", json!({"path": "a.txt", "content": "fixed"})),
+                text_reply("Le bloc est corrigé."),
+            ],
+        );
+        h.agent.attach("opus", cloud);
+        h.agent.turn("fix it", &mut |e| h.events.push(e)).await.unwrap();
+        assert_eq!(std::fs::read_to_string(h._dir.path().join("a.txt")).unwrap(), "fixed", "the announced work was done");
+        let seen = seen.lock().unwrap();
+        assert!(!seen[0].require_tool, "the model decides at first");
+        assert!(seen[1].require_tool, "after a reply without a call, a call is required");
+        assert!(seen[1].tools.iter().any(|t| t.name == DONE));
+        assert!(!seen[2].require_tool, "a call went through: the model decides again");
+        // The turn ended on the last words, without the `done` nor the note left in the history.
+        let last = h.agent.session.messages.last().unwrap();
+        assert_eq!(last.visible_text(), "Le bloc est corrigé.");
+        assert!(!h.agent.session.messages.last().is_some_and(|m| m.visible_text() == END_NOTE));
+        let stopped = po_i18n::t!("agent.notice.stopped_without_answer").to_owned();
+        assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if *n == stopped)));
+    }
+
+    #[tokio::test]
+    async fn done_ends_the_turn_and_its_answer_is_the_reply() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        let (cloud, seen) = ScriptedProvider::new("cloud", vec![tool_call_reply("d", DONE, json!({"answer": "Tout est prêt."}))]);
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(h.events.iter().any(|e| matches!(e, AgentEvent::Text(t) if t == "Tout est prêt.")));
+        let last = h.agent.session.messages.last().unwrap();
+        assert_eq!(last.role, Role::Assistant);
+        assert!(!last.has_tool_use(), "no call left without a result for the next turn");
+        assert_eq!(last.visible_text(), "Tout est prêt.");
+    }
+
+    #[tokio::test]
+    async fn done_with_other_calls_waits_for_their_results() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        let both = CompletionResponse {
+            message: Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::ToolUse { id: "w".into(), name: "write".into(), input: json!({"path": "b.txt", "content": "x"}) },
+                    ContentBlock::ToolUse { id: "d".into(), name: DONE.into(), input: json!({}) },
+                ],
+            },
+            ..tool_call_reply("_", "x", json!({}))
+        };
+        let (cloud, seen) = ScriptedProvider::new("cloud", vec![both, text_reply("Écrit.")]);
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "the turn went on to show the results");
+        let results = &seen[1].messages.last().unwrap().content;
+        assert!(results.iter().any(|b| matches!(b, ContentBlock::ToolResult { content, .. } if content == DONE_NOT_ALONE)));
+    }
+
+    #[tokio::test]
+    async fn a_silent_done_is_asked_for_the_final_words_once() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        let (cloud, seen) = ScriptedProvider::new(
+            "cloud",
+            vec![
+                tool_call_reply("w", "write", json!({"path": "c.txt", "content": "x"})),
+                tool_call_reply("d1", DONE, json!({})),
+                tool_call_reply("d2", DONE, json!({})),
+            ],
+        );
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(matches!(&seen[2].messages.last().unwrap().content[0], ContentBlock::ToolResult { content, .. } if content == DONE_NEEDS_WORDS));
+        // Accepted the second time; the history stays whole (the call has its result).
+        let last = h.agent.session.messages.last().unwrap();
+        assert!(matches!(&last.content[0], ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == "d2"));
+    }
+
+    /// Answers every request with text, `tool_choice` or not: a server that does not enforce it.
+    struct Deaf(Mutex<Vec<CompletionResponse>>);
+
+    #[async_trait]
+    impl Provider for Deaf {
+        fn name(&self) -> &str {
+            "deaf"
+        }
+        async fn complete(&self, _: &Completion) -> Result<CompletionResponse, ProviderError> {
+            Ok(self.0.lock().unwrap().remove(0))
+        }
+    }
+
+    /// A server that ignores `tool_choice` cannot keep a turn going: after a few replies without a
+    /// call, it is handed back and the user told why.
+    #[tokio::test]
+    async fn a_server_that_ignores_the_required_call_cannot_hold_the_turn() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        let replies: Vec<CompletionResponse> = (0..MAX_BARE_REPLIES).map(|i| text_reply(&format!("r{i}"))).collect();
+        h.agent.attach("opus", Arc::new(Deaf(Mutex::new(replies))));
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let told = po_i18n::t!("agent.notice.no_done", n = MAX_BARE_REPLIES);
+        assert!(h.events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if *n == told)), "{:?}", h.events);
+    }
+
+    #[tokio::test]
+    async fn plan_mode_keeps_the_reply_as_the_answer() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        h.agent.work_mode().set(WorkMode::Plan);
+        let (cloud, seen) = ScriptedProvider::new("cloud", vec![text_reply("Voici le plan.")]);
+        h.agent.attach("opus", cloud);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(!seen[0].tools.iter().any(|t| t.name == DONE));
     }
 
     #[test]
