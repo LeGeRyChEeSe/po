@@ -8,6 +8,7 @@
 
 pub mod diff;
 pub mod fs;
+pub mod jobs;
 pub mod media;
 pub mod search;
 pub mod shell;

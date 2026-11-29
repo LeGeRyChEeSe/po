@@ -1,0 +1,469 @@
+//! Commands Po leaves running on their own: a watchdog, a server, a long generation. Started
+//! detached from Po - out of the tree its tools' commands are stopped with - they outlive the
+//! session, and Po itself if it stops or crashes: a watchdog that may stop the local engine must
+//! still be there to start it again.
+//!
+//! Each one has a record and a log in Po's `jobs` folder, shared by every session of the
+//! machine: any of them, the terminal's list (↓) or the phone, sees them, reads their output and
+//! stops them, its child processes included.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+/// An ended job is kept this long, for its output to be read, then forgotten.
+const KEEP_ENDED_SECS: u64 = 24 * 3600;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Job {
+    /// Short and stable: what the model, the list and the phone name it by.
+    pub id: String,
+    pub command: String,
+    /// What it is for, in a few words (the model's description, else the command's start).
+    #[serde(default)]
+    pub label: String,
+    pub cwd: String,
+    pub pid: u32,
+    /// Seconds since the epoch.
+    pub started: u64,
+    /// The process's own start time as the system knows it: a pid used again by another
+    /// program is not taken for this job.
+    #[serde(default)]
+    pub created: u64,
+    /// The session that started it.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Its exit code, when a Po saw it end.
+    #[serde(default)]
+    pub exit: Option<i32>,
+    /// When it ended or was stopped, as far as Po knows.
+    #[serde(default)]
+    pub ended: Option<u64>,
+    /// Stopped on request.
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+/// Where a job stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Running,
+    /// Ended by itself; its code when known (a Po saw it end, or the shell wrote it).
+    Ended(Option<i32>),
+    Stopped,
+}
+
+impl State {
+    pub fn running(self) -> bool {
+        self == State::Running
+    }
+
+    /// One word for the wire: "running", "done", "failed", "stopped", "ended".
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Running => "running",
+            State::Ended(Some(0)) => "done",
+            State::Ended(Some(_)) => "failed",
+            State::Ended(None) => "ended",
+            State::Stopped => "stopped",
+        }
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// The folder of the records and logs: `%APPDATA%\po\jobs` (`~/.config/po/jobs` elsewhere);
+/// `PO_JOBS_DIR` names another one, for tests and trials.
+pub fn dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("PO_JOBS_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("APPDATA").map(PathBuf::from).or_else(dirs::config_dir).map(|d| d.join("po").join("jobs"))
+}
+
+fn record_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.json"))
+}
+
+/// The file its output goes to.
+pub fn log_path(id: &str) -> Option<PathBuf> {
+    dir().map(|d| d.join(format!("{id}.log")))
+}
+
+/// The file a POSIX shell writes its exit code to, when Po is no longer there to see it.
+fn code_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.code"))
+}
+
+fn save(dir: &Path, job: &Job) -> std::io::Result<()> {
+    std::fs::write(record_path(dir, &job.id), serde_json::to_string_pretty(job)?)
+}
+
+/// A new id: four hex digits from the clock and the process, `j` in front so that it reads as a
+/// name, never as a number.
+fn new_id(dir: &Path) -> String {
+    let seed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 ^ (u64::from(std::process::id()) << 16);
+    let mut n = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48;
+    loop {
+        let id = format!("j{:04x}", n & 0xffff);
+        if !record_path(dir, &id).exists() {
+            return id;
+        }
+        n = n.wrapping_add(1);
+    }
+}
+
+/// The first line of a command, short: a label when none was given.
+pub fn short(command: &str, max: usize) -> String {
+    let line = command.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    if line.chars().count() <= max { line.to_owned() } else { format!("{}…", line.chars().take(max.saturating_sub(1)).collect::<String>()) }
+}
+
+/// Starts `command` with the session's shell, detached from Po: its own console, its own
+/// process group, out of Po's jobs - nothing that ends Po ends it. Its output goes to its log.
+pub fn start(command: &str, cwd: &Path, label: &str, session: Option<String>) -> Result<Job, String> {
+    let dir = dir().ok_or("no folder for Po's jobs")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    prune(&dir);
+    let id = new_id(&dir);
+    let log = std::fs::File::create(dir.join(format!("{id}.log"))).map_err(|e| e.to_string())?;
+    let err = log.try_clone().map_err(|e| e.to_string())?;
+    let shell = crate::shell::detected_shell();
+    // A POSIX shell writes how it ended: read when no Po was there to see it.
+    let posix = shell.args == ["-c"];
+    let script = if posix {
+        let code = code_path(&dir, &id).to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
+        format!("{command}\nprintf '%s' \"$?\" > '{code}'")
+    } else {
+        command.to_owned()
+    };
+    let build = |breakaway: bool| {
+        let mut process = std::process::Command::new(&shell.program);
+        process
+            .args(shell.args)
+            .arg(&script)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone().map(std::process::Stdio::from).unwrap_or_else(|_| std::process::Stdio::null()))
+            .stderr(err.try_clone().map(std::process::Stdio::from).unwrap_or_else(|_| std::process::Stdio::null()));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            let mut flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+            if breakaway {
+                flags |= CREATE_BREAKAWAY_FROM_JOB;
+            }
+            process.creation_flags(flags);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let _ = breakaway;
+            process.process_group(0);
+        }
+        process
+    };
+    // Out of the job Po may run in (a terminal that closes its tree with it), when that job
+    // allows it; else inside, as any program started from Po.
+    let mut child = match build(true).spawn() {
+        Ok(child) => child,
+        Err(_) => build(false).spawn().map_err(|e| format!("cannot start: {e}"))?,
+    };
+    #[cfg(windows)]
+    let created = {
+        use std::os::windows::io::AsRawHandle;
+        let handle = child.as_raw_handle();
+        // Its own named job: stopping it reaches every process it started, even from another
+        // Po, after this one is gone.
+        win::adopt(&id, handle);
+        win::creation_time(handle).unwrap_or(0)
+    };
+    #[cfg(not(windows))]
+    let created = 0;
+    let job = Job {
+        id: id.clone(),
+        command: command.to_owned(),
+        label: if label.trim().is_empty() { short(command, 60) } else { label.trim().to_owned() },
+        cwd: cwd.display().to_string(),
+        pid: child.id(),
+        started: now(),
+        created,
+        session,
+        exit: None,
+        ended: None,
+        stopped: false,
+    };
+    save(&dir, &job).map_err(|e| e.to_string())?;
+    // While this Po lives, it sees the end and keeps the code. Dropping the child never stops it.
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait()
+            && let Some(mut seen) = load(&dir, &id)
+            && seen.ended.is_none()
+        {
+            seen.exit = status.code();
+            seen.ended = Some(now());
+            let _ = save(&dir, &seen);
+        }
+    });
+    Ok(job)
+}
+
+fn load(dir: &Path, id: &str) -> Option<Job> {
+    serde_json::from_str(&std::fs::read_to_string(record_path(dir, id)).ok()?).ok()
+}
+
+/// The job named `id`.
+pub fn get(id: &str) -> Option<Job> {
+    load(&dir()?, id.trim())
+}
+
+/// Where `job` stands now.
+pub fn state(job: &Job) -> State {
+    if job.stopped {
+        return State::Stopped;
+    }
+    if job.ended.is_some() {
+        return State::Ended(job.exit);
+    }
+    if alive(job) {
+        return State::Running;
+    }
+    // Ended with no Po to see it: the code the shell wrote, if it could.
+    let code = dir()
+        .and_then(|d| std::fs::read_to_string(code_path(&d, &job.id)).ok())
+        .and_then(|c| c.trim().parse::<i32>().ok());
+    State::Ended(code)
+}
+
+/// Every job known, the running ones first, then the most recent.
+pub fn list() -> Vec<(Job, State)> {
+    let Some(dir) = dir() else { return Vec::new() };
+    prune(&dir);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut jobs: Vec<(Job, State)> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| serde_json::from_str::<Job>(&std::fs::read_to_string(e.path()).ok()?).ok())
+        .map(|job| {
+            let state = state(&job);
+            (job, state)
+        })
+        .collect();
+    jobs.sort_by(|(a, sa), (b, sb)| sb.running().cmp(&sa.running()).then(b.started.cmp(&a.started)));
+    jobs
+}
+
+/// How many run now.
+pub fn running() -> usize {
+    list().iter().filter(|(_, s)| s.running()).count()
+}
+
+/// The end of its output: the last `lines` lines, at most 64 KiB read.
+pub fn output(id: &str, lines: usize) -> Option<String> {
+    let path = log_path(id.trim())?;
+    let bytes = std::fs::read(&path).ok()?;
+    let start = bytes.len().saturating_sub(64 * 1024);
+    let text = String::from_utf8_lossy(&bytes[start..]).replace('\r', "");
+    let all: Vec<&str> = text.lines().collect();
+    Some(all[all.len().saturating_sub(lines)..].join("\n"))
+}
+
+/// Stops the job and what it started. Returns its label.
+pub fn stop(id: &str) -> Result<String, String> {
+    let dir = dir().ok_or("no folder for Po's jobs")?;
+    let mut job = load(&dir, id.trim()).ok_or_else(|| format!("no job {id}"))?;
+    if !state(&job).running() {
+        return Err(format!("{} is not running", job.id));
+    }
+    #[cfg(windows)]
+    {
+        if !win::terminate(&job.id) {
+            // Its job could not be reached: the process tree, as far as its links go.
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &job.pid.to_string()])
+                .creation_flags(0x0800_0000)
+                .output();
+        }
+    }
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill").args(["-TERM", "--", &format!("-{}", job.pid)]).status();
+    }
+    job.stopped = true;
+    job.ended = Some(now());
+    save(&dir, &job).map_err(|e| e.to_string())?;
+    Ok(job.label)
+}
+
+/// Forgets what ended long ago: its record, its log, its code.
+fn prune(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let limit = now().saturating_sub(KEEP_ENDED_SECS);
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(job) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Job>(&t).ok()) else { continue };
+        let ended = job.ended.or_else(|| (!alive(&job)).then_some(job.started));
+        if ended.is_some_and(|at| at < limit) {
+            for ext in ["json", "log", "code"] {
+                let _ = std::fs::remove_file(dir.join(format!("{}.{ext}", job.id)));
+            }
+        }
+    }
+}
+
+/// Whether its process still runs - the same process, not another one given its pid since.
+fn alive(job: &Job) -> bool {
+    #[cfg(windows)]
+    {
+        win::alive(job.pid, job.created)
+    }
+    #[cfg(unix)]
+    {
+        std::process::Command::new("kill")
+            .args(["-0", &job.pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, OpenJobObjectW, TerminateJobObject};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    const JOB_OBJECT_TERMINATE: u32 = 0x0008;
+    const STILL_ACTIVE: u32 = 259;
+
+    fn name(id: &str) -> Vec<u16> {
+        format!("Local\\po-job-{id}").encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Puts the process in a job named after `id`, which lives as long as one of its processes:
+    /// another Po opens it by its name to stop them all.
+    pub fn adopt(id: &str, process: std::os::windows::io::RawHandle) {
+        let name = name(id);
+        // SAFETY: a named job with default security; both handles are checked or alive.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), name.as_ptr());
+            if job.is_null() {
+                return;
+            }
+            AssignProcessToJobObject(job, process as HANDLE);
+            // The handle is left open for the life of this Po, and closed by the system at its
+            // exit: no limit kills the processes then, and the job and its name live on as long
+            // as one of them runs.
+        }
+    }
+
+    pub fn terminate(id: &str) -> bool {
+        let name = name(id);
+        // SAFETY: the name is a NUL-terminated wide string; the handle is checked and closed.
+        unsafe {
+            let job = OpenJobObjectW(JOB_OBJECT_TERMINATE, 0, name.as_ptr());
+            if job.is_null() {
+                return false;
+            }
+            let done = TerminateJobObject(job, 1) != 0;
+            CloseHandle(job);
+            done
+        }
+    }
+
+    fn filetime(t: FILETIME) -> u64 {
+        (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
+    }
+
+    pub fn creation_time(process: std::os::windows::io::RawHandle) -> Option<u64> {
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: the handle is alive (held by the caller), the four out-pointers are valid.
+        let ok = unsafe { GetProcessTimes(process as HANDLE, &mut created, &mut exited, &mut kernel, &mut user) } != 0;
+        ok.then(|| filetime(created))
+    }
+
+    pub fn alive(pid: u32, created: u64) -> bool {
+        // SAFETY: the handle is checked, read, and closed once.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let running = GetExitCodeProcess(process, &mut code) != 0 && code == STILL_ACTIVE;
+            let same = created == 0 || creation_time(process as _) == Some(created);
+            CloseHandle(process);
+            running && same
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn scratch() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir) {
+        let guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: the tests that set it are serialised by ENV.
+        unsafe { std::env::set_var("PO_JOBS_DIR", dir.path()) };
+        (guard, dir)
+    }
+
+    fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+        for _ in 0..200 {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    /// A job runs on its own, writes its log, and its end and code are known.
+    #[test]
+    fn a_job_runs_detached_and_its_output_and_end_are_known() {
+        let (_guard, dir) = scratch();
+        let job = start("echo hello from the job", dir.path(), "", Some("s1".into())).unwrap();
+        assert!(job.id.starts_with('j'));
+        assert_eq!(job.label, "echo hello from the job");
+        assert!(wait_for(|| matches!(state(&get(&job.id).unwrap()), State::Ended(_))), "it ends");
+        assert_eq!(state(&get(&job.id).unwrap()), State::Ended(Some(0)));
+        assert!(output(&job.id, 10).unwrap().contains("hello from the job"));
+        assert_eq!(list().len(), 1);
+        assert_eq!(running(), 0);
+    }
+
+    /// A job that runs is stopped, with what it started, and says so.
+    #[test]
+    fn a_running_job_is_stopped_with_its_children() {
+        let (_guard, dir) = scratch();
+        let job = start("sleep 30", dir.path(), "a long wait", None).unwrap();
+        assert!(wait_for(|| state(&get(&job.id).unwrap()).running()));
+        assert_eq!(running(), 1);
+        assert_eq!(stop(&job.id).unwrap(), "a long wait");
+        assert_eq!(state(&get(&job.id).unwrap()), State::Stopped);
+        assert!(stop(&job.id).is_err(), "stopped once");
+        assert!(wait_for(|| !alive(&get(&job.id).unwrap())), "its process is gone");
+    }
+
+    #[test]
+    fn a_long_command_reads_as_its_first_line() {
+        assert_eq!(short("\n  python watchdog.py --once\nmore", 60), "python watchdog.py --once");
+        assert_eq!(short("abcdefghij", 5), "abcd…");
+    }
+}
