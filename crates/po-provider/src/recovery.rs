@@ -34,8 +34,65 @@ pub fn recover(text: &str, known_tools: &[String]) -> (String, Vec<RecoveredCall
         calls.extend(found);
     }
 
-    calls.retain(|call| known_tools.iter().any(|known| known == &call.name));
+    // A name the model wrote its own way (`Read`, `run`, `exec`: the spellings of the harnesses it
+    // was trained on, seen on Strata with Qwen3.8 on 2026-11-29) is the declared tool it means,
+    // when that tool is declared; its arguments are renamed the same way.
+    let calls = calls.into_iter().filter_map(|call| resolve(call, known_tools)).collect();
     (cleaned.trim().to_owned(), calls)
+}
+
+/// Other spellings of Po's tools, from the harnesses models were trained on: a name is mapped
+/// only to a tool the request declared, never guessed beyond this list.
+const SYNONYMS: &[(&str, &[&str])] = &[
+    ("bash", &["run", "exec", "execute", "shell", "terminal", "sh", "cmd", "command", "run_command", "execute_command", "run_shell_command", "bash_tool"]),
+    ("read", &["read_file", "view", "view_file", "cat", "open_file", "readfile"]),
+    ("write", &["write_file", "create_file", "writefile", "save_file"]),
+    ("edit", &["edit_file", "str_replace", "replace", "str_replace_editor", "multiedit", "apply_edit"]),
+    ("grep", &["search", "search_files", "grep_search", "rg", "ripgrep"]),
+    ("glob", &["find", "find_files", "file_search", "glob_files"]),
+    ("list", &["ls", "list_dir", "list_directory", "list_files"]),
+    ("web_fetch", &["webfetch", "fetch", "fetch_url", "browse", "open_url"]),
+    ("web_search", &["websearch", "search_web", "internet_search"]),
+];
+
+/// Argument names of the same harnesses, for the tools whose own names differ.
+const ARGUMENT_SYNONYMS: &[(&str, &[&str])] = &[
+    ("path", &["file_path", "filepath", "filename", "file", "directory", "dir"]),
+    ("old", &["old_string", "old_str", "old_text", "search"]),
+    ("new", &["new_string", "new_str", "new_text", "replacement"]),
+    ("all", &["replace_all"]),
+    ("command", &["cmd", "script"]),
+];
+
+/// The declared tool a recovered call means, with its arguments in that tool's names; `None`
+/// when it names no declared tool.
+fn resolve(mut call: RecoveredCall, known_tools: &[String]) -> Option<RecoveredCall> {
+    if known_tools.iter().any(|known| known == &call.name) {
+        return Some(call);
+    }
+    let bare = call.name.trim();
+    let bare = ["functions.", "tools.", "default_api."].iter().fold(bare, |n, prefix| n.strip_prefix(prefix).unwrap_or(n));
+    let lower = bare.to_lowercase().replace('-', "_");
+    let target = known_tools.iter().find(|known| known.to_lowercase() == lower).cloned().or_else(|| {
+        SYNONYMS
+            .iter()
+            .find(|(_, others)| others.contains(&lower.as_str()))
+            .map(|(tool, _)| (*tool).to_owned())
+            .filter(|tool| known_tools.contains(tool))
+    })?;
+    if let Value::Object(arguments) = &mut call.arguments {
+        for (name, others) in ARGUMENT_SYNONYMS {
+            if arguments.contains_key(*name) {
+                continue;
+            }
+            if let Some(other) = others.iter().find(|o| arguments.contains_key(**o)) {
+                let value = arguments.remove(*other).unwrap_or(Value::Null);
+                arguments.insert((*name).to_owned(), value);
+            }
+        }
+    }
+    call.name = target;
+    Some(call)
 }
 
 /// Converts the recovered calls into canonical blocks, ready to join the message.
@@ -162,6 +219,32 @@ mod tests {
 
     fn tools() -> Vec<String> {
         ["glob", "read", "grep", "bash"].iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The calls Strata gave back as text on 2026-11-29: the model wrote the names of the
+    /// harnesses it was trained on.
+    #[test]
+    fn a_tool_written_its_own_way_is_the_declared_one() {
+        let text = "<tool_call>\n<function=Read>\n<parameter=file_path>\nsrc/main.rs\n</parameter>\n</function>\n</tool_call>";
+        let (rest, calls) = recover(text, &tools());
+        assert_eq!(calls.len(), 1, "{rest}");
+        assert_eq!(calls[0].name, "read");
+        assert_eq!(calls[0].arguments["path"], "src/main.rs");
+        assert!(calls[0].arguments.get("file_path").is_none());
+
+        let (_, calls) = recover(r#"<tool_call>{"name": "exec", "arguments": {"cmd": "cargo build"}}</tool_call>"#, &tools());
+        assert_eq!((calls[0].name.as_str(), calls[0].arguments["command"].as_str()), ("bash", Some("cargo build")));
+        let (_, calls) = recover(r#"<tool_call>{"name": "functions.Grep", "arguments": {"pattern": "fn"}}</tool_call>"#, &tools());
+        assert_eq!(calls[0].name, "grep");
+    }
+
+    #[test]
+    fn a_name_that_means_no_declared_tool_is_not_run() {
+        let (_, calls) = recover(r#"<tool_call>{"name": "delete_everything", "arguments": {}}</tool_call>"#, &tools());
+        assert!(calls.is_empty());
+        // A synonym of a tool the request did not declare is not mapped either.
+        let (_, calls) = recover(r#"<tool_call>{"name": "write_file", "arguments": {"path": "a"}}</tool_call>"#, &tools());
+        assert!(calls.is_empty());
     }
 
     #[test]

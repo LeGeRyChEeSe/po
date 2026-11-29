@@ -1112,6 +1112,72 @@ struct DetachedCall {
     handle: tokio::task::JoinHandle<ToolOutcome>,
 }
 
+/// Holds back, in the text streamed to the screen, the markup of a tool call written as text
+/// (`<tool_call>`, `<function=…>`): the server or the recovery reads it as a call, or drops it -
+/// either way it is not words for the user, who saw it scroll by (2026-11-29).
+#[derive(Default)]
+struct CallMarkupFilter {
+    held: String,
+    /// Inside a call's markup, until this closing tag.
+    closing: Option<&'static str>,
+}
+
+impl CallMarkupFilter {
+    const OPENINGS: [(&'static str, &'static str); 2] = [("<tool_call>", "</tool_call>"), ("<function=", "</function>")];
+
+    /// The part of `text` to show now.
+    fn push(&mut self, text: &str) -> String {
+        self.held.push_str(text);
+        let mut shown = String::new();
+        loop {
+            match self.closing {
+                Some(close) => match self.held.find(close) {
+                    Some(at) => {
+                        self.held.drain(..at + close.len());
+                        self.closing = None;
+                    }
+                    None => {
+                        // Keep only what may be the start of the closing tag.
+                        let keep = self.held.len().saturating_sub(close.len());
+                        let cut = (keep..=self.held.len()).find(|i| self.held.is_char_boundary(*i)).unwrap_or(self.held.len());
+                        self.held.drain(..cut);
+                        return shown;
+                    }
+                },
+                None => {
+                    let found = Self::OPENINGS.iter().filter_map(|(open, close)| self.held.find(open).map(|at| (at, *open, *close))).min_by_key(|(at, ..)| *at);
+                    match found {
+                        Some((at, open, close)) => {
+                            shown.push_str(self.held[..at].trim_end_matches('\n'));
+                            self.held.drain(..at + open.len());
+                            self.closing = Some(close);
+                        }
+                        None => {
+                            // Hold a tail that may be the start of an opening tag.
+                            let hold = Self::OPENINGS
+                                .iter()
+                                .flat_map(|(open, _)| (1..open.len()).rev().filter(|n| self.held.ends_with(&open[..*n])).take(1))
+                                .max()
+                                .unwrap_or(0);
+                            // The line breaks before a tag that may open go with it.
+                            let hold = if hold > 0 {
+                                let before = &self.held[..self.held.len() - hold];
+                                hold + (before.len() - before.trim_end_matches('\n').len())
+                            } else {
+                                hold
+                            };
+                            let cut = self.held.len() - hold;
+                            shown.push_str(&self.held[..cut]);
+                            self.held.drain(..cut);
+                            return shown;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Aborts a spawned call when the turn stops while waiting for it (Escape): dropping the call's
 /// future is what kills its process tree, as when it ran in place.
 struct AbortOnDrop(Option<tokio::task::JoinHandle<ToolOutcome>>);
@@ -4535,11 +4601,18 @@ impl Agent {
         }
 
         // Fragments are handed to the interface as they arrive: accumulating them to deliver
-        // them in one block at the end would defeat the whole point of streaming.
+        // them in one block at the end would defeat the whole point of streaming. The markup of
+        // a call written as text is held back: once read, it is a call, not words.
+        let mut markup = CallMarkupFilter::default();
         let response = provider
             .stream(&request, &mut |delta| {
                 match delta {
-                    po_provider::Delta::Text(text) => sink(AgentEvent::TextDelta(text)),
+                    po_provider::Delta::Text(text) => {
+                        let shown = markup.push(&text);
+                        if !shown.is_empty() {
+                            sink(AgentEvent::TextDelta(shown));
+                        }
+                    }
                     po_provider::Delta::Queued => sink(AgentEvent::Queued),
                     po_provider::Delta::Thinking(text) => {
                         sink(AgentEvent::ThinkingDelta(text.chars().count()));
@@ -6892,6 +6965,20 @@ mod tests {
         assert_eq!(std::fs::read_to_string(h._dir.path().join("f.txt")).unwrap(), "a", "nothing ran");
         let seen = seen.lock().unwrap();
         assert!(matches!(&seen[1].messages.last().unwrap().content[0], ContentBlock::ToolResult { content, is_error: true, .. } if content == IN_PLACE_REFUSED));
+    }
+
+    #[test]
+    fn the_markup_of_a_call_written_as_text_does_not_scroll_by() {
+        let mut filter = CallMarkupFilter::default();
+        let mut shown = String::new();
+        for piece in ["Je lis le fichier.", "\n<tool", "_call>\n<function=Read>\n<parameter=file_path>\nsrc/a.rs\n</param", "eter>\n</function>\n</tool_call>", " Fini."] {
+            shown.push_str(&filter.push(piece));
+        }
+        assert_eq!(shown, "Je lis le fichier. Fini.");
+        // Plain text, with a lone `<`, goes through whole.
+        let mut filter = CallMarkupFilter::default();
+        assert_eq!(filter.push("a < b"), "a < b");
+        assert_eq!(filter.push(" et <b>gras</b>"), " et <b>gras</b>");
     }
 
     #[test]
