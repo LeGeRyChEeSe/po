@@ -362,4 +362,20 @@
     <string name="labs_kind_improvement">amélioration</string>
     <string name="labs_kind_idea">idée</string>
     <string name="labs_drop">Retirer</string>
+    <string name="jobs_title">Scripts en arrière-plan</string>
+    <string name="jobs_note">Lancés par Po, ils tournent détachés sur le PC : ils survivent à la session et à un plantage de Po.</string>
+    <string name="jobs_none">Aucun script en arrière-plan</string>
+    <string name="jobs_stop_title">Arrêter ce script ?</string>
+    <string name="jobs_stop_text">%1$s s\'arrête, avec tout ce qu\'il a lancé.</string>
+    <string name="jobs_stop">Arrêter</string>
+    <string name="jobs_running">en cours</string>
+    <string name="jobs_done">terminé</string>
+    <string name="jobs_failed">échec (code %1$d)</string>
+    <string name="jobs_stopped">arrêté</string>
+    <string name="jobs_ended">terminé</string>
+    <string name="hold_line">%1$s : le moteur est arrêté exprès par un script depuis %2$d min, il revient tout seul.</string>
+    <string name="hold_asked">Reprise demandée : le script arrête son travail et rend le moteur…</string>
+    <string name="hold_silent">Le script ne répond pas.</string>
+    <string name="hold_take_back">Reprendre la main</string>
+    <string name="hold_force">Forcer la reprise</string>
 </resources>

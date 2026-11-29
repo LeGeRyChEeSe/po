@@ -120,6 +120,10 @@ enum Script {
     /// silence. `complete` when the conversation already shows the call being answered: the fake
     /// model then sends it again, whole.
     Cut { complete: bool },
+    /// A job started in the background with `bash`: a real command, detached from Po, that ticks
+    /// for ten minutes - to try the jobs' list (↓), their output, their stop, and that they
+    /// outlive Po.
+    Background,
 }
 
 fn script(request: &Value) -> Script {
@@ -146,6 +150,9 @@ fn script(request: &Value) -> Script {
     // A user asking for the cut scenario (see `po dev`'s hint): the call is written, then cut.
     if last.contains("cut-off") {
         return Script::Cut { complete: false };
+    }
+    if last.contains("background") {
+        return Script::Background;
     }
     let count = last
         .split(|c: char| !c.is_ascii_digit())
@@ -225,6 +232,21 @@ async fn complete(stream: &mut TcpStream, request: &Value) -> std::io::Result<()
         Script::Conclude { count } => {
             sse.words(&format!("The {count} fake subagents are done. Nothing was modified: this is a sandbox."), 25)
                 .await?
+        }
+        Script::Background => {
+            sse.words("Starting a job in the background: it outlives this session.", 25).await?;
+            let arguments = json!({
+                "command": "for i in $(seq 1 600); do echo \"tick $i\"; sleep 1; done",
+                "background": true,
+                "description": "sandbox job ticking for ten minutes",
+            });
+            sse.delta(
+                json!({"tool_calls": [{"index": 0, "id": "job-1", "type": "function", "function": {"name": "bash", "arguments": arguments.to_string()}}]}),
+                None,
+            )
+            .await?;
+            sse.delta(json!({}), Some("tool_calls")).await?;
+            return sse.end().await;
         }
         Script::Cut { complete } => {
             // The output limit reached inside a call: thinking, then half a JSON, then `length`.

@@ -182,6 +182,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     var agentShown by remember { mutableStateOf<String?>(null) }
     var contextOpen by remember { mutableStateOf(false) }
     var labsOpen by remember { mutableStateOf(false) }
+    var jobsOpen by remember { mutableStateOf(false) }
     var toolShown by remember { mutableStateOf<ItemRec?>(null) }
     // Where that call sits in the conversation: the sheet reads the row live from there, so a call
     // opened while it runs shows its end (output, done) instead of a copy frozen at the tap.
@@ -292,6 +293,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                             Icon(PoIcons.Hardware, stringResource(R.string.hardware_title), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                         }
                         status?.labsState?.let { LabsChip(it) { labsOpen = true } }
+                        status?.jobs?.takeIf { it.isNotEmpty() }?.let { JobsChip(it) { jobsOpen = true } }
                         val agents = state.subagents.filter { it.id != LABS_VIEW }
                         if (agents.isNotEmpty()) SubagentsChip(agents) { agentsOpen = true }
                         if (status != null && status.contextWindow > 0u) ContextGauge(status.contextUsed.toLong(), status.contextWindow.toLong()) { contextOpen = true }
@@ -371,6 +373,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
         bottomBar = {
             Column(Modifier.navigationBarsPadding().imePadding()) {
                 if (!state.closed || readOnly) {
+                    state.status?.hold?.let { HoldBanner(state, it) }
                     ContextWarningBanner(state)
                     SetAside(state)
                     Queue(state)
@@ -598,6 +601,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     if (agentsOpen) SubagentsSheet(state.subagents.filter { it.id != LABS_VIEW }, onClose = { agentsOpen = false }) { agentsOpen = false; agentShown = it }
     val labsShown = status?.labsState
     if (labsOpen && labsShown != null) LabsSheet(state, labsShown) { labsOpen = false }
+    if (jobsOpen) JobsSheet(state, status?.jobs.orEmpty()) { jobsOpen = false }
     agentShown?.let { id -> SubagentView(state, id) { agentShown = null } }
     // The level is chosen, not cycled: each one with what it shows, the current one marked.
     if (verbosityOpen) {

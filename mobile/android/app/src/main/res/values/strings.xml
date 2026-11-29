@@ -362,4 +362,20 @@
     <string name="labs_kind_improvement">improvement</string>
     <string name="labs_kind_idea">idea</string>
     <string name="labs_drop">Withdraw</string>
+    <string name="jobs_title">Background jobs</string>
+    <string name="jobs_note">Started by Po, they run detached on the PC: they outlive the session and a crash of Po.</string>
+    <string name="jobs_none">No background job</string>
+    <string name="jobs_stop_title">Stop this job?</string>
+    <string name="jobs_stop_text">%1$s stops, with every process it started.</string>
+    <string name="jobs_stop">Stop</string>
+    <string name="jobs_running">running</string>
+    <string name="jobs_done">done</string>
+    <string name="jobs_failed">failed (code %1$d)</string>
+    <string name="jobs_stopped">stopped</string>
+    <string name="jobs_ended">ended</string>
+    <string name="hold_line">%1$s: the engine is stopped on purpose by a script for %2$d min, and comes back by itself.</string>
+    <string name="hold_asked">Hand back asked: the script stops its work and gives the engine back…</string>
+    <string name="hold_silent">The script does not answer.</string>
+    <string name="hold_take_back">Take the hand back</string>
+    <string name="hold_force">Force it</string>
 </resources>
