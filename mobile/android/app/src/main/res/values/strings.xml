@@ -351,6 +351,7 @@
     <string name="labs_state_front">Po Labs is working, in front.</string>
     <string name="labs_state_paused">Po Labs is paused.</string>
     <string name="labs_state_busy">Po Labs is busy.</string>
+    <string name="labs_failed">Its last run failed: %1$s</string>
     <string name="labs_state_elsewhere">Po Labs is open in the project %1$s.</string>
     <string name="labs_state_idle">Po Labs is waiting.</string>
     <string name="labs_ask_verdict">A change waits for your verdict.</string>

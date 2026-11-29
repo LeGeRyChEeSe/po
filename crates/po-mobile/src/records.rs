@@ -289,6 +289,8 @@ pub struct LabsRec {
     pub trial: Option<LabsTrialRec>,
     pub review: Vec<LabsContributionRec>,
     pub done: u32,
+    /// Why its last run alongside failed, while it rests.
+    pub failed: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -348,6 +350,7 @@ impl From<&po_wire::LabsState> for LabsRec {
                 })
                 .collect(),
             done: l.done,
+            failed: l.failed.clone(),
         }
     }
 }

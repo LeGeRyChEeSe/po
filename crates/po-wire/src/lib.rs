@@ -333,6 +333,8 @@ pub struct LabsState {
     pub review: Vec<LabsContribution>,
     /// Requests already done (kept), for the count.
     pub done: u32,
+    /// Why its last run alongside failed, until it is launched again.
+    pub failed: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -258,6 +258,8 @@ pub struct App {
     /// Po Labs works alongside the user's session (a server with several slots): what it is
     /// doing, for its card.
     pub labs_activity: Option<String>,
+    /// Why Po Labs' last run alongside failed: the phone shows it as the terminal's error line.
+    pub labs_failed: Option<String>,
     /// Restart asked while Po Labs still works or the input is not empty: done once both are free.
     restart_noted: bool,
     /// Po Labs came back from working alongside: its session is to be saved.
@@ -600,6 +602,7 @@ impl App {
             labs_busy: None,
             labs_works: None,
             labs_activity: None,
+            labs_failed: None,
             restart_noted: false,
             labs_save: false,
             labs_front: false,
@@ -2492,6 +2495,7 @@ fn labs_start_parallel(
     agent.share_slots(ledger.clone());
     labs.share_slots(ledger.clone());
     app.labs_alongside = true;
+    app.labs_failed = None;
     publish_status(app);
     // Its subagents work inside its own card: their updates go nowhere.
     labs.set_subagent_monitor(mpsc::unbounded_channel().0);
@@ -2600,7 +2604,10 @@ fn labs_signal_inner(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSigna
                 app.monitor.apply(U::Finished { id: id(), ok: result.is_ok() });
                 match &result {
                     Ok(()) => app.toast(po_i18n::t!("tui.labs.done_parallel")),
-                    Err(err) => app.error(err.to_string()),
+                    Err(err) => {
+                        app.labs_failed = Some(err.to_string());
+                        app.error(err.to_string());
+                    }
                 }
             }
             app.other_agent = Some(back);
@@ -3688,6 +3695,7 @@ fn labs_state(app: &App) -> Option<po_wire::LabsState> {
             })
             .collect(),
         done: book.items.iter().filter(|i| i.status == labs::Status::Done).count() as u32,
+        failed: app.labs_failed.clone().filter(|_| state == "idle"),
     })
 }
 
@@ -6786,7 +6794,12 @@ The user asked for X; it was done.", po_agent::session::SUMMARY_MARKER)),
         assert!(state.requests[1].core);
         assert!(state.trial.is_none() && state.review.is_empty());
 
+        // A run alongside that failed says why, while Po Labs rests (the terminal's error line).
+        app.labs_failed = Some("transport: connection refused".into());
+        assert_eq!(labs_state(&app).unwrap().failed.as_deref(), Some("transport: connection refused"));
+
         app.labs_alongside = true;
+        assert!(labs_state(&app).unwrap().failed.is_none(), "working: no old failure shown");
         app.labs_activity = Some("read main.rs".into());
         let state = labs_state(&app).unwrap();
         assert_eq!(state.state, "working");

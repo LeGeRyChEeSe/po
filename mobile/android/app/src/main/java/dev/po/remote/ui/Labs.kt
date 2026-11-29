@@ -80,9 +80,11 @@ internal fun LabsChip(labs: LabsRec, onClick: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text("$waiting", style = MaterialTheme.typography.labelLarge)
             }
-            if (labs.ask != null) {
+            // A dot when it waits for the user; red when its last run failed.
+            if (labs.failed != null || labs.ask != null) {
                 Spacer(Modifier.width(5.dp))
-                Box(Modifier.size(7.dp).clip(CircleShape).background(PoColors.Amber))
+                val dot = if (labs.failed != null) MaterialTheme.colorScheme.error else PoColors.Amber
+                Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
             }
         }
     }
@@ -108,6 +110,9 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
             }
             // Where it stands, in one sentence, then what it works on and its last step.
             Text(stateLine(labs), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            labs.failed?.let {
+                Text(stringResource(R.string.labs_failed, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
             labs.task?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             labs.activity?.takeIf { it.isNotBlank() && labs.active() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
