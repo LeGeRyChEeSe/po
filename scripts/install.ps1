@@ -1,13 +1,15 @@
-# Builds Po in release mode and installs it into Cargo's binary folder (already on the
-# PATH): `po` can then be launched from any folder, in any terminal.
-# Run again after every change to Po; the build is incremental.
+# Builds Po (the `local` profile of Cargo.toml) and installs it into Cargo's binary folder
+# (already on the PATH): `po` can then be launched from any folder, in any terminal.
+# Run again after every change to Po: the `local` profile is optimised but quick to rebuild
+# after a small change (no link-time optimisation, many units, incremental); published builds
+# keep `release`.
 #
 #   pwsh -File scripts/install.ps1
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
-cargo build --release -p po --manifest-path (Join-Path $root 'Cargo.toml')
+cargo build --profile local -p po --manifest-path (Join-Path $root 'Cargo.toml')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
@@ -26,7 +28,7 @@ if (Test-Path $target) {
     $old = Join-Path $bin ("po.old-{0}.exe" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
     Move-Item $target $old -Force
 }
-Copy-Item (Join-Path $root 'target\release\po.exe') $target
+Copy-Item (Join-Path $root 'target\local\po.exe') $target
 Get-ChildItem $bin -Filter 'po.old*.exe' | ForEach-Object {
     try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch {}
 }

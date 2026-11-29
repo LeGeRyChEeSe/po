@@ -517,7 +517,21 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
 /// A local model whose server is up but empty (unloaded) is loaded again, so a tap is enough.
 async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, reply: &mut Reply) {
     use po_i18n::t;
-    crate::setup::cancel();
+    // A start of the default model under way in the background gives way to the choice: asked to
+    // stop, and waited for - it watches the same flag as the start below.
+    if crate::setup::is_running() {
+        crate::setup::cancel();
+        for _ in 0..300 {
+            if !crate::setup::is_running() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    // The choice starts a load of its own: a cancel left raised (the one above, an Escape
+    // earlier) stopped it at its first check - "chargement du modèle annulé" at once, the
+    // server killed (2026-11-29).
+    po_tui::clear_load_cancel();
     po_tui::control::mirror().loading(None);
     po_tui::set_progress(None);
     if agent.router().get(id).is_some() {
