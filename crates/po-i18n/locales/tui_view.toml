@@ -464,3 +464,11 @@ en = "Thinking"
 [view.context_warning.hint]
 fr = "/compact pour résumer maintenant"
 en = "/compact to summarize now"
+
+[view.input.hint_turn]
+fr = "Message (lu au prochain point sûr)  ·  {pause} pause  ·  Échap Échap arrêter"
+en = "Message (read at the next safe point)  ·  {pause} pause  ·  Esc Esc stop"
+
+[view.input.hint_labs]
+fr = "Message  ·  Po Labs travaille : {pause} pause  ·  {hand} prendre la main  ·  Échap Échap arrêter"
+en = "Message  ·  Po Labs is working: {pause} pause  ·  {hand} take the hand  ·  Esc Esc stop"

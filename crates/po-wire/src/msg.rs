@@ -35,6 +35,17 @@ pub enum Input {
     Unqueue { index: u32 },
     /// Replaces the text of a waiting message.
     Requeue { index: u32, text: String },
+    /// An action on Po Labs, as the terminal's buttons and keys do it: "launch", "later",
+    /// "pause", "resume", "take_hand", "stop", "keep", "undo", "adjust" (`text`), "add"
+    /// (`text`), "drop" (`id`), "share", "contribution_later", "contribution_delete",
+    /// "edit_code" (`id`), "rewrite" (`id`, `text`).
+    Labs {
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
 /// A command's choices, as the terminal's arrow menu offers them.

@@ -1181,3 +1181,27 @@ en = "auto mode: works until its goals check out - ~3× slower, no more accurate
 [tui.toast.mode_auto_bypass]
 fr = "mode auto · bypass : comme auto (même coût), sans aucune demande d'autorisation"
 en = "auto · bypass mode: like auto (same cost), without any approval request"
+
+[tui.labs.taking_hand]
+fr = "Po Labs s'arrête au prochain point sûr, puis passe au premier plan"
+en = "Po Labs stops at its next safe point, then comes in front"
+
+[tui.labs.in_front]
+fr = "Po Labs passe au premier plan"
+en = "Po Labs comes in front"
+
+[tui.labs.request_added]
+fr = "Demande ajoutée au carnet de Po Labs"
+en = "Request added to Po Labs' notebook"
+
+[tui.labs.request_dropped]
+fr = "Demande retirée du carnet"
+en = "Request withdrawn from the notebook"
+
+[tui.labs.remote_unknown]
+fr = "Action Po Labs inconnue ou incomplète : {action}"
+en = "Unknown or incomplete Po Labs action: {action}"
+
+[tui.labs.remote_after_turn]
+fr = "Le tour en cours doit finir d'abord (pause ou arrêt sont possibles tout de suite)"
+en = "The turn in progress must end first (pause or stop work at once)"

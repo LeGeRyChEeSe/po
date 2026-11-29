@@ -116,6 +116,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         secondary_candidates: Vec::new(),
         model_loaded: None,
         goals: Vec::new(),
+        labs_state: None,
     }
 }
 

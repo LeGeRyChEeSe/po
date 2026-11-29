@@ -271,6 +271,85 @@ pub struct StatusRec {
     pub secondary_candidates: Vec<SecondaryModelRec>,
     /// The task goals and where each stands ("pending", "met", "failed").
     pub goals: Vec<GoalRec>,
+    /// Po Labs and its notebook (`None`: off in this session).
+    pub labs_state: Option<LabsRec>,
+}
+
+/// Po Labs as the terminal shows it (see `po_wire::LabsState`).
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct LabsRec {
+    /// "idle", "working", "front", "paused", "busy", "elsewhere".
+    pub state: String,
+    pub task: Option<String>,
+    pub activity: Option<String>,
+    /// "requests", "adjust", "verdict", "draft", "share"; `None`: nothing proposed.
+    pub ask: Option<String>,
+    pub elsewhere: Option<String>,
+    pub requests: Vec<LabsRequestRec>,
+    pub trial: Option<LabsTrialRec>,
+    pub review: Vec<LabsContributionRec>,
+    pub done: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct LabsRequestRec {
+    pub id: u32,
+    pub summary: String,
+    pub kind: String,
+    pub core: bool,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct LabsTrialRec {
+    pub ids: Vec<u32>,
+    pub summary: String,
+    pub awaiting_verdict: bool,
+    pub revisions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct LabsContributionRec {
+    pub id: u32,
+    pub title: String,
+    pub user_summary: String,
+    pub category: String,
+    pub core: bool,
+}
+
+impl From<&po_wire::LabsState> for LabsRec {
+    fn from(l: &po_wire::LabsState) -> Self {
+        Self {
+            state: l.state.clone(),
+            task: l.task.clone(),
+            activity: l.activity.clone(),
+            ask: l.ask.clone(),
+            elsewhere: l.elsewhere.clone(),
+            requests: l
+                .requests
+                .iter()
+                .map(|r| LabsRequestRec { id: r.id, summary: r.summary.clone(), kind: r.kind.clone(), core: r.core, date: r.date.clone() })
+                .collect(),
+            trial: l.trial.as_ref().map(|t| LabsTrialRec {
+                ids: t.ids.clone(),
+                summary: t.summary.clone(),
+                awaiting_verdict: t.awaiting_verdict,
+                revisions: t.revisions.clone(),
+            }),
+            review: l
+                .review
+                .iter()
+                .map(|c| LabsContributionRec {
+                    id: c.id,
+                    title: c.title.clone(),
+                    user_summary: c.user_summary.clone(),
+                    category: c.category.clone(),
+                    core: c.core,
+                })
+                .collect(),
+            done: l.done,
+        }
+    }
 }
 
 /// One task goal and its state, for the phone.
@@ -478,6 +557,7 @@ impl SessionUpdate {
                 }).collect(),
                 model_loaded: s.model_loaded,
                 goals: s.goals.iter().map(|g| GoalRec { text: g.text.clone(), state: g.state.clone() }).collect(),
+                labs_state: s.labs_state.as_ref().map(LabsRec::from),
             },
             busy: c.busy,
             approval: c.approval.as_ref().map(|a| ApprovalRec { id: a.id, tool: a.tool.clone(), summary: a.summary.clone() }),
@@ -504,6 +584,8 @@ pub enum InputRec {
     Resume,
     Unqueue { index: u32 },
     Requeue { index: u32, text: String },
+    /// An action on Po Labs (see `po_wire::Input::Labs`).
+    Labs { action: String, id: Option<u32>, text: Option<String> },
 }
 
 impl From<InputRec> for po_wire::Input {
@@ -518,6 +600,7 @@ impl From<InputRec> for po_wire::Input {
             InputRec::Resume => po_wire::Input::Resume,
             InputRec::Unqueue { index } => po_wire::Input::Unqueue { index },
             InputRec::Requeue { index, text } => po_wire::Input::Requeue { index, text },
+            InputRec::Labs { action, id, text } => po_wire::Input::Labs { action, id, text },
         }
     }
 }

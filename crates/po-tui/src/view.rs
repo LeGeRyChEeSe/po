@@ -2050,16 +2050,25 @@ fn input_widget<'a>(
     }
     if text.is_empty() {
         // Empty input: what can be done, in place of the text. Disappears as soon as typing starts.
-        let hint = if app.labs_rewriting.is_some() {
-            po_i18n::t!("view.input.hint_contrib_edit")
+        let hint: String = if app.labs_rewriting.is_some() {
+            po_i18n::t!("view.input.hint_contrib_edit").to_owned()
         } else if app.labs_revising {
-            po_i18n::t!("view.input.hint_revise")
+            po_i18n::t!("view.input.hint_revise").to_owned()
+        } else if width >= 70 && app.status.busy {
+            // During a turn: how to pause and stop it, which nothing else shows.
+            po_i18n::t!("view.input.hint_turn", pause = crate::labs::shortcut("pause").label())
+        } else if width >= 70 && app.labs_alongside {
+            po_i18n::t!(
+                "view.input.hint_labs",
+                pause = crate::labs::shortcut("pause").label(),
+                hand = crate::labs::shortcut("labs").label()
+            )
         } else if width >= 70 {
-            po_i18n::t!("view.input.hint_wide")
+            po_i18n::t!("view.input.hint_wide").to_owned()
         } else if width >= 36 {
-            po_i18n::t!("view.input.hint_mid")
+            po_i18n::t!("view.input.hint_mid").to_owned()
         } else {
-            po_i18n::t!("view.input.hint_short")
+            po_i18n::t!("view.input.hint_short").to_owned()
         };
         current.push(Span::styled(hint, colors.style(Color::DarkGray, true)));
     }

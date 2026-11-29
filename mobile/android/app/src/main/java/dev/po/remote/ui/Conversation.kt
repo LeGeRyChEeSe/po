@@ -181,6 +181,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     var agentsOpen by remember { mutableStateOf(false) }
     var agentShown by remember { mutableStateOf<String?>(null) }
     var contextOpen by remember { mutableStateOf(false) }
+    var labsOpen by remember { mutableStateOf(false) }
     var toolShown by remember { mutableStateOf<ItemRec?>(null) }
     // Where that call sits in the conversation: the sheet reads the row live from there, so a call
     // opened while it runs shows its end (output, done) instead of a copy frozen at the tap.
@@ -272,7 +273,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                             val subParts = listOfNotNull(
                                 status?.model?.takeIf { it.isNotBlank() },
                                 status?.placement?.takeIf { it.isNotBlank() },
-                                if (status?.labs == true) "Po Labs" else null,
+                                null,
                             )
                             val sub = subParts.joinToString(" · ")
                             // The model on one line; the branch and its changes are in the strip below.
@@ -290,7 +291,9 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                         IconButton(onClick = { state.openHardware(screen.pc) }) {
                             Icon(PoIcons.Hardware, stringResource(R.string.hardware_title), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                         }
-                        if (state.subagents.isNotEmpty()) SubagentsChip(state.subagents) { agentsOpen = true }
+                        status?.labsState?.let { LabsChip(it) { labsOpen = true } }
+                        val agents = state.subagents.filter { it.id != LABS_VIEW }
+                        if (agents.isNotEmpty()) SubagentsChip(agents) { agentsOpen = true }
                         if (status != null && status.contextWindow > 0u) ContextGauge(status.contextUsed.toLong(), status.contextWindow.toLong()) { contextOpen = true }
                         IconButton(onClick = { overflow = true }) { Icon(Icons.Default.MoreVert, null) }
                         DropdownMenu(overflow, { overflow = false }) {
@@ -592,7 +595,9 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
         val live = state.rows.getOrNull(toolAt)?.takeIf { it.kind == ItemKind.TOOL && it.title == shown.title } ?: shown
         ToolSheet(live) { toolShown = null; toolAt = -1 }
     }
-    if (agentsOpen) SubagentsSheet(state.subagents, onClose = { agentsOpen = false }) { agentsOpen = false; agentShown = it }
+    if (agentsOpen) SubagentsSheet(state.subagents.filter { it.id != LABS_VIEW }, onClose = { agentsOpen = false }) { agentsOpen = false; agentShown = it }
+    val labsShown = status?.labsState
+    if (labsOpen && labsShown != null) LabsSheet(state, labsShown) { labsOpen = false }
     agentShown?.let { id -> SubagentView(state, id) { agentShown = null } }
     // The level is chosen, not cycled: each one with what it shows, the current one marked.
     if (verbosityOpen) {

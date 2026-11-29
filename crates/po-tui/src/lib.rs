@@ -209,6 +209,11 @@ pub struct App {
     pub labs_back: bool,
     /// `/labs go`: the Po Labs session in front, even when it could work alongside.
     pub labs_front_request: bool,
+    /// Po Labs works alongside, in a task of its own: the hint, the phone and Esc reach it.
+    pub labs_alongside: bool,
+    /// The user took the hand on Po Labs working alongside: once it has paused, it comes in
+    /// front, where it is driven like the session (messages, pause, stop).
+    pub labs_take_hand: bool,
     /// The user's session since Po started: turns ended and tools called, so that the change on
     /// trial is asked about once it could be seen at work.
     pub labs_seen: (usize, usize),
@@ -571,6 +576,8 @@ impl App {
             labs_dismissed: 0,
             other_agent: None,
             labs_front_request: false,
+            labs_alongside: false,
+            labs_take_hand: false,
             labs_seen: (0, 0),
             labs_since: std::time::Instant::now(),
             labs_verdict_later: None,
@@ -2314,6 +2321,9 @@ fn labs_presence(app: &mut App, running: bool) {
     if !app.labs || app.labs_presence_at.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
         return;
     }
+    // The notebook may have changed in another session: the phone follows (sent only if it did).
+    app.labs_book = labs::Notebook::load();
+    publish_status(app);
     app.labs_presence_at = Some(std::time::Instant::now());
     let mark = labs::installed_mark();
     if mark != app.labs_mark {
@@ -2481,6 +2491,8 @@ fn labs_start_parallel(
     };
     agent.share_slots(ledger.clone());
     labs.share_slots(ledger.clone());
+    app.labs_alongside = true;
+    publish_status(app);
     // Its subagents work inside its own card: their updates go nowhere.
     labs.set_subagent_monitor(mpsc::unbounded_channel().0);
     let prompt = labs_prompt(&app.labs_book, &labs);
@@ -2515,6 +2527,12 @@ fn labs_start_parallel(
 
 /// What Po Labs working alongside said: its card follows, and at the end it is put aside again.
 fn labs_signal(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSignal) {
+    labs_signal_inner(app, run, signal);
+    // What Po Labs does shows on the phone too (sent only when it changed).
+    publish_status(app);
+}
+
+fn labs_signal_inner(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSignal) {
     use po_agent::SubagentUpdate as U;
     let id = || LABS_VIEW.to_owned();
     match signal {
@@ -2559,10 +2577,17 @@ fn labs_signal(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSignal) {
                 }
                 let mut current = Some(current);
                 for event in left {
-                    labs_signal(app, &mut current, LabsSignal::Event(event));
+                    labs_signal_inner(app, &mut current, LabsSignal::Event(event));
                 }
             }
             app.labs_activity = None;
+            app.labs_alongside = false;
+            publish_status(app);
+            // Taken in hand: in front now, where its paused turn goes on with the user.
+            if std::mem::take(&mut app.labs_take_hand) {
+                app.labs_front_request = true;
+                app.labs_launch = true;
+            }
             let Some(done) = done else {
                 app.monitor.apply(U::Finished { id: id(), ok: false });
                 return;
@@ -2582,6 +2607,20 @@ fn labs_signal(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSignal) {
             app.labs_save = true;
         }
     }
+}
+
+/// Takes the hand on Po Labs working alongside: it pauses at its next safe point, then comes in
+/// front (see `labs_take_hand` in `App`).
+fn labs_take_hand(app: &mut App, run: &LabsRun) {
+    run.pause.store(true, std::sync::atomic::Ordering::Relaxed);
+    app.labs_take_hand = true;
+    app.toast(po_i18n::t!("tui.labs.taking_hand"));
+}
+
+/// `/labs main`, `/labs hand`: the command that takes the hand on Po Labs.
+fn is_take_hand(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    matches!(words[..], ["/labs", "main" | "hand" | "main-propre"])
 }
 
 /// Saves the Po Labs session that came back from working alongside.
@@ -3525,7 +3564,7 @@ pub fn publish_status(app: &App) {
         work_mode: app.work_mode.as_ref().map(|m| m.get().label().to_owned()).unwrap_or_default(),
         budget: app.status.mode.map(|m| m.label().to_owned()).unwrap_or_default(),
         effort: app.remote_effort.clone(),
-        busy: app.status.busy,
+        busy: app.status.busy || app.labs_alongside,
         context_used,
         context_window,
         cost: app.status.cost,
@@ -3575,7 +3614,181 @@ pub fn publish_status(app: &App) {
                 .to_owned(),
             })
             .collect(),
+        labs_state: labs_state(app),
     });
+}
+
+/// Po Labs as the terminal shows it, for the phone: what it does, what it proposes, its
+/// notebook (`None` when it is off).
+fn labs_state(app: &App) -> Option<po_wire::LabsState> {
+    if !app.labs {
+        return None;
+    }
+    let book = &app.labs_book;
+    let paused_aside = app.other_agent.as_ref().is_some_and(Agent::is_paused);
+    let state = if app.labs_elsewhere.is_some() {
+        "elsewhere"
+    } else if app.labs_busy.is_some() {
+        "busy"
+    } else if app.labs_alongside {
+        "working"
+    } else if app.labs_front && app.user_pause {
+        "paused"
+    } else if app.labs_front && app.status.busy {
+        "front"
+    } else if paused_aside {
+        "paused"
+    } else {
+        "idle"
+    };
+    let task = app.labs_busy.clone().or_else(|| match &book.trial {
+        Some(trial) if !trial.revisions.is_empty() || !book.awaiting_verdict() => Some(trial.summary.clone()),
+        _ if matches!(state, "working" | "front" | "paused") => book.pending().first().map(|r| r.summary.clone()),
+        _ => None,
+    });
+    let ask = app.labs_proposal().map(|ask| {
+        match ask {
+            LabsAsk::Requests(_) => "requests",
+            LabsAsk::Adjust => "adjust",
+            LabsAsk::Verdict => "verdict",
+            LabsAsk::Draft => "draft",
+            LabsAsk::Share(_) => "share",
+        }
+        .to_owned()
+    });
+    Some(po_wire::LabsState {
+        state: state.to_owned(),
+        task,
+        activity: app.labs_activity.clone(),
+        ask,
+        elsewhere: app.labs_elsewhere.as_ref().map(|l| l.project.clone()),
+        requests: book
+            .pending()
+            .into_iter()
+            .map(|r| po_wire::LabsRequest { id: r.id, summary: r.summary.clone(), kind: r.kind.clone(), core: r.core, date: r.date.clone() })
+            .collect(),
+        trial: book.trial.as_ref().map(|t| po_wire::LabsTrial {
+            ids: t.ids.clone(),
+            summary: t.summary.clone(),
+            awaiting_verdict: book.awaiting_verdict(),
+            revisions: t.revisions.clone(),
+        }),
+        review: book
+            .to_review()
+            .into_iter()
+            .filter_map(|k| {
+                let draft = k.draft.as_ref()?;
+                Some(po_wire::LabsContribution {
+                    id: k.id,
+                    title: draft.title.clone(),
+                    user_summary: draft.user_summary.clone(),
+                    category: draft.category.clone(),
+                    core: k.core,
+                })
+            })
+            .collect(),
+        done: book.items.iter().filter(|i| i.status == labs::Status::Done).count() as u32,
+    })
+}
+
+/// An action on Po Labs from the phone, at rest: the same fields the terminal's buttons and keys
+/// set, so that both take the same paths. Returns the answer for the phone.
+fn labs_remote(app: &mut App, main_paused: bool, run: &Option<LabsRun>, action: &str, id: Option<u32>, text: Option<&str>) -> (String, bool) {
+    use po_i18n::t;
+    let text = text.map(str::trim).filter(|t| !t.is_empty());
+    let mut book_changed = false;
+    let answer = match (action, id, text) {
+        ("launch", _, _) => {
+            app.labs_launch = true;
+            t!("labs.going").to_owned()
+        }
+        ("later", _, _) => {
+            if app.labs_proposal() == Some(LabsAsk::Verdict) {
+                app.labs_verdict_later = Some(app.labs_seen.0);
+            } else {
+                app.labs_dismissed = app.labs_book.revision;
+            }
+            app.labs_notebook_open = false;
+            t!("common.done").to_owned()
+        }
+        ("pause" | "stop", _, _) => match run {
+            Some(run) => {
+                run.pause.store(true, std::sync::atomic::Ordering::Relaxed);
+                app.toast(t!("tui.labs.pausing_parallel"));
+                t!("tui.labs.pausing_parallel").to_owned()
+            }
+            None => return (t!("tui.control.nothing_running").to_owned(), true),
+        },
+        ("take_hand", _, _) => match run {
+            Some(run) => {
+                labs_take_hand(app, run);
+                t!("tui.labs.taking_hand").to_owned()
+            }
+            None => {
+                app.labs_front_request = true;
+                app.labs_launch = true;
+                t!("tui.labs.in_front").to_owned()
+            }
+        },
+        ("resume", _, _) => {
+            if main_paused {
+                app.pending_resume = true;
+            } else {
+                app.labs_front_request = true;
+                app.labs_launch = true;
+            }
+            t!("tui.labs.resumed").to_owned()
+        }
+        ("keep", _, _) => {
+            app.labs_verdict = Some(labs::Verdict::Keep);
+            t!("common.done").to_owned()
+        }
+        ("undo", _, _) => {
+            app.labs_verdict = Some(labs::Verdict::Undo);
+            t!("common.done").to_owned()
+        }
+        // The remark goes the way of the terminal's: the next message, while revising.
+        ("adjust", _, Some(text)) => {
+            app.labs_revising = true;
+            app.pending_submit = Some(text.to_owned());
+            t!("tui.labs.revise_sent", text = text)
+        }
+        ("add", _, Some(text)) => {
+            book_changed = labs::Notebook::modify(|b| b.add(text, "idea", false)).is_ok();
+            t!("tui.labs.request_added").to_owned()
+        }
+        ("drop", Some(id), _) => {
+            book_changed = labs::Notebook::modify(|b| b.set_status(id, labs::Status::Dropped)).is_ok();
+            t!("tui.labs.request_dropped").to_owned()
+        }
+        ("contribution_later", Some(id), _) => {
+            book_changed = labs::Notebook::modify(|b| b.set_share(id, labs::Share::Aside)).is_ok();
+            t!("common.done").to_owned()
+        }
+        ("contribution_delete", Some(id), _) => {
+            book_changed = labs::Notebook::modify(|b| b.set_share(id, labs::Share::Deleted)).is_ok();
+            t!("common.done").to_owned()
+        }
+        // Sharing and changing the code go through the review, as on the terminal: the phone
+        // has already asked the user to confirm.
+        ("share" | "edit_code", Some(id), _) => {
+            labs_open_review(app, vec![id]);
+            app.labs_contrib = Some(if action == "share" { labs::ContribAction::Send } else { labs::ContribAction::EditCode });
+            t!("common.done").to_owned()
+        }
+        ("rewrite", Some(id), Some(text)) => {
+            app.labs_rewriting = Some(id);
+            app.pending_submit = Some(text.to_owned());
+            t!("common.done").to_owned()
+        }
+        _ => return (t!("tui.labs.remote_unknown", action = action), true),
+    };
+    if book_changed {
+        app.labs_book = labs::Notebook::load();
+        app.labs_book_at = Some(std::time::Instant::now());
+    }
+    publish_status(app);
+    (answer, false)
 }
 
 /// An approval or a question answered from the phone: the one on screen, if it is the one meant
@@ -3599,6 +3812,20 @@ fn remote_answer(app: &mut App, input: &po_wire::Input) -> (String, bool) {
             None => (po_i18n::t!("tui.control.queue_gone").to_owned(), true),
         },
         po_wire::Input::Pause => (po_i18n::t!("tui.control.nothing_running").to_owned(), false),
+        // During a turn: the notebook can change at once; the rest waits for the turn's end.
+        po_wire::Input::Labs { action, id, text } => {
+            let text = text.as_deref().map(str::trim).filter(|t| !t.is_empty());
+            let changed = match (action.as_str(), id, text) {
+                ("add", _, Some(text)) => labs::Notebook::modify(|b| b.add(text, "idea", false)).is_ok(),
+                ("drop", Some(id), _) => labs::Notebook::modify(|b| b.set_status(*id, labs::Status::Dropped)).is_ok(),
+                _ => return (po_i18n::t!("tui.labs.remote_after_turn").to_owned(), true),
+            };
+            if changed {
+                app.labs_book = labs::Notebook::load();
+                publish_status(app);
+            }
+            (po_i18n::t!("common.done").to_owned(), false)
+        }
         po_wire::Input::Approve { id, granted } => match app.pending_approval.take() {
             Some(request) if *id == 0 || request.id == *id => {
                 request.answer(*granted);
@@ -4358,6 +4585,18 @@ async fn event_loop(
                     app.started = true;
                 }
                 let answer = match request.action.clone() {
+                    // `/labs main` (`/labs hand`) from the phone: take the hand on Po Labs.
+                    control::Action::Command(command) if is_take_hand(&command) => match &labs_run {
+                        Some(run) => {
+                            labs_take_hand(&mut app, run);
+                            (po_i18n::t!("tui.labs.taking_hand").to_owned(), false)
+                        }
+                        None => {
+                            app.labs_front_request = true;
+                            app.labs_launch = true;
+                            (po_i18n::t!("tui.labs.in_front").to_owned(), false)
+                        }
+                    },
                     control::Action::Command(command) => {
                         let shown = app.transcript.len();
                         if tui_command(&mut app, &command, &mut || host.settings(agent), &mut mouse) {
@@ -4387,6 +4626,22 @@ async fn event_loop(
                     // A paused turn goes on.
                     control::Action::Input(po_wire::Input::Resume) if agent.is_paused() => {
                         app.pending_resume = true;
+                        (po_i18n::t!("tui.labs.resumed").to_owned(), false)
+                    }
+                    control::Action::Input(po_wire::Input::Labs { action, id, text }) => labs_remote(&mut app, agent.is_paused(), &labs_run, &action, id, text.as_deref()),
+                    // Po Labs at work alongside: the phone's pause and stop reach it, as Ctrl+T
+                    // and Esc do; it stops at its next safe point, its session kept.
+                    control::Action::Input(po_wire::Input::Pause | po_wire::Input::Interrupt) if labs_run.is_some() => {
+                        if let Some(run) = &labs_run {
+                            run.pause.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        app.toast(po_i18n::t!("tui.labs.pausing_parallel"));
+                        (po_i18n::t!("tui.labs.pausing_parallel").to_owned(), false)
+                    }
+                    // Po Labs paused alongside: resuming brings it in front, where it goes on.
+                    control::Action::Input(po_wire::Input::Resume) if labs_run.is_none() && app.other_agent.as_ref().is_some_and(Agent::is_paused) => {
+                        app.labs_front_request = true;
+                        app.labs_launch = true;
                         (po_i18n::t!("tui.labs.resumed").to_owned(), false)
                     }
                     control::Action::Input(input) => remote_answer(&mut app, &input),
@@ -4595,6 +4850,11 @@ async fn event_loop(
                             continue;
                         }
                         if key.kind != KeyEventKind::Release && labs::shortcut("labs").matches(&key) {
+                            if let Some(run) = labs_run.as_ref().filter(|_| !agent.is_paused()) {
+                                labs_take_hand(&mut app, run);
+                                backend.draw(&app, terminal)?;
+                                continue;
+                            }
                             if agent.is_paused() {
                                 app.pending_resume = true;
                             } else if app.labs && !app.labs_front && app.labs_card_shown() {
@@ -4749,10 +5009,17 @@ async fn event_loop(
                                     host.cancel_model();
                                     app.toast(po_i18n::t!("setup.load_cancelled"));
                                     backend.draw(&app, terminal)?;
-                                } else if escape_pressed(&mut app, false, agent.background_count()) {
+                                } else if escape_pressed(&mut app, false, agent.background_count() + usize::from(labs_run.is_some())) {
+                                    // Po Labs stops at its next safe point, its session kept.
+                                    if let Some(run) = &labs_run {
+                                        run.pause.store(true, std::sync::atomic::Ordering::Relaxed);
+                                        app.toast(po_i18n::t!("tui.labs.pausing_parallel"));
+                                    }
                                     let stopped = agent.cancel_background();
-                                    app.monitor.stop_all();
-                                    app.note(po_i18n::t!("tui.note.background_stopped", n = stopped));
+                                    if stopped > 0 {
+                                        app.monitor.stop_all();
+                                        app.note(po_i18n::t!("tui.note.background_stopped", n = stopped));
+                                    }
                                 }
                             }
                             KeyAction::ToggleExpand => {
@@ -6499,6 +6766,71 @@ The user asked for X; it was done.", po_agent::session::SUMMARY_MARKER)),
         let _ = asked.await;
         drop_unanswered(&mut app);
         assert!(app.pending_approval.is_none(), "the next turn's approval can be shown");
+    }
+
+    /// What the phone is told of Po Labs: off, nothing; on, where it stands and its notebook.
+    #[test]
+    fn the_phone_is_told_where_po_labs_stands_and_what_its_notebook_holds() {
+        let mut app = App::new();
+        app.labs = false;
+        assert!(labs_state(&app).is_none(), "Po Labs off: nothing to show");
+        app.labs = true;
+        let mut book = labs::Notebook::default();
+        let first = book.add("Show videos inline", "improvement", false);
+        book.add("A GIF freezes", "bug", true);
+        app.labs_book = book;
+        let state = labs_state(&app).unwrap();
+        assert_eq!(state.state, "idle");
+        assert_eq!(state.requests.len(), 2);
+        assert_eq!((state.requests[0].id, state.requests[0].kind.as_str()), (first, "improvement"));
+        assert!(state.requests[1].core);
+        assert!(state.trial.is_none() && state.review.is_empty());
+
+        app.labs_alongside = true;
+        app.labs_activity = Some("read main.rs".into());
+        let state = labs_state(&app).unwrap();
+        assert_eq!(state.state, "working");
+        assert_eq!(state.activity.as_deref(), Some("read main.rs"));
+        assert_eq!(state.task.as_deref(), Some("Show videos inline"), "what it works on");
+
+        app.labs_alongside = false;
+        app.labs_busy = Some("building".into());
+        assert_eq!(labs_state(&app).unwrap().state, "busy");
+    }
+
+    /// The phone's actions take the paths of the terminal's buttons: the same fields.
+    #[test]
+    fn the_phone_acts_on_po_labs_as_the_terminal_buttons_do() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let mut app = App::new();
+        app.labs = true;
+        let none = None;
+        let (_, failed) = labs_remote(&mut app, false, &none, "keep", None, None);
+        assert!(!failed);
+        assert_eq!(app.labs_verdict, Some(labs::Verdict::Keep));
+        labs_remote(&mut app, false, &none, "undo", None, None);
+        assert_eq!(app.labs_verdict, Some(labs::Verdict::Undo));
+
+        // Nothing working alongside: no pause to give, and taking the hand brings it in front.
+        let (_, failed) = labs_remote(&mut app, false, &none, "pause", None, None);
+        assert!(failed);
+        labs_remote(&mut app, false, &none, "take_hand", None, None);
+        assert!(app.labs_front_request && app.labs_launch);
+
+        // A remark to adjust the change goes the way of the terminal's: the next message.
+        labs_remote(&mut app, false, &none, "adjust", None, Some("  keep the old colour  "));
+        assert!(app.labs_revising);
+        assert_eq!(app.pending_submit.as_deref(), Some("keep the old colour"));
+
+        // Resuming: the user's own paused turn first.
+        app.pending_resume = false;
+        labs_remote(&mut app, true, &none, "resume", None, None);
+        assert!(app.pending_resume);
+
+        let (_, failed) = labs_remote(&mut app, false, &none, "adjust", None, Some("   "));
+        assert!(failed, "an empty remark is not an action");
+        let (_, failed) = labs_remote(&mut app, false, &none, "fly", None, None);
+        assert!(failed);
     }
 
     #[test]

@@ -303,6 +303,70 @@ pub struct Status {
     /// the turn is working toward and what is already proven.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub goals: Vec<GoalRec>,
+    /// Where Po Labs stands and what its notebook holds, for a phone to show what the terminal
+    /// shows (`None`: Po Labs is off in this session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labs_state: Option<LabsState>,
+}
+
+/// Po Labs as the terminal shows it: what it does, what it proposes, its notebook.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabsState {
+    /// "idle", "working" (alongside the session), "front" (in front, working), "paused",
+    /// "busy" (a long work: building, undoing, sharing), "elsewhere" (held by another session).
+    pub state: String,
+    /// What it works on, or the long work under way.
+    pub task: Option<String>,
+    /// Its last step ("reading src/lib.rs").
+    pub activity: Option<String>,
+    /// What Po proposes now, as the terminal's card: "requests", "adjust", "verdict", "draft",
+    /// "share"; `None` when it proposes nothing.
+    pub ask: Option<String>,
+    /// The project of the session that holds it, when `state` is "elsewhere".
+    pub elsewhere: Option<String>,
+    /// The requests still to do, oldest first.
+    pub requests: Vec<LabsRequest>,
+    /// The change on trial, if any.
+    pub trial: Option<LabsTrial>,
+    /// The contributions written and waiting for the user's review.
+    pub review: Vec<LabsContribution>,
+    /// Requests already done (kept), for the count.
+    pub done: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabsRequest {
+    pub id: u32,
+    pub summary: String,
+    /// "bug", "improvement" or "idea".
+    pub kind: String,
+    /// It touches Po's core rather than extending it.
+    pub core: bool,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabsTrial {
+    pub ids: Vec<u32>,
+    pub summary: String,
+    /// Waiting for the user's verdict (keep, undo, adjust); otherwise remarks wait for Po Labs.
+    pub awaiting_verdict: bool,
+    /// What the user asked to adjust, not taken up yet.
+    pub revisions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabsContribution {
+    pub id: u32,
+    pub title: String,
+    /// What it changes, in the user's language, without jargon.
+    pub user_summary: String,
+    pub category: String,
+    pub core: bool,
 }
 
 fn default_parallel_limit() -> u32 {
