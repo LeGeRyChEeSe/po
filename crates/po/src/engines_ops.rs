@@ -119,6 +119,28 @@ pub fn strata_overrides(profile: &ModelProfile, game: bool) -> strata::Overrides
     }
 }
 
+/// Everything a Strata start takes from a profile, its preset read from the user's files: the
+/// same for a start by hand, the automatic one, and the check that the running server matches
+/// (a start that left the preset out ran a `decenseure` session without its vector).
+pub fn strata_start_overrides(profile: &ModelProfile, game: bool) -> Result<strata::Overrides, String> {
+    let mut overrides = strata_overrides(profile, game);
+    if let Some(name) = &profile.preset {
+        match strata::presets().into_iter().find(|(n, _)| n == name) {
+            Some((_, preset)) => {
+                if preset.vision_on_spare_card {
+                    overrides.cards = po_local::Hardware::detect().gpus.iter().filter_map(|g| g.index).collect();
+                }
+                overrides.preset = Some(preset);
+            }
+            None => {
+                let dir = strata::presets_dir().map(|d| d.display().to_string()).unwrap_or_default();
+                return Err(po_i18n::t!("engines.strata.no_preset", name = name, dir = dir));
+            }
+        }
+    }
+    Ok(overrides)
+}
+
 /// The sampling a session gets from a model's profile.
 pub fn session_defaults(profile: &ModelProfile) -> po_agent::ModelDefaults {
     po_agent::ModelDefaults {

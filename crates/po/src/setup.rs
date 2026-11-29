@@ -38,6 +38,21 @@ fn stage() -> std::sync::MutexGuard<'static, Stage> {
 }
 
 /// Starts the search in the background, unless one runs already.
+/// The profile of the session the background start serves (`/profil`): the model starts with
+/// the settings named after it (`<model>-<profil>`), its preset included - started with the
+/// model's own, a `decenseure` session ran without its control vector (2026-11-29).
+static START_ROLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_start_role(role: Option<&str>) {
+    if let Ok(mut slot) = START_ROLE.lock() {
+        *slot = role.map(str::to_owned);
+    }
+}
+
+fn start_role() -> Option<String> {
+    START_ROLE.lock().ok().and_then(|slot| slot.clone())
+}
+
 pub fn start(ours: Option<u16>) {
     let cancel = Arc::new(AtomicBool::new(false));
     po_tui::clear_load_cancel();
@@ -617,7 +632,7 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         if config.model_files.is_empty() || !config.model_files.iter().all(|f| f.exists()) {
             return scanned;
         }
-        let profile = scanned.prefs.model(&default_name);
+        let profile = crate::engines_ops::effective_profile(&scanned.prefs, &default_name, start_role().as_deref());
         if profile.placement.as_ref().is_some_and(|place| place.check(&scanned.hardware).is_err()) {
             return scanned;
         }
@@ -645,7 +660,11 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         po_tui::set_progress(Some(po_i18n::t!("engines.progress.line", model = default_name.clone(), stage = stage_name.clone(), secs = 0)));
         mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms }));
 
-        let overrides = crate::engines_ops::strata_overrides(&profile, scanned.prefs.game_mode);
+        // The preset too: the same start as by hand (left out, a `decenseure` session ran
+        // without its vector).
+        let Ok(overrides) = crate::engines_ops::strata_start_overrides(&profile, scanned.prefs.game_mode) else {
+            return scanned;
+        };
         // `cancel` and the terminal's Escape write into the same shared flag (see `cancel`),
         // so the launch stops itself through the ordinary path.
         let cancel_watch = po_tui::load_cancel_cell();
@@ -679,7 +698,7 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         if !entry.path.exists() {
             return scanned;
         }
-        let profile = scanned.prefs.model(&default_name);
+        let profile = crate::engines_ops::effective_profile(&scanned.prefs, &default_name, start_role().as_deref());
         let placement = profile.placement.clone().unwrap_or_default();
         if placement.check(&scanned.hardware).is_err() {
             return scanned;
@@ -772,7 +791,7 @@ pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> b
         && local.active_model_id.as_deref() == Some(default_name)
     {
         let base_url = running.base_url();
-        let profile = prefs.model(default_name);
+        let profile = crate::engines_ops::effective_profile(&prefs, default_name, agent.role());
         let context_window = profile.context.unwrap_or(32_768);
         agent.router_mut().add_model(po_core::ModelSpec {
             id: default_name.clone(),

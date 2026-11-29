@@ -979,3 +979,27 @@ en = "often slower than one card alone when the other card has a slow PCIe link 
 [setup.cards_slower]
 fr = "plus lent (environ deux fois) : à garder si la carte principale manque de place"
 en = "slower (about half): for when the main card lacks room"
+
+[engines.profile.checked]
+fr = "Vérifié : {model} tourne avec les réglages de démarrage du profil « {name} »."
+en = "Checked: {model} runs with the start settings of the profile \"{name}\"."
+
+[engines.profile.checked_own]
+fr = "Vérifié : {model} tourne avec ses propres réglages de démarrage."
+en = "Checked: {model} runs with its own start settings."
+
+[engines.profile.restarting]
+fr = "{model} ne tourne pas avec les réglages de démarrage du profil « {name} » : redémarrage pour les appliquer…"
+en = "{model} does not run with the start settings of the profile \"{name}\": starting it again to apply them…"
+
+[engines.profile.restarting_own]
+fr = "{model} tourne encore avec les réglages de démarrage d'un autre profil : redémarrage avec les siens…"
+en = "{model} still runs with another profile's start settings: starting it again with its own…"
+
+[engines.profile.applied]
+fr = "Profil appliqué au modèle : {model} a redémarré, et sa configuration de démarrage est vérifiée."
+en = "Profile applied to the model: {model} started again, and its start configuration is checked."
+
+[engines.profile.not_applied]
+fr = "Le redémarrage de {model} n'a pas pu être vérifié : le profil n'est peut-être pas appliqué au modèle (voir /moteurs)."
+en = "The restart of {model} could not be checked: the profile may not apply to the model (see /engines)."

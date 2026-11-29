@@ -843,6 +843,8 @@ pub async fn run(
     }
     // The profile the session was using, else the project's (`/profile`).
     crate::roles::apply_at_start(&mut agent, &workspace_dir);
+    // The model started in the background for this session takes its profile's settings.
+    crate::setup::set_start_role(agent.role());
     // A profile that names a model's settings ("<model>-<profil>") applies from the first turn:
     // the defaults above were set before the profile was known.
     crate::engines_ops::apply_session_defaults(&mut agent, &po_local::prefs::LocalPrefs::load());
@@ -1045,6 +1047,7 @@ pub async fn run(
             no_model: resolved.is_empty(),
             friction_notes,
             discovered: Arc::default(),
+            profile_checked: false,
             local,
             extras,
             autosave: Autosave { store: SessionStore::default_location(), workspace: workspace_path.clone(), mode, id: session_id.clone() },
@@ -1641,6 +1644,8 @@ struct PoHost {
     /// The local models found by the last look at the servers, taken at the next turn: one
     /// loaded since the session opened (on another card, by hand) joins the session's models.
     discovered: Arc<std::sync::Mutex<Option<Vec<ResolvedModel>>>>,
+    /// The session's model was checked against its profile's start settings (once a session).
+    profile_checked: bool,
 }
 
 /// What it takes to open the Po Labs session: the same models, approvals and questions as the
@@ -1890,6 +1895,17 @@ impl po_tui::Host for PoHost {
         // The remembered default model is a discovered one: not with `discovery = false`.
         if crate::config::Config::load().0.discovery == Some(false) {
             return None;
+        }
+        // Once a session, the model it uses is checked against its profile's start settings: a
+        // model started earlier with another profile (another session, a start without it) is
+        // started again before it answers.
+        if !self.profile_checked && agent.session_model().is_some_and(|m| agent.router().get(&m.id).is_some()) {
+            self.profile_checked = true;
+            let mut reply = commands::Reply::default();
+            crate::engines_ui::ensure_profile_applied(agent, &mut self.local, true, &mut reply).await;
+            if !reply.lines.is_empty() {
+                return Some(output(reply));
+            }
         }
         let prefs = po_local::prefs::LocalPrefs::load();
         let name = prefs.default_model?;

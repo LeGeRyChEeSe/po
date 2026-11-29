@@ -160,10 +160,6 @@ en = "no profile \"{name}\""
 fr = "Les réglages modèle « {name} » de {model} sont appliqués avec ce profil."
 en = "the model settings \"{name}\" of {model} apply with this profile."
 
-[roles.model_restart]
-fr = " Ces réglages touchent au démarrage du modèle : relance-le pour qu'il en profite."
-en = " These settings reach the model's start: start it again so they apply."
-
 [roles.model_settings_off]
 fr = "Plus de réglages modèle nommés : {model} reprend ses propres réglages."
 en = "no more named model settings: {model} is back to its own settings."

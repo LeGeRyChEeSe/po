@@ -408,6 +408,11 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             let words: Vec<&str> = argument.into_iter().chain(rest.iter().copied()).collect();
             let workspace = extras.workspace.clone();
             crate::roles::command(agent, &workspace, &words, &mut reply).await;
+            // The model is made to take the profile's start settings, now: checked, and started
+            // again when it runs otherwise.
+            if crate::roles::take_profile_check() {
+                crate::engines_ui::ensure_profile_applied(agent, local, false, &mut reply).await;
+            }
         }
         "/modeles" | "/models" => {
             // The remaining headroom says more than the window size: it tells what the session

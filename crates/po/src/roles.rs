@@ -424,19 +424,25 @@ fn cascade_model_settings(agent: &mut Agent, previous: Option<&str>, reply: &mut
     }
     crate::engines_ops::apply_session_defaults(agent, &prefs);
     match now.filter(|name| prefs.models.contains_key(&format!("{model}-{name}"))) {
-        Some(name) => {
-            let mut line = t!("roles.model_settings_on", name = name, model = model);
-            if touches_start(&after) {
-                line.push_str(t!("roles.model_restart"));
-            }
-            reply.dim(line);
-        }
+        Some(name) => reply.dim(t!("roles.model_settings_on", name = name, model = model)),
         None => reply.dim(t!("roles.model_settings_off", model = model)),
+    }
+    // What touches the start is made sure of right after (`/profil` checks the running model,
+    // and starts it again when it does not match): asked here, done where the engines are.
+    if touches_start(&before) || touches_start(&after) {
+        PROFILE_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
+/// A profile switch changed what the model's start takes: the running model is to be checked.
+static PROFILE_CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn take_profile_check() -> bool {
+    PROFILE_CHECK.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether a settings set changes how Po starts the model (it then must be started again).
-fn touches_start(profile: &po_local::prefs::ModelProfile) -> bool {
+pub(crate) fn touches_start(profile: &po_local::prefs::ModelProfile) -> bool {
     profile.context.is_some() || profile.cache.is_some() || profile.preset.is_some() || profile.template.is_some() || profile.placement.is_some()
 }
 
@@ -753,7 +759,7 @@ mod tests {
             assert_eq!(defaults.temperature, Some(0.9), "the profile's sampling applies at once");
             let told: String = reply.lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
             assert!(told.contains("decenseure"), "the switch is announced: {told}");
-            assert!(told.contains("démarrage") || told.contains("start"), "a settings that touch the start ask for a relaunch: {told}");
+            assert!(take_profile_check(), "settings that touch the start have the running model checked (and started again)");
 
             // Back to no profile: the model's own settings come back, nothing else was touched.
             let mut reply = Reply::default();

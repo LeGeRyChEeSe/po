@@ -75,6 +75,18 @@ pub struct RunConfig {
     pub engine_exe: Option<PathBuf>,
     /// It runs a draft head (`--mtp`), which a split can move to its first card.
     pub mtp: bool,
+    /// A variant of the config at `path`: the preset of this name applied over it, under its own
+    /// model name (`qwen3.8-flash-next-iq3_xxs-uncensored`). Choosing the variant is choosing
+    /// the behaviour: nothing to switch by hand, and the variant follows every change of the
+    /// config it comes from (a copy written by hand drifted from it within three days).
+    pub variant: Option<Variant>,
+}
+
+/// A config's variant: the preset it runs with, and the preset's name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    pub preset_name: String,
+    pub preset: Preset,
 }
 
 /// Safety reserve in MiB left for the OS, display compositor, and desktop applications.
@@ -289,7 +301,53 @@ pub fn parse_run_config(path: &Path, value: &Value) -> Option<RunConfig> {
         gpus: value["gpu"].as_array().map(|g| g.iter().filter_map(|v| v.as_u64()).filter_map(|v| u32::try_from(v).ok()).collect()).unwrap_or_default(),
         engine_exe: value["exe"].as_str().map(PathBuf::from),
         mtp: args.iter().any(|a| a == "--mtp") && value["mtp"].as_bool() != Some(false),
+        variant: None,
     })
+}
+
+/// The variants the presets declare for these configs: for each preset with a `variant` and the
+/// models it is `for`, a config of the same file under `<model>-<variant>`. A config whose
+/// arguments already carry the preset's (a variant written by hand) gets none.
+pub fn with_variants(configs: Vec<RunConfig>, presets: &[(String, Preset)]) -> Vec<RunConfig> {
+    let mut out = Vec::new();
+    for config in configs {
+        let carries = |preset: &Preset| {
+            let args: Vec<String> = read_json(&config.path)
+                .and_then(|v| v["args"].as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|a| a.as_str().map(str::to_owned))
+                .collect();
+            preset.args.keys().any(|flag| args.contains(flag))
+        };
+        let variants: Vec<RunConfig> = presets
+            .iter()
+            .filter(|(_, preset)| preset.variant.as_deref().is_some_and(|v| !v.is_empty()))
+            .filter(|(_, preset)| preset.for_models.iter().any(|prefix| config.model_name.starts_with(prefix.as_str())))
+            .filter(|(_, preset)| !carries(preset))
+            .map(|(name, preset)| {
+                let suffix = preset.variant.clone().unwrap_or_default();
+                RunConfig {
+                    model_name: format!("{}-{suffix}", config.model_name),
+                    tag: format!("{}-{suffix}", config.tag),
+                    variant: Some(Variant { preset_name: name.clone(), preset: preset.clone() }),
+                    ..config.clone()
+                }
+            })
+            .collect();
+        out.push(config);
+        out.extend(variants);
+    }
+    out
+}
+
+/// The name of the copy of a config Po starts: its own for a variant, so that which one runs
+/// can be read back.
+fn copy_name(config: &RunConfig) -> String {
+    match &config.variant {
+        Some(_) => format!("strata-{}.json", config.tag),
+        None => config.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "strata-po.json".into()),
+    }
 }
 
 /// Every run config of a folder, in name order.
@@ -476,6 +534,10 @@ pub fn detect(choice: &Choice, places: &Places) -> Detection {
                 }
             }
         }
+        // The variants the user's presets declare (their files: not read by this crate's tests,
+        // which `with_variants` has of its own).
+        #[cfg(not(test))]
+        let configs = with_variants(configs, &presets());
         let server = Some(dir.join("serve").join("server.py")).filter(|p| p.is_file());
         let data_dir = settings
             .as_ref()
@@ -620,6 +682,12 @@ pub struct Preset {
     pub vision_on_spare_card: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    /// The preset is also a model of its own: each config whose model is one of `for_models`
+    /// (name prefixes) gets a variant `<model>-<variant>` that runs with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    #[serde(default, rename = "for", skip_serializing_if = "Vec::is_empty")]
+    pub for_models: Vec<String>,
 }
 
 /// The folder where extensions put their Strata presets.
@@ -661,8 +729,17 @@ fn apply_preset(object: &mut serde_json::Map<String, Value>, args: &mut Vec<Valu
             if !has(args, flag) {
                 args.push(Value::String(flag.clone()));
             }
+        } else if value.split_whitespace().count() > 1 {
+            // A flag of several values (`--control-vector-layer-range 4 44`): set whole.
+            drop_flag_values(args, flag);
+            args.push(Value::String(flag.clone()));
+            args.extend(value.split_whitespace().map(|v| Value::String(v.to_owned())));
         } else {
             set_flag(args, flag, value.clone());
+        }
+        // The same flag left in the config's `user_args` would come twice.
+        if let Some(Value::Array(user)) = object.get_mut("user_args") {
+            drop_flag_values(user, flag);
         }
     }
     if preset.learn_profile
@@ -748,6 +825,14 @@ fn set_flag(args: &mut Vec<Value>, flag: &str, value: String) {
             args.push(Value::String(flag.to_owned()));
             args.push(Value::String(value));
         }
+    }
+}
+
+/// Removes `flag` and all the values after it (up to the next flag) wherever it is.
+fn drop_flag_values(args: &mut Vec<Value>, flag: &str) {
+    while let Some(i) = args.iter().position(|a| a.as_str() == Some(flag)) {
+        let end = args[i + 1..].iter().position(|a| a.as_str().is_some_and(|s| s.starts_with("--"))).map(|n| i + 1 + n).unwrap_or(args.len());
+        args.drain(i..end);
     }
 }
 
@@ -837,6 +922,11 @@ pub fn overlay_config(config: &RunConfig, overrides: &Overrides, port: u16, out_
     if let Some(placement) = overrides.placement.as_ref().filter(|p| !p.is_auto()) {
         place(object, &mut args, placement);
     }
+    // A variant runs its preset whatever the profile adds, and under its own name.
+    if let Some(variant) = &config.variant {
+        apply_preset(object, &mut args, &variant.preset, &overrides.cards);
+        object.insert("model_name".into(), Value::String(config.model_name.clone()));
+    }
     if let Some(preset) = &overrides.preset {
         apply_preset(object, &mut args, preset, &overrides.cards);
     }
@@ -866,8 +956,7 @@ pub fn overlay_config(config: &RunConfig, overrides: &Overrides, port: u16, out_
     if object.get("cwd").and_then(Value::as_str).is_none_or(str::is_empty) {
         object.insert("cwd".into(), Value::String(original_dir.display().to_string()));
     }
-    let name = config.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "strata-po.json".into());
-    let copy = out_dir.join(&name);
+    let copy = out_dir.join(copy_name(config));
     object.insert("log".into(), Value::String(copy.with_extension("engine.log").display().to_string()));
     object.insert("port".into(), Value::from(port));
     object.insert("open_browser".into(), Value::Bool(false));
@@ -878,6 +967,42 @@ pub fn overlay_config(config: &RunConfig, overrides: &Overrides, port: u16, out_
         let _ = std::fs::copy(shared(&config.path), shared(&copy));
     }
     Ok(copy)
+}
+
+/// Does the Strata Po started on `port` run as `config` with `overrides` would start it now?
+/// Compares what decides the start - the engine's arguments, its environment, its cards, its
+/// chat template - not what each request sets (sampling, reasoning level). `None` when no Po
+/// started it (no copy of its config to read).
+pub fn started_as(config: &RunConfig, overrides: &Overrides, port: u16) -> Option<bool> {
+    let live = read_json(&work_dir().join(port.to_string()).join(copy_name(config)))?;
+    let expected_path = overlay_config(config, overrides, port, &work_dir().join(format!("check-{port}"))).ok()?;
+    let expected = read_json(&expected_path)?;
+    Some(start_of(&live) == start_of(&expected))
+}
+
+/// A Po started the Strata on `port`: its config copy is where Po writes them.
+pub fn started_by_po(port: u16) -> bool {
+    std::fs::read_dir(work_dir().join(port.to_string()))
+        .map(|entries| entries.flatten().any(|e| is_run_config(&e.file_name().to_string_lossy())))
+        .unwrap_or(false)
+}
+
+/// What of a run config decides how the engine starts.
+fn start_of(config: &Value) -> Value {
+    let mut start = config.clone();
+    if let Some(object) = start.as_object_mut() {
+        for key in ["sampling", "reasoning_effort", "log", "port", "open_browser", "cwd", "tokenizer"] {
+            object.remove(key);
+        }
+        // The chat template by its text: the copy and the check sit in different folders.
+        let template = config
+            .get("tokenizer")
+            .and_then(Value::as_str)
+            .and_then(|dir| std::fs::read_to_string(Path::new(dir).join("chat_template.jinja")).ok())
+            .unwrap_or_default();
+        object.insert("chat_template".into(), Value::String(template));
+    }
+    start
 }
 
 /// The engine log a run config names (the `log` key), where its loading stages are written.
@@ -1353,6 +1478,64 @@ mod tests {
         assert_eq!(product_from_src("v0.2.2").as_deref(), Some("0.2.2"));
         assert_eq!(product_from_src("4d89409b"), None);
         assert_eq!(product_from_src("main"), None);
+    }
+
+    #[test]
+    fn a_preset_with_a_variant_is_a_model_of_its_own_started_from_its_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = fake_install(dir.path());
+        write_config(&install, "iq3_xxs", &dir.path().join("data"), true);
+        let preset: Preset = serde_json::from_value(serde_json::json!({
+            "args": {"--control-vector-scaled": "v.gguf:1.0", "--control-vector-layer-range": "4 44"},
+            "variant": "uncensored",
+            "for": ["qwen3.8-flash-next"]
+        }))
+        .unwrap();
+        let other: Preset = serde_json::from_value(serde_json::json!({"args": {"--spec": "6"}, "variant": "x", "for": ["llama"]})).unwrap();
+        let configs = with_variants(run_configs_in(&install), &[("decenseure".into(), preset.clone()), ("other".into(), other)]);
+        let names: Vec<&str> = configs.iter().map(|c| c.model_name.as_str()).collect();
+        assert_eq!(names, ["qwen3.8-flash-next-iq3_xxs", "qwen3.8-flash-next-iq3_xxs-uncensored"], "only for the models it names");
+        let variant = &configs[1];
+        assert_eq!(variant.variant.as_ref().map(|v| v.preset_name.as_str()), Some("decenseure"));
+        assert_eq!(variant.path, configs[0].path, "started from the same config");
+
+        // Its copy: the preset over the config, several values whole, its own name and file;
+        // the same flag in `user_args` is not given twice.
+        let mut object = serde_json::json!({"args": ["--spec", "6"], "user_args": ["--control-vector-layer-range", "4", "44", "--x"]});
+        let map = object.as_object_mut().unwrap();
+        let mut args: Vec<Value> = map["args"].as_array().unwrap().clone();
+        apply_preset(map, &mut args, &preset, &[]);
+        let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
+        let at = args.iter().position(|a| *a == "--control-vector-layer-range").unwrap();
+        assert_eq!(&args[at..at + 3], ["--control-vector-layer-range", "4", "44"]);
+        assert_eq!(map["user_args"], serde_json::json!(["--x"]));
+        assert_eq!(copy_name(variant), "strata-iq3_xxs-uncensored.json");
+        assert_eq!(copy_name(&configs[0]), "strata-iq3_xxs.json");
+
+        // Started, the variant's copy carries the vector and its own name; the config's does not.
+        let out = dir.path().join("copies");
+        let copy = overlay_config(variant, &Overrides::default(), 8080, &out).unwrap();
+        assert!(copy.ends_with("strata-iq3_xxs-uncensored.json"));
+        let written = read_json(&copy).unwrap();
+        assert_eq!(written["model_name"], "qwen3.8-flash-next-iq3_xxs-uncensored");
+        let args: Vec<&str> = written["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(args.contains(&"--control-vector-scaled") && args.contains(&"44"), "{args:?}");
+        let plain = read_json(&overlay_config(&configs[0], &Overrides::default(), 8080, &out).unwrap()).unwrap();
+        assert_eq!(plain["model_name"], "qwen3.8-flash-next-iq3_xxs");
+        assert!(!plain["args"].as_array().unwrap().iter().any(|a| a.as_str() == Some("--control-vector-scaled")));
+    }
+
+    #[test]
+    fn a_config_written_with_the_preset_gets_no_second_variant() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = fake_install(dir.path());
+        let path = write_config(&install, "uncensored", &dir.path().join("data"), true);
+        let mut value = read_json(&path).unwrap();
+        value["args"].as_array_mut().unwrap().extend([Value::from("--control-vector-scaled"), Value::from("v.gguf:1.0")]);
+        std::fs::write(&path, value.to_string()).unwrap();
+        let preset: Preset = serde_json::from_value(serde_json::json!({"args": {"--control-vector-scaled": "v.gguf:1.0"}, "variant": "uncensored", "for": ["qwen"]})).unwrap();
+        let configs = with_variants(run_configs_in(&install), &[("decenseure".into(), preset)]);
+        assert_eq!(configs.len(), 1);
     }
 
     #[test]

@@ -210,6 +210,7 @@ pub async fn run(
     let mut waiting = Waiting::default();
     // The engines are looked for in the background: the default model can start at the first
     // message. The first time, or with no model at all, the phone opens the setup screen.
+    crate::setup::set_start_role(agent.role());
     crate::setup::start(None);
     crate::setup::offer(crate::setup::wanted_at_start(agent.router().models().is_empty()));
     publish(agent, &waiting, false);

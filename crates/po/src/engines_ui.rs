@@ -984,12 +984,27 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
         reply.accent(t!("engines.strata.already", model = live.model, port = live.port));
         return;
     }
-    // Another model served by a Strata Po did not start: never stopped behind the user's back.
+    // Another model served by a Strata no Po started: never stopped behind the user's back. One a
+    // Po started (an earlier Po, the model or its variant) gives the card back: switching models
+    // is the user's choice of the moment.
     let ours = engines.strata_server.as_ref().map(|s| s.port);
-    if let Some(other) = report.strata_live.iter().find(|l| Some(l.port) != ours) {
-        reply.warn(t!("engines.strata.outside_busy", model = other.model, port = other.port));
-        return;
+    if let Some(other) = report.strata_live.iter().find(|l| Some(l.port) != ours).cloned() {
+        if !strata::started_by_po(other.port) {
+            reply.warn(t!("engines.strata.outside_busy", model = other.model, port = other.port));
+            return;
+        }
+        reply.dim(t!("engines.strata.switching", model = other.model));
+        unregister_strata(agent, engines);
+        crate::background::stop_server_on(other.port);
+        for _ in 0..100 {
+            if po_local::supervisor::port_is_free(other.port) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        refresh_live(engines).await;
     }
+    let Some(report) = engines.report.as_ref() else { return };
     if !install.launchable() {
         reply.warn(t!("engines.strata.not_launchable"));
         return;
@@ -1020,22 +1035,15 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
     }
     let port = config.port;
     reply.dim(t!("engines.strata.starting", model = config.model_name, port = port));
-    let mut overrides = crate::engines_ops::strata_overrides(profile, game);
-    if let Some(name) = &profile.preset {
-        match strata::presets().into_iter().find(|(n, _)| n == name) {
-            Some((_, preset)) => {
-                if preset.vision_on_spare_card {
-                    overrides.cards = po_local::Hardware::detect().gpus.iter().filter_map(|g| g.index).collect();
-                }
-                reply.dim(t!("engines.strata.preset", name = name));
-                overrides.preset = Some(preset);
-            }
-            None => {
-                let dir = strata::presets_dir().map(|d| d.display().to_string()).unwrap_or_default();
-                reply.warn(t!("engines.strata.no_preset", name = name, dir = dir));
-                return;
-            }
+    let overrides = match crate::engines_ops::strata_start_overrides(profile, game) {
+        Ok(overrides) => overrides,
+        Err(why) => {
+            reply.warn(why);
+            return;
         }
+    };
+    if let Some(name) = &profile.preset {
+        reply.dim(t!("engines.strata.preset", name = name));
     }
     let progress = crate::engines_ops::follow_strata(config.model_name.clone(), port, &config.path);
     let cancel = po_tui::load_cancel_cell();
@@ -1054,6 +1062,97 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
         }
         Err(err) => reply.warn(err.to_string()),
     }
+}
+
+/// Makes sure the session's Strata model runs with the start settings of the active profile
+/// (`<model>-<profil>`: preset, context, cache, cards, template): checked against how it was
+/// started, and started again when they differ, then checked again. `quiet`: says nothing when
+/// all is already right. Returns whether it is right in the end.
+pub(crate) async fn ensure_profile_applied(agent: &mut Agent, local: &mut LocalManager, quiet: bool, reply: &mut Reply) -> bool {
+    let Some(model) = agent.session_model() else { return true };
+    if !matches!(&model.origin, Origin::Local { backend, .. } if backend == "strata") {
+        return true;
+    }
+    let mut engines = std::mem::take(&mut local.engines);
+    if engines.report.is_none() {
+        detect(local, &mut engines).await;
+    }
+    refresh_live(&mut engines).await;
+    let ok = ensure_strata_profile(agent, &mut engines, &model.id, quiet, reply).await;
+    local.engines = engines;
+    ok
+}
+
+async fn ensure_strata_profile(agent: &mut Agent, engines: &mut Engines, model: &str, quiet: bool, reply: &mut Reply) -> bool {
+    let prefs = LocalPrefs::load();
+    let profile = crate::engines_ops::effective_profile(&prefs, model, agent.role());
+    let Some(report) = engines.report.as_ref() else { return true };
+    let Some(config) = report.strata_install().and_then(|i| i.configs.iter().find(|c| c.model_name == model)).cloned() else { return true };
+    let Some(live) = report.strata_live.iter().find(|l| l.model == model).cloned() else { return true };
+    let overrides = match crate::engines_ops::strata_start_overrides(&profile, prefs.game_mode) {
+        Ok(overrides) => overrides,
+        Err(why) => {
+            reply.warn(why);
+            return false;
+        }
+    };
+    let named = agent.role().filter(|r| prefs.models.contains_key(&format!("{model}-{r}"))).map(str::to_owned);
+    match strata::started_as(&config, &overrides, live.port) {
+        Some(true) => {
+            if !quiet {
+                reply.accent(match &named {
+                    Some(name) => t!("engines.profile.checked", name = name, model = model),
+                    None => t!("engines.profile.checked_own", model = model),
+                });
+            }
+            return true;
+        }
+        // Started by no Po: its start is unknown. Left alone when the profile asks nothing of it.
+        None if !crate::roles::touches_start(&profile) => return true,
+        _ => {}
+    }
+    reply.accent(match &named {
+        Some(name) => t!("engines.profile.restarting", name = name, model = model),
+        None => t!("engines.profile.restarting_own", model = model),
+    });
+    unregister_strata(agent, engines);
+    match engines.strata_server.take() {
+        Some(server) if server.port == live.port => server.stop().await,
+        other => {
+            engines.strata_server = other;
+            crate::background::stop_server_on(live.port);
+        }
+    }
+    // The port must be free again before the start.
+    for _ in 0..100 {
+        if po_local::supervisor::port_is_free(live.port) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    refresh_live(engines).await;
+    let index = report_index(engines, model);
+    start_strata(agent, engines, &index, &profile, prefs.game_mode, reply).await;
+    refresh_live(engines).await;
+    let port = engines.report.as_ref().and_then(|r| r.strata_live.iter().find(|l| l.model == model)).map(|l| l.port);
+    let checked = port.and_then(|port| strata::started_as(&config, &overrides, port)) == Some(true);
+    if checked {
+        reply.accent(t!("engines.profile.applied", model = model));
+    } else {
+        reply.warn(t!("engines.profile.not_applied", model = model));
+    }
+    checked
+}
+
+/// The number `start_strata` takes for a model, from the list it picks in.
+fn report_index(engines: &Engines, model: &str) -> String {
+    engines
+        .report
+        .as_ref()
+        .and_then(|r| r.strata_install())
+        .and_then(|i| i.configs.iter().position(|c| c.model_name == model))
+        .map(|i| (i + 1).to_string())
+        .unwrap_or_else(|| model.to_owned())
 }
 
 /// Makes a Strata model reachable by the session (once).
@@ -1454,6 +1553,7 @@ mod tests {
                 gpus: vec![1],
                 engine_exe: None,
                 mtp: true,
+                variant: None,
             }],
             data_dir: None,
         }
