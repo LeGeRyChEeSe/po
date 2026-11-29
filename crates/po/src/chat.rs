@@ -1870,6 +1870,11 @@ impl po_tui::Host for PoHost {
     }
 
     fn startup_command(&mut self) -> Option<String> {
+        // `discovery = false`: the configuration's models only - no engine looked for, none
+        // started on its own (it started the remembered Strata, 2026-11-29).
+        if crate::config::Config::load().0.discovery == Some(false) {
+            return None;
+        }
         // The engines are looked for at each start, in the background: `/moteurs` and the setup
         // screen then show them at once.
         crate::setup::start(None);
@@ -1882,6 +1887,10 @@ impl po_tui::Host for PoHost {
     async fn before_turn(&mut self, agent: &mut Agent) -> Option<po_tui::CommandOutput> {
         po_tui::clear_load_cancel();
         self.sync_loaded_models(agent);
+        // The remembered default model is a discovered one: not with `discovery = false`.
+        if crate::config::Config::load().0.discovery == Some(false) {
+            return None;
+        }
         let prefs = po_local::prefs::LocalPrefs::load();
         let name = prefs.default_model?;
         if agent.router().get(&name).is_some() || agent.router().pinned().is_some_and(|p| agent.router().get(p).is_some()) {
