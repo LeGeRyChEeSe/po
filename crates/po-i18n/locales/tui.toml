@@ -53,8 +53,8 @@ fr = "noté - appliqué au prochain point sûr du tour (après les outils en cou
 en = "noted - applied at the next safe point of the turn (after the running tools)"
 
 [tui.control.queued_prompt]
-fr = "en attente - le modèle le lira après l'outil en cours"
-en = "waiting - the model reads it after the tool in progress"
+fr = "en attente - le modèle le lit dans un instant (une commande longue continue en arrière-plan)"
+en = "waiting - the model reads it in a moment (a long command goes on in the background)"
 
 [tui.control.restart_later]
 fr = "redémarrage à la fin du tour en cours"
@@ -361,8 +361,8 @@ fr = "détails repliés"
 en = "details collapsed"
 
 [tui.toast.queued]
-fr = "en attente - Po le lira après l'outil en cours : {text}"
-en = "waiting - Po will read it after the current tool: {text}"
+fr = "en attente - Po le lit dans un instant : {text}"
+en = "waiting - Po reads it in a moment: {text}"
 
 [tui.toast.queued_editing]
 fr = "message repris : Po ne le lira qu'une fois renvoyé (Entrée)"
