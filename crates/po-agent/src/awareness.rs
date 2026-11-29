@@ -48,6 +48,12 @@ pub trait Senses: Send + Sync {
     fn friction_hints(&self, _model: &str) -> Vec<String> {
         Vec::new()
     }
+    /// Why the local engine behind `endpoint` is stopped on purpose, when a script paused it
+    /// (`po hold`, a video generation taking the card): a call to it then waits for it to come
+    /// back instead of failing.
+    fn model_hold(&self, _endpoint: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A question the model set aside (the user did not answer it), and where its reminders stand.

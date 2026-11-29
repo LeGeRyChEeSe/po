@@ -568,6 +568,8 @@ USAGE:
     po [chat] [--mode <budget>] [--yes] [-p <requête>] [--continue]
     po load [<modèle>]
     po unload
+    po hold [<raison>]
+    po release [<modèle>]
     po local [chemin/vers/modele.gguf]
     po sessions [rm:<id>]
     po service [install|start|stop|status|uninstall]
@@ -578,6 +580,9 @@ COMMANDES:
     chat              conduit une session d'agent (par défaut)
     load              charge un modèle en arrière-plan
     unload            décharge le modèle actif de la mémoire
+    hold              arrête le moteur local pour un script (génération vidéo) : les
+                      sessions attendent son retour au lieu d'échouer, sans le relancer
+    release           fin de `po hold` : relance le modèle qui tournait
     local             inventorie le matériel et calcule un plan de lancement
     sessions          liste les sessions enregistrées
     service           le service qui relie ce PC à l'app du téléphone
@@ -612,6 +617,8 @@ USAGE:
     po [chat] [--mode <budget>] [--yes] [-p <prompt>] [--continue]
     po load [<model>]
     po unload
+    po hold [<reason>]
+    po release [<model>]
     po local [path/to/model.gguf]
     po sessions [rm:<id>]
     po service [install|start|stop|status|uninstall]
@@ -622,6 +629,9 @@ COMMANDS:
     chat              run an agent session (default)
     load              load a model in background
     unload            unload the active model from memory
+    hold              stop the local engine for a script (a video generation): the
+                      sessions wait for it instead of failing, and do not start it again
+    release           end of `po hold`: start the model that ran again
     local             inventory the hardware and compute a launch plan
     sessions          list saved sessions
     service           the service that links this PC to the phone app
@@ -737,3 +747,27 @@ en = "Loading {model} in background…"
 [chat.background.stopping_prev]
 fr = "Arrêt du modèle précédent…"
 en = "Stopping previous model…"
+
+[chat.hold.default_reason]
+fr = "pause demandée par un script"
+en = "pause asked by a script"
+
+[chat.hold.done]
+fr = "Moteur local arrêté pour : {reason}. Les sessions Po attendent son retour sans échouer ni le relancer."
+en = "Local engine stopped for: {reason}. Po sessions wait for it to come back, without failing or starting it again."
+
+[chat.hold.release_hint]
+fr = "Pour le relancer à la fin : `po release` (relance {model})."
+en = "To start it again at the end: `po release` (starts {model} again)."
+
+[chat.hold.release_hint_unknown]
+fr = "Aucun modèle ne tournait : à la fin, `po release <modèle>` en lance un et lève la pause."
+en = "No model was running: at the end, `po release <model>` starts one and lifts the pause."
+
+[chat.hold.no_model]
+fr = "Aucun modèle à relancer (aucun ne tournait au `po hold`) : `po release <modèle>` en lance un."
+en = "No model to start again (none ran at `po hold`): `po release <model>` starts one."
+
+[chat.hold.released]
+fr = "Pause levée : les sessions Po reprennent."
+en = "Pause lifted: Po sessions go on."

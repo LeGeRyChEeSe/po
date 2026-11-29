@@ -60,6 +60,14 @@ en = "{kind} attached: {path} ({kb} KiB)"
 fr = "{path} non jointe : le serveur n'annonce aucun modèle qui lise ce type de fichier ({kind})"
 en = "{path} not attached: the server lists no model that can read this file type ({kind})"
 
+[agent.notice.model_held]
+fr = "{model} est arrêté exprès par un script ({reason}) : il le relancera tout seul, vous n'avez rien à faire. Po attend son retour pour reprendre, et un message envoyé d'ici là sera lu à ce moment-là."
+en = "{model} was stopped on purpose by a script ({reason}): it starts it again by itself, nothing to do on your side. Po waits for it to come back to go on, and a message sent meanwhile is read then."
+
+[agent.notice.model_back]
+fr = "{model} est de retour après {minutes} min de pause : Po reprend."
+en = "{model} is back after a {minutes} min pause: Po goes on."
+
 [agent.notice.history_summarized]
 fr = "historique résumé par un modèle pour tenir dans la fenêtre"
 en = "history summarized by a model to fit the window"

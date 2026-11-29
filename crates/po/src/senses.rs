@@ -72,6 +72,10 @@ impl Senses for HostSenses {
         po_tui::control::mirror().followers() > 0
     }
 
+    fn model_hold(&self, endpoint: &str) -> Option<String> {
+        po_local::hold::active_for(endpoint).map(|hold| hold.reason)
+    }
+
     fn friction_hints(&self, model: &str) -> Vec<String> {
         let mut known = self.hints.lock().unwrap_or_else(|e| e.into_inner());
         // Read once per model: what recurred across sessions does not change within one.

@@ -1892,6 +1892,11 @@ impl po_tui::Host for PoHost {
     async fn before_turn(&mut self, agent: &mut Agent) -> Option<po_tui::CommandOutput> {
         po_tui::clear_load_cancel();
         self.sync_loaded_models(agent);
+        // A script stopped the local engine on purpose (`po hold`) and starts it again itself:
+        // nothing here starts it behind its back - the turn waits for it (see the agent's call).
+        if po_local::hold::active().is_some() {
+            return None;
+        }
         // The remembered default model is a discovered one: not with `discovery = false`.
         if crate::config::Config::load().0.discovery == Some(false) {
             return None;

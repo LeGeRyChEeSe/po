@@ -1057,6 +1057,8 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
             let secs = server.started_at.elapsed().as_secs();
             engines.strata_server = Some(server);
             register_strata(agent, engines, &config.model_name, port).await;
+            // Started by hand: a pause a script put on the engine is over.
+            po_local::hold::clear();
             refresh_live(engines).await;
             reply.accent(t!("engines.strata.started", model = config.model_name, port = port, secs = secs));
         }

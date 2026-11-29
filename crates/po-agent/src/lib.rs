@@ -160,6 +160,10 @@ pub const RESERVE_TOKENS: u32 = 8192;
 const MAX_ATTEMPTS: usize = 3;
 /// Initial wait between two attempts; it doubles on every failure.
 const RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(600);
+/// While a script holds the local engine stopped: how often the pause is looked at, and how
+/// long before the call is tried anyway (an engine started again without lifting the pause).
+const HOLD_POLL: std::time::Duration = if cfg!(test) { std::time::Duration::from_millis(20) } else { std::time::Duration::from_secs(2) };
+const HOLD_RETRY_EVERY: std::time::Duration = if cfg!(test) { std::time::Duration::from_millis(400) } else { std::time::Duration::from_secs(30) };
 /// Proportion of the usable budget beyond which the user is warned.
 ///
 /// The reference is the **compaction point** (`window - reserve`), not the end of the window:
@@ -4512,13 +4516,43 @@ impl Agent {
         sink: &mut (impl FnMut(AgentEvent) + Send),
     ) -> Result<po_core::CompletionResponse, AgentError> {
         let mut current = model.clone();
+        // When a pause of the local engine began, as this call saw it.
+        let mut held: Option<std::time::Instant> = None;
 
         for _ in 0..MAX_MODEL_SWITCHES {
             let mut wait = RETRY_BACKOFF;
 
-            for attempt in 1..=MAX_ATTEMPTS {
+            let mut attempt = 0;
+            while attempt < MAX_ATTEMPTS {
+                attempt += 1;
                 match self.call(&current, sink).await {
-                    Ok(response) => return Ok(response),
+                    Ok(response) => {
+                        if let Some(since) = held {
+                            sink(AgentEvent::Notice(po_i18n::t!(
+                                "agent.notice.model_back",
+                                model = current.display_name,
+                                minutes = since.elapsed().as_secs().div_ceil(60)
+                            )));
+                        }
+                        return Ok(response);
+                    }
+                    // Stopped on purpose by a script, which starts it again: no failure, no other
+                    // model - the call waits, the turn and what runs in the background with it stay.
+                    Err(AgentError::Provider(err)) if err.is_retryable() && self.hold_on(&current).is_some() => {
+                        let reason = self.hold_on(&current).unwrap_or_default();
+                        if held.is_none() {
+                            held = Some(std::time::Instant::now());
+                            sink(AgentEvent::Notice(po_i18n::t!("agent.notice.model_held", model = current.display_name, reason = reason)));
+                            self.push_turn_note(&format!(
+                                "[Po: the local engine of {} was stopped on purpose by a script ({reason}) and will be started again by it - \
+                                 nothing to do about it, do not restart it yourself. This request went again once it was back.]",
+                                current.display_name
+                            ));
+                        }
+                        self.wait_out_hold(&current).await;
+                        attempt = 0;
+                        wait = RETRY_BACKOFF;
+                    }
                     Err(AgentError::Provider(err)) if err.is_context_overflow() => {
                         let window = current.context_window;
                         self.friction(awareness::FrictionKind::ContextOverflow, "server_refused", "the server refused a request as too long");
@@ -4568,6 +4602,24 @@ impl Agent {
             }
         }
         Err(AgentError::NoModel(po_i18n::t!("agent.error.too_many_switches").to_owned()))
+    }
+
+    /// Why a script stopped the local engine of `model` on purpose, while it is paused.
+    fn hold_on(&self, model: &ModelSpec) -> Option<String> {
+        let po_core::Origin::Local { endpoint, .. } = &model.origin else { return None };
+        self.senses.as_ref()?.model_hold(endpoint)
+    }
+
+    /// Waits while the engine of `model` is paused, looking every few seconds; after a while it
+    /// returns anyway, so that an engine started again without the pause being lifted is tried.
+    async fn wait_out_hold(&self, model: &ModelSpec) {
+        let start = std::time::Instant::now();
+        while start.elapsed() < HOLD_RETRY_EVERY {
+            tokio::time::sleep(HOLD_POLL).await;
+            if self.hold_on(model).is_none() {
+                return;
+            }
+        }
     }
 
     async fn call(
@@ -5977,6 +6029,73 @@ mod tests {
         assert_eq!(*attempts.lock().unwrap(), 3, "two failures then a success");
         assert!(h.events.iter().any(|e| matches!(e, AgentEvent::Retrying { .. })));
         assert!(h.events.contains(&AgentEvent::Text("at last".into())));
+    }
+
+    /// The local engine a script paused (`po hold`), and lifts at its last refusal.
+    struct HeldEngine {
+        held: Arc<std::sync::atomic::AtomicBool>,
+        refusals: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl Provider for HeldEngine {
+        fn name(&self) -> &str {
+            "held"
+        }
+
+        async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
+            if request.require_tool {
+                return Ok(auto_done());
+            }
+            let mut refusals = self.refusals.lock().unwrap();
+            if *refusals > 0 {
+                *refusals -= 1;
+                if *refusals == 0 {
+                    self.held.store(false, Ordering::Relaxed);
+                }
+                return Err(ProviderError::Transport("connection refused".into()));
+            }
+            Ok(text_reply("back"))
+        }
+    }
+
+    struct HoldSenses(Arc<std::sync::atomic::AtomicBool>);
+
+    #[async_trait]
+    impl awareness::Senses for HoldSenses {
+        fn interface(&self) -> awareness::Interface {
+            awareness::Interface::Terminal
+        }
+        fn phone_connected(&self) -> bool {
+            false
+        }
+        async fn other_models(&self, _own: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn model_hold(&self, _endpoint: &str) -> Option<String> {
+            self.0.load(Ordering::Relaxed).then(|| "ComfyUI video".to_owned())
+        }
+    }
+
+    /// A script stopped the local engine on purpose: refused calls - more than a transient
+    /// failure is allowed - do not fail the turn; it says so once, waits, and goes on when the
+    /// engine is back, the model told why.
+    #[tokio::test]
+    async fn a_local_engine_paused_by_a_script_is_waited_for_instead_of_failing_the_turn() {
+        let (mut h, _keep) = harness(BudgetMode::Offline);
+        let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        h.agent.set_senses(Arc::new(HoldSenses(Arc::clone(&held))));
+        h.agent.attach("qwen-local", Arc::new(HeldEngine { held: Arc::clone(&held), refusals: Mutex::new(MAX_ATTEMPTS + 1) }));
+
+        h.agent.turn("hi", &mut |e| h.events.push(e)).await.unwrap();
+
+        assert!(h.events.contains(&AgentEvent::Text("back".into())));
+        let notices: Vec<&String> = h.events.iter().filter_map(|e| match e { AgentEvent::Notice(n) => Some(n), _ => None }).collect();
+        assert_eq!(notices.iter().filter(|n| n.contains("ComfyUI video")).count(), 1, "said once: {notices:?}");
+        assert!(notices.last().is_some_and(|n| n.contains("qwen")), "and that it is back: {notices:?}");
+        assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::ModelDisabled { .. })), "the model is not set aside");
+        let told = h.agent.session.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("stopped on purpose by a script (ComfyUI video)")));
+        assert!(told, "the model knows why its request went again");
     }
 
     #[tokio::test]

@@ -205,6 +205,56 @@ pub async fn unload() -> Result<(), String> {
     Ok(())
 }
 
+/// The model the local server on `port` serves, as it names it.
+async fn served_model(port: u16) -> Option<String> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().ok()?;
+    let models: serde_json::Value = client.get(format!("http://127.0.0.1:{port}/v1/models")).send().await.ok()?.json().await.ok()?;
+    models["data"][0]["id"].as_str().map(str::to_owned)
+}
+
+/// `po hold "<reason>"`: a script needs the card and the memory (a video generation). The pause
+/// is written first - the sessions then wait for the engine instead of failing, and none starts
+/// it again - then the local model is stopped, as `po unload` does. `po release` ends it.
+pub async fn hold(reason: Option<&str>) -> Result<(), String> {
+    let reason = reason.map(str::trim).filter(|r| !r.is_empty()).map_or_else(|| po_i18n::t!("chat.hold.default_reason").to_owned(), str::to_owned);
+    let record = BackgroundServerInfo::load().filter(|b| b.engine == "strata");
+    let port = record.as_ref().map_or(8080, |b| b.port);
+    let running = match served_model(port).await {
+        Some(model) => Some(model),
+        None => record.map(|b| b.model),
+    };
+    // Held already (a second script, a call repeated): the model it will start again stays the
+    // one that ran first.
+    let model = running.or_else(|| po_local::hold::active().and_then(|h| h.model));
+    po_local::hold::set(&po_local::hold::Hold::new(reason.clone(), port, model.clone())).map_err(|e| e.to_string())?;
+    unload_internal(true).await;
+    println!("{}", po_i18n::t!("chat.hold.done", reason = reason));
+    match model {
+        Some(model) => println!("{}", po_i18n::t!("chat.hold.release_hint", model = model)),
+        None => println!("{}", po_i18n::t!("chat.hold.release_hint_unknown")),
+    }
+    Ok(())
+}
+
+/// `po release [<model>]`: the end of a `po hold` - the model that ran is started again, then the
+/// pause is lifted, whether the start worked or not (the sessions must not wait for ever).
+pub async fn release(target: Option<&str>) -> Result<(), String> {
+    let held = po_local::hold::active();
+    let model = target.map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned).or_else(|| held.as_ref().and_then(|h| h.model.clone()));
+    let result = match &model {
+        Some(model) => load(Some(model)).await,
+        None => {
+            println!("{}", po_i18n::t!("chat.hold.no_model"));
+            Ok(())
+        }
+    };
+    po_local::hold::clear();
+    if held.is_some() {
+        println!("{}", po_i18n::t!("chat.hold.released"));
+    }
+    result
+}
+
 /// Loads a model in the background outside of a session.
 pub async fn load(target: Option<&str>) -> Result<(), String> {
     let mut local = LocalManager::detect();
@@ -295,6 +345,8 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 started_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
             };
             let _ = info.save();
+            // Started again: a pause a script put on the engine is over.
+            po_local::hold::clear();
             let secs = format!("{:.1}", start_time.elapsed().as_secs_f64());
             println!("{}", po_i18n::t!("chat.background.loaded", model = label, port = port, secs = secs));
             println!("{}", po_i18n::t!("chat.background.unload_hint"));
@@ -328,6 +380,8 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 started_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
             };
             let _ = info.save();
+            // Started again: a pause a script put on the engine is over.
+            po_local::hold::clear();
             let secs = format!("{:.1}", start_time.elapsed().as_secs_f64());
             println!("{}", po_i18n::t!("chat.background.loaded", model = name, port = port, secs = secs));
             println!("{}", po_i18n::t!("chat.background.unload_hint"));

@@ -54,7 +54,7 @@ impl BackgroundServerInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::prefs::TEST_LOCK;
 
     #[test]
     fn background_server_info_serde() {

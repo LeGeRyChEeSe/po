@@ -285,6 +285,11 @@ pub struct LocalPrefs {
     pub setup_seen: bool,
 }
 
+/// Serialises the tests that point `PO_LOCAL_PREFS` at a scratch file: the variable is the
+/// process's, shared by every test running at the same time.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The file: `%APPDATA%\po\local.json` (`~/.config/po` elsewhere).
 ///
 /// `APPDATA` is read first, as for Po's other files (`ui.json`, the sessions): a test, or a

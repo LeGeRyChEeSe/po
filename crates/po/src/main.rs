@@ -160,6 +160,9 @@ async fn run(args: &[String]) -> Result<(), String> {
         }
         Some("load" | "charger" | "start") => crate::background::load(extra.as_deref()).await,
         Some("unload" | "decharger" | "décharger" | "stop") => crate::background::unload().await,
+        // A script takes the local engine's card for a while (a video generation), then gives it back.
+        Some("hold" | "suspendre") => crate::background::hold(extra.as_deref()).await,
+        Some("release" | "liberer" | "libérer") => crate::background::release(extra.as_deref()).await,
         Some("sessions") => sessions(extra.as_deref()),
         Some("doctor") => doctor(forced, demo, assume_tty),
         Some("local") => {
