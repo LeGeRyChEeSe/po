@@ -99,9 +99,9 @@ impl Tool for BashTool {
             format!(
                 "Runs a command from the workspace root, with {}. Standard output and standard \
                  error are returned together. For building, testing, running programs, git, the \
-                 machine's state and network APIs. Not for the files of the workspace: read them \
-                 with `read`, search them with `grep` / `glob`, change them with `edit` / `write` \
-                 (never `sed -i` or a script that rewrites a file).",
+                 machine's state and network APIs. Not for files, in the workspace or outside it: read \
+                 them with `read`, search them with `grep` / `glob`, change them with `edit` / \
+                 `write` (never `sed -i` or a script that rewrites a file).",
                 detected_shell().description
             ),
             json!({

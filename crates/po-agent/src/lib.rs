@@ -1186,7 +1186,7 @@ const DONE_NOT_ALONE: &str = "Turn not ended: other calls ran in the same reply.
 
 /// Sent with a refusal: the model must not reach what was refused by another way.
 const OUTSIDE_BOUNDARY: &str = "This is a boundary, not an obstacle: do not reach the same file another way (a shell \
-command, a copy, a hash). Continue without it, or ask the user to put a copy of the file inside the project (you cannot be given access to files outside it for reading).";
+command, a copy, a hash). Continue without it, or ask the user.";
 
 /// Sent when the harness bans a call outright (no approval can lift it). Says what the model can
 /// do, rather than leaving it to retry the same call.
@@ -1803,7 +1803,11 @@ impl Agent {
 
     /// Changes the workspace root this agent works in.
     pub fn set_workspace(&mut self, root: impl Into<std::path::PathBuf>) {
+        let reads_everywhere = self.ctx.workspace.reads_everywhere();
         self.ctx.workspace = po_tools::Workspace::new(root);
+        if reads_everywhere {
+            self.ctx.workspace.read_everywhere();
+        }
     }
 
     /// Plugs in the parking of the server cache of `endpoint` (a single-slot local server).

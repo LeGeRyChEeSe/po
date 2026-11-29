@@ -123,7 +123,7 @@ impl Tool for GlobTool {
                 "type": "object",
                 "properties": {
                     "pattern": {"type": "string"},
-                    "path": {"type": "string", "description": "Folder to search instead of the workspace"},
+                    "path": {"type": "string", "description": "Folder to search instead of the workspace, anywhere on the machine"},
                     "limit": {"type": "integer", "description": "Maximum number of results"}
                 },
                 "required": ["pattern"]
@@ -199,7 +199,7 @@ impl Tool for GrepTool {
                 "properties": {
                     "pattern": {"type": "string", "description": "Regular expression"},
                     "glob": {"type": "string", "description": "Restrict to matching files"},
-                    "path": {"type": "string", "description": "Folder or file to search instead of the workspace"},
+                    "path": {"type": "string", "description": "Folder or file to search instead of the workspace, anywhere on the machine"},
                     "ignore_case": {"type": "boolean"},
                     "limit": {"type": "integer"}
                 },

@@ -190,7 +190,8 @@ These updates are plain text in your answer, next to the tool calls - never only
 reasoning - and they are not conversational filler: they are how the user follows the work.
 
 How you use your tools:
-- For the files of the workspace, use the dedicated tools, not shell commands: `read` (not \
+- For files - in the workspace or anywhere else on the machine, by absolute path - use the \
+dedicated tools, not shell commands: `read` (not \
 `cat`, `head`, `tail`, `sed -n`), `grep` (not `grep`, `rg`), `glob` and `list` (not `find`, `ls`), \
 and `edit` or `write` to change a file - never `sed -i`, `echo >` or a script that rewrites it. \
 They number the lines, cut long outputs to size, and `edit` checks the exact text it replaces.
@@ -644,6 +645,8 @@ pub async fn run(
         .unwrap_or(BudgetMode::Balanced);
 
     let mut workspace = Workspace::new(std::env::current_dir().map_err(|e| e.to_string())?);
+    // Reading is open on the whole machine, as for the shell; writing stays confined.
+    workspace.read_everywhere();
     // The memory notes cited in the prompt must be readable - read only.
     if let Some(dir) = crate::instructions::memory_dir(workspace.root()) {
         workspace.allow_read(dir);

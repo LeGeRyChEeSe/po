@@ -28,6 +28,11 @@ pub struct Workspace {
     read_roots: Vec<PathBuf>,
     /// Folders open for writing too, reached by absolute path: Po's own source under Po Labs.
     write_roots: Vec<PathBuf>,
+    /// Reading is open everywhere on the machine (the session's agent): the shell reads anything
+    /// anyway, and a refusal only sent the model to `cat` and `head`, without line numbers nor
+    /// a cut to size (2026-11-29: 185 shell reads outside the project in one session). Writing
+    /// stays confined.
+    read_anywhere: bool,
 }
 
 impl Workspace {
@@ -36,7 +41,16 @@ impl Workspace {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         let root = canonical(root);
-        Self { root, read_roots: Vec::new(), write_roots: Vec::new() }
+        Self { root, read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false }
+    }
+
+    /// Opens reading everywhere (see `read_anywhere`); writing is unchanged.
+    pub fn read_everywhere(&mut self) {
+        self.read_anywhere = true;
+    }
+
+    pub fn reads_everywhere(&self) -> bool {
+        self.read_anywhere
     }
 
     /// Opens a folder outside the workspace for reading and writing, by absolute path.
@@ -70,13 +84,19 @@ impl Workspace {
             for path in std::iter::once(path).chain(canonical.as_deref()) {
                 for root in &self.read_roots {
                     if let Ok(relative) = path.strip_prefix(root) {
-                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new() };
+                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false };
                         return inner.resolve_relative(relative);
                     }
                 }
             }
         }
-        self.resolve(candidate)
+        match self.resolve(candidate) {
+            Err(PathError::Absolute(_) | PathError::Escapes(_)) if self.read_anywhere && !is_network(path) => {
+                let joined = if path.is_absolute() || has_windows_prefix(path) { path.to_path_buf() } else { self.root.join(path) };
+                Ok(lexically_normal(&joined))
+            }
+            other => other,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -109,7 +129,7 @@ impl Workspace {
                 }
                 for root in &self.write_roots {
                     if let Ok(relative) = path.strip_prefix(root) {
-                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new() };
+                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false };
                         return inner.resolve_relative(relative);
                     }
                 }
@@ -186,6 +206,29 @@ fn canonical_existing(path: &Path) -> Option<PathBuf> {
 /// Resolves links, but keeps the usual form of the path: on Windows, `canonicalize` returns
 /// `\\?\C:\…`, which no path written by a model or a user starts with. Observed: Po Labs could not
 /// read its own source, every absolute path being refused.
+/// A network share (`\\server\share`, `//server/share`): never read by reaching it, since that
+/// makes Windows contact the server and send credentials.
+fn is_network(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let mut chars = text.chars();
+    matches!((chars.next(), chars.next()), (Some('\\' | '/'), Some('\\' | '/')))
+}
+
+/// `..` and `.` taken away by hand, without the disk.
+fn lexically_normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 pub fn canonical(path: PathBuf) -> PathBuf {
     simplified(path.canonicalize().unwrap_or(path))
 }
@@ -358,5 +401,21 @@ mod tests {
         let (_dir, ws) = workspace();
         let resolved = ws.resolve("src/main.rs").unwrap();
         assert_eq!(ws.display_path(&resolved), "src/main.rs");
+    }
+
+    #[test]
+    fn reading_everywhere_opens_outside_paths_for_reading_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let outside = other.path().join("notes.txt");
+        let mut ws = Workspace::new(dir.path());
+        let shown = outside.display().to_string();
+        assert!(ws.resolve_for_read(&shown).is_err(), "closed by default");
+        ws.read_everywhere();
+        assert_eq!(ws.resolve_for_read(&shown).unwrap(), outside);
+        assert!(ws.resolve_for_read("../x/../y.txt").unwrap().ends_with("y.txt"));
+        assert!(ws.resolve(&shown).is_err(), "writing stays confined");
+        assert!(ws.resolve_for_read(r"\\server\share\a.txt").is_err(), "a share is never reached");
+        assert!(ws.resolve_for_read("//server/share/a.txt").is_err());
     }
 }

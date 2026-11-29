@@ -21,7 +21,7 @@ impl Tool for ReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read",
-            "Reads a file from the workspace. The content is returned with line numbers. Use \
+            "Reads a file, of the workspace or anywhere on the machine (by absolute path). The content is returned with line numbers. Use \
              `offset` and `limit` for a large file. An image (or a video, a sound) is attached to \
              the result when the model can read it.",
             json!({
@@ -370,7 +370,7 @@ impl Tool for ListTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "list",
-            "Lists the contents of a workspace folder.",
+            "Lists the contents of a folder, of the workspace or anywhere (by absolute path).",
             json!({
                 "type": "object",
                 "properties": {"path": {"type": "string", "description": "Folder (root by default)"}}
@@ -390,7 +390,7 @@ impl Tool for ListTool {
             .and_then(Value::as_str)
             .filter(|p| !p.trim().is_empty())
             .unwrap_or(".");
-        let resolved = match ctx.workspace.resolve(path) {
+        let resolved = match ctx.workspace.resolve_for_read(path) {
             Ok(value) => value,
             Err(err) => return ToolOutcome::error(id, err.to_string()),
         };
