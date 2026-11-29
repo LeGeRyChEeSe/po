@@ -68,6 +68,27 @@ fn po_started_strata_on(port: u16) -> Option<u32> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
+/// On Unix, terminates whatever listens on `port`.
+#[cfg(unix)]
+fn kill_port_owner(port: u16) {
+    if let Ok(output) = std::process::Command::new("lsof").args(["-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output() {
+        for pid in String::from_utf8_lossy(&output.stdout).lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
+            kill_process_tree(pid);
+        }
+    }
+}
+
+/// Stops whatever server listens on `port`, whoever started it (Po or not): Strata, Ollama,
+/// LM Studio, vLLM, llama.cpp. Po's own records of it are forgotten.
+pub fn stop_server_on(port: u16) {
+    #[cfg(windows)]
+    if let Some(pid) = po_started_strata_on(port) {
+        kill_process_tree(pid);
+    }
+    stop_llama_on(port);
+    kill_port_owner(port);
+}
+
 /// Stops the llama-server listening on `port` (Windows or WSL), and forgets the background record
 /// when it was that one.
 pub fn stop_llama_on(port: u16) {

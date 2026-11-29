@@ -345,6 +345,22 @@ fn llama_state(local: &LocalManager, agent: &Agent) -> String {
     if outside.is_empty() { t!("engines.state.stopped").to_owned() } else { t!("engines.state.outside", what = outside.join(", ")) }
 }
 
+/// The ports of the llama.cpp servers the session sees that Po did not start.
+fn outside_llama_ports(agent: &Agent) -> Vec<u16> {
+    let mut ports: Vec<u16> = agent
+        .router()
+        .models()
+        .iter()
+        .filter_map(|m| match &m.origin {
+            Origin::Local { backend, endpoint } if backend == "llama.cpp" => crate::running::port_of(endpoint),
+            _ => None,
+        })
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
 /// The running state of Strata.
 fn strata_state(report: &Report, engines: &Engines) -> String {
     if report.strata_live.is_empty() {
@@ -1108,7 +1124,10 @@ pub(crate) async fn stop(kind: Kind, agent: &mut Agent, local: &mut LocalManager
             if local.supervisor.as_ref().is_some_and(|s| s.running().is_some()) {
                 reply.accent(local.deactivate(agent).await);
             } else if llama_state(local, agent) != t!("engines.state.stopped") {
-                reply.warn(t!("engines.stop.outside", engine = "llama.cpp"));
+                for port in outside_llama_ports(agent) {
+                    crate::background::stop_server_on(port);
+                    reply.accent(t!("engines.stop.outside_stopped", engine = "llama.cpp", port = port));
+                }
             } else {
                 reply.dim(t!("chat.localui.no_managed_server"));
             }
@@ -1123,9 +1142,13 @@ pub(crate) async fn stop(kind: Kind, agent: &mut Agent, local: &mut LocalManager
             }
             None => {
                 refresh_live(engines).await;
-                if engines.report.as_ref().is_some_and(|r| !r.strata_live.is_empty()) {
-                    reply.warn(t!("engines.stop.outside", engine = "Strata"));
-                    reply.dim(t!("engines.strata.unload_hint", cmd = w("/serveur decharger", "/server unload")));
+                let ports: Vec<u16> = engines.report.as_ref().map(|r| r.strata_live.iter().map(|l| l.port).collect()).unwrap_or_default();
+                if !ports.is_empty() {
+                    for port in ports {
+                        crate::background::stop_server_on(port);
+                        reply.accent(t!("engines.stop.outside_stopped", engine = "Strata", port = port));
+                    }
+                    refresh_live(engines).await;
                 } else {
                     reply.dim(t!("engines.strata.none_running"));
                 }
@@ -1303,7 +1326,7 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
                 let active = local.active_model_id.as_deref() == Some(entry.label().as_str());
                 items.push(Item::run(entry.label(), format!("{cmd} {} {}", w("modele", "model"), entry.label())).detail(with_profile(llama_model_detail(entry), &report.prefs, &entry.label())).current(active));
             }
-            if local.supervisor.as_ref().is_some_and(|s| s.running().is_some()) {
+            if local.supervisor.as_ref().is_some_and(|s| s.running().is_some()) || !outside_llama_ports(agent).is_empty() {
                 items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} {word} {}", w("arreter", "stop"))));
             }
         }
@@ -1313,7 +1336,7 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
                 let serving = report.strata_live.iter().any(|l| l.model == config.model_name);
                 items.push(Item::run(&config.model_name, format!("{cmd} {} {}", w("modele", "model"), config.model_name)).detail(with_profile(strata_model_detail(config, report), &report.prefs, &config.model_name)).current(serving));
             }
-            if engines.strata_server.is_some() {
+            if engines.strata_server.is_some() || !report.strata_live.is_empty() {
                 items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} {word} {}", w("arreter", "stop"))));
             }
             if let Some(live) = report.strata_live.first() {
@@ -1561,7 +1584,7 @@ mod tests {
     }
 
     #[test]
-    fn strata_s_menu_lists_its_models_and_never_offers_to_stop_a_server_po_did_not_start() {
+    fn strata_s_menu_lists_its_models_and_offers_to_stop_a_server_po_did_not_start() {
         let agent = test_agent();
         let local = LocalManager::empty();
         let engines = Engines { report: Some(report_with(None, Some(strata_install()), vec![live()])), ..Default::default() };
@@ -1569,7 +1592,7 @@ mod tests {
         let commands = runs(&menu);
         assert!(commands[0].starts_with("/moteurs mod") && commands[0].ends_with(" qwen3.8-flash-next-iq3_xxs"), "a model opens its own menu: {commands:?}");
         assert!(menu.items[0].current, "the model being served is marked");
-        assert!(!commands.iter().any(|c| c.ends_with(" arreter") || c.ends_with(" stop")), "{commands:?}");
+        assert!(commands.iter().any(|c| c.ends_with(" arreter") || c.ends_with(" stop")), "{commands:?}");
         assert!(!commands.iter().any(|c| c.contains(" installer") || c.contains(" install")), "found: nothing to install");
         assert!(commands.iter().any(|c| c.contains("decharger") || c.contains("unload")), "freeing the card stays possible");
     }

@@ -102,14 +102,13 @@ async fn loaded_on(client: &reqwest::Client, endpoint: &Endpoint) -> Vec<LoadedM
             .iter()
             .filter(|m| m["state"].as_str() == Some("loaded"))
             .filter_map(|m| m["id"].as_str())
-            .map(|id| model(id, "LM Studio", false))
+            .map(|id| model(id, "LM Studio", true))
             .collect();
     }
     // llama.cpp and vLLM serve what they hold. Po stops the llama.cpp it started itself.
     let Some(models) = json(client, format!("{root}/v1/models")).await else { return Vec::new() };
     let engine = if endpoint.engine == "vllm" { "vLLM" } else { "llama.cpp" };
-    let ours = port == PO_LLAMA_PORT || po_local::BackgroundServerInfo::load().is_some_and(|bg| bg.port == port);
-    crate::config::parse_served_models(&models.to_string()).iter().map(|m| model(&m.id, engine, engine == "llama.cpp" && ours)).collect()
+    crate::config::parse_served_models(&models.to_string()).iter().map(|m| model(&m.id, engine, true)).collect()
 }
 
 /// Every model loaded on this PC now. The servers are asked in parallel.
@@ -148,7 +147,9 @@ pub async fn unload(port: u16, id: &str) -> Result<String, String> {
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        _ => crate::background::stop_llama_on(port),
+        // llama.cpp, vLLM, LM Studio: they hold their model while they run, so the server is
+        // stopped, whoever started it.
+        _ => crate::background::stop_server_on(port),
     }
     Ok(po_i18n::t!("running.unloaded", id = model.id, engine = model.engine).to_owned())
 }

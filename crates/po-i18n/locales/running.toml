@@ -5,8 +5,8 @@ fr = "« {id} » n'est plus chargé"
 en = "\"{id}\" is no longer loaded"
 
 [running.cannot_unload]
-fr = "{id} est servi par {engine}, que Po ne peut pas décharger : arrête-le depuis {engine}"
-en = "{id} is served by {engine}, which Po cannot unload: stop it from {engine}"
+fr = "{id} est servi par {engine}, que Po ne peut pas décharger"
+en = "{id} is served by {engine}, which Po cannot unload"
 
 [running.unloaded]
 fr = "{id} déchargé ({engine}), mémoire libérée"

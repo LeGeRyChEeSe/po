@@ -240,9 +240,9 @@ en = "To free the card without stopping that server: {cmd}."
 fr = "Strata lit des configurations de lancement (strata-*.json) : ajoutez le dossier qui les contient."
 en = "Strata reads launch configs (strata-*.json): add the folder that holds them."
 
-[engines.stop.outside]
-fr = "{engine} a été lancé hors de Po : Po ne l'arrête pas."
-en = "{engine} was started outside Po: Po does not stop it."
+[engines.stop.outside_stopped]
+fr = "{engine} (port {port}) arrêté, même s'il n'a pas été lancé par Po."
+en = "{engine} (port {port}) stopped, even though Po did not start it."
 
 [engines.start.which]
 fr = "Quel modèle ? Donnez son numéro dans la liste : {cmd} <n>."
