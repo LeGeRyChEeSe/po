@@ -267,6 +267,9 @@ pub struct App {
     pub model_hold: Option<ModelHold>,
     /// A touch or the phone asked for the hand back: done by the loop, which has the host.
     pub take_back_wanted: bool,
+    /// No job ran at the last look: the status needs no refresh for them (one last one goes
+    /// out when the last job ends).
+    pub jobs_quiet: bool,
     /// Restart asked while Po Labs still works or the input is not empty: done once both are free.
     restart_noted: bool,
     /// Po Labs came back from working alongside: its session is to be saved.
@@ -612,6 +615,7 @@ impl App {
             labs_failed: None,
             model_hold: None,
             take_back_wanted: false,
+            jobs_quiet: true,
             restart_noted: false,
             labs_save: false,
             labs_front: false,
@@ -3828,6 +3832,21 @@ pub fn publish_status(app: &App) {
 /// The jobs as the phone lists them: those running, then those that ended lately, each with
 /// the end of its output.
 fn jobs_state() -> Vec<po_wire::JobRec> {
+    // Read at most every two seconds: a turn publishes its status at every beat, and the jobs
+    // are files.
+    static SEEN: std::sync::Mutex<Option<(std::time::Instant, Vec<po_wire::JobRec>)>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, jobs)) = seen.as_ref()
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return jobs.clone();
+    }
+    let jobs = read_jobs();
+    *seen = Some((std::time::Instant::now(), jobs.clone()));
+    jobs
+}
+
+fn read_jobs() -> Vec<po_wire::JobRec> {
     po_tools::jobs::list()
         .into_iter()
         .take(12)
@@ -4503,6 +4522,7 @@ async fn event_loop(
     // At rest nothing is redrawn: this beat tells the watchdog that the loop is alive.
     let mut alive = tokio::time::interval(Duration::from_millis(250));
     alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut jobs_seen = std::time::Instant::now();
     // A color wave was on screen at the last draw.
     let mut wave = render::take_wave();
     // A turn that ended is saved to disk once the session has been quiet for a while (see
@@ -4913,6 +4933,15 @@ async fn event_loop(
                 watchdog::beat();
                 if follow_local_model(&mut app, agent) {
                     backend.draw(&app, terminal)?;
+                }
+                // A job running in the background: the phone sees its last lines move, and its
+                // end, without waiting for something else to happen in the session.
+                if jobs_seen.elapsed() >= Duration::from_secs(5) {
+                    jobs_seen = std::time::Instant::now();
+                    if jobs_state().iter().any(|j| j.state == "running") || !app.jobs_quiet {
+                        app.jobs_quiet = !jobs_state().iter().any(|j| j.state == "running");
+                        publish_status(&app);
+                    }
                 }
                 if app.turns_done != turns_seen {
                     // A turn just ended: its conversation is saved once the session stays quiet.

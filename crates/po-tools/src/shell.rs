@@ -21,6 +21,10 @@ use serde_json::{Value, json};
 
 use crate::{Tool, ToolContext, required_str};
 
+/// Set for the commands the `bash` tool runs in the foreground of a turn - not for the jobs
+/// started in the background, which outlive the turn.
+pub const FOREGROUND_MARK: &str = "PO_FOREGROUND_TOOL";
+
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -175,6 +179,9 @@ impl Tool for BashTool {
 
         let mut process = shell_command(command);
         process
+            // Said to what it runs: `po hold` from here would stop the engine this very session
+            // waits on, which nobody would start again (seen: a session paused itself).
+            .env(FOREGROUND_MARK, "1")
             .current_dir(ctx.workspace.root())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -215,14 +222,23 @@ impl Tool for BashTool {
             }
             Ok(Err(err)) => return ToolOutcome::error(id, format!("cannot execute: {err}")),
             Err(_) => {
-                return ToolOutcome::error(
-                    id,
+                // At the maximum already, a longer timeout is no way out: said so (it used to
+                // suggest one the tool refuses).
+                let message = if timeout >= MAX_TIMEOUT {
                     format!(
-                        "command interrupted after {} s - rerun it with a longer timeout or in the \
-                         background",
+                        "command interrupted after {} s, the maximum for a command of the turn - run it with \
+                         `background: true`: it then runs as long as it needs, and `jobs` reads its output",
                         timeout.as_secs()
-                    ),
-                );
+                    )
+                } else {
+                    format!(
+                        "command interrupted after {} s - rerun it with a longer `timeout_seconds` (up to {}), or \
+                         with `background: true` if it may take longer",
+                        timeout.as_secs(),
+                        MAX_TIMEOUT.as_secs()
+                    )
+                };
+                return ToolOutcome::error(id, message);
             }
         };
 
@@ -1514,6 +1530,13 @@ mod tests {
         assert_eq!(classify("git push"), Permission::Ask);
         assert_eq!(classify("git reset --hard"), Permission::Ask);
         assert_eq!(classify("git log --oneline"), Permission::Allow);
+    }
+
+    #[tokio::test]
+    async fn a_command_of_the_turn_is_marked_as_such() {
+        let (_dir, ctx) = context();
+        let outcome = BashTool.run("b", json!({"command": format!("echo mark=${FOREGROUND_MARK}")}), &ctx).await;
+        assert!(outcome.content.contains("mark=1"), "{}", outcome.content);
     }
 
     #[tokio::test]

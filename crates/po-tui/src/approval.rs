@@ -77,6 +77,13 @@ impl Approver for ChannelApprover {
 
 /// Extracts what is needed to decide, without drowning the user in the full JSON.
 fn summarize(input: &Value) -> String {
+    // A command started in the background outlives the turn and the session: said before the
+    // user allows it.
+    if input.get("background").and_then(Value::as_bool) == Some(true)
+        && let Some(command) = input.get("command").and_then(Value::as_str)
+    {
+        return format!("{}\n{command}", po_i18n::t!("tui.approval.background"));
+    }
     for key in ["command", "path", "pattern"] {
         if let Some(value) = input.get(key).and_then(Value::as_str) {
             return value.to_owned();
@@ -99,6 +106,15 @@ pub fn channel() -> (Arc<ChannelApprover>, mpsc::UnboundedReceiver<ApprovalReque
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_command_started_in_the_background_says_so_before_it_is_allowed() {
+        let summary = summarize(&json!({"command": "python watchdog.py", "background": true}));
+        // A line of warning, in whatever language the tests run, then the command.
+        assert!(summary.ends_with("\npython watchdog.py"), "{summary}");
+        assert_eq!(summary.lines().count(), 2, "{summary}");
+        assert_eq!(summarize(&json!({"command": "ls"})), "ls");
+    }
 
     #[tokio::test]
     async fn a_positive_answer_allows() {

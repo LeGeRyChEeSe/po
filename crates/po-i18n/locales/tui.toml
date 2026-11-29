@@ -1293,3 +1293,7 @@ en = "no job {id}"
 [tui.jobs.stopped_toast]
 fr = "{label} arrêté"
 en = "{label} stopped"
+
+[tui.approval.background]
+fr = "En arrière-plan, détaché de Po : la commande continuera après le tour et la session (↓ pour la suivre ou l'arrêter)."
+en = "In the background, detached from Po: the command keeps running after the turn and the session (↓ to follow or stop it)."

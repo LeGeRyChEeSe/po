@@ -145,6 +145,8 @@ pub fn start(command: &str, cwd: &Path, label: &str, session: Option<String>) ->
         process
             .args(shell.args)
             .arg(&script)
+            // A job outlives the turn: what it runs may pause the engine (`po hold`).
+            .env_remove(crate::shell::FOREGROUND_MARK)
             .current_dir(cwd)
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone().map(std::process::Stdio::from).unwrap_or_else(|_| std::process::Stdio::null()))

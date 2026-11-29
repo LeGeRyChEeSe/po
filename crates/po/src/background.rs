@@ -216,6 +216,12 @@ async fn served_model(port: u16) -> Option<String> {
 /// is written first - the sessions then wait for the engine instead of failing, and none starts
 /// it again - then the local model is stopped, as `po unload` does. `po release` ends it.
 pub async fn hold(reason: Option<&str>) -> Result<(), String> {
+    // From a command a session runs in the foreground of its turn: that session would wait for
+    // the engine it just stopped, and nobody would start it again. A script started in the
+    // background (`bash` with `background`) may pause it; the turn ends meanwhile.
+    if std::env::var_os(po_tools::shell::FOREGROUND_MARK).is_some() {
+        return Err(po_i18n::t!("chat.hold.from_foreground").to_owned());
+    }
     let reason = reason.map(str::trim).filter(|r| !r.is_empty()).map_or_else(|| po_i18n::t!("chat.hold.default_reason").to_owned(), str::to_owned);
     let record = BackgroundServerInfo::load().filter(|b| b.engine == "strata");
     let port = record.as_ref().map_or(8080, |b| b.port);

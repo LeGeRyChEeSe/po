@@ -787,3 +787,7 @@ en = "No pause in force."
 [chat.hold.forced]
 fr = "Reprise forcée : la pause est levée dès que le modèle a redémarré (le travail du script peut encore occuper la carte)."
 en = "Hand back forced: the pause lifts once the model has started again (the script's work may still hold the card)."
+
+[chat.hold.from_foreground]
+fr = "po hold refusé : lancé depuis une commande du tour en cours, il arrêterait le moteur que cette session attend, et personne ne le relancerait. Lancez-le depuis un script en arrière-plan (bash avec background: true), puis terminez le tour."
+en = "po hold refused: run from a command of the turn in progress, it would stop the engine this session waits on, and nobody would start it again. Run it from a script started in the background (bash with background: true), then end the turn."
