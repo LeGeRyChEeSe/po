@@ -141,7 +141,19 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
         "/modele" | "/model" | "/modèle" => {
             // Unloading is a command, not a choice in the list: it goes through as typed.
             let unload = matches!(arg, Some("decharger" | "décharger" | "unload" | "stop" | "annuler" | "cancel"));
-            let known = unload || arg.is_some_and(|a| a == "auto" || agent.router().get(a).is_some());
+            // The models installed and not running too (a Strata config, its variants, a
+            // llama.cpp file): chosen here, they start - switching models is one choice.
+            if local.engines.report.is_none() {
+                let mut engines = std::mem::take(&mut local.engines);
+                crate::engines_ui::detect(local, &mut engines).await;
+                local.engines = engines;
+            }
+            let installed: Vec<String> = crate::engines_ops::all_models(local, local.engines.report.as_ref())
+                .iter()
+                .map(|m| m.name().to_owned())
+                .filter(|name| agent.router().get(name).is_none())
+                .collect();
+            let known = unload || arg.is_some_and(|a| a == "auto" || agent.router().get(a).is_some() || installed.iter().any(|n| n == a));
             choose(arg, known, || {
                 let pinned = agent.router().pinned().map(str::to_owned);
                 let mut items = vec![Item::run(t!("menu.model.auto"), format!("{cmd} auto")).current(pinned.is_none())];
@@ -151,6 +163,9 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                             .detail(model.origin.label())
                             .current(pinned.as_deref() == Some(model.id.as_str())),
                     );
+                }
+                for name in &installed {
+                    items.push(Item::run(name, format!("{cmd} {name}")).detail(t!("menu.model.to_start")));
                 }
                 items.push(Item::run(t!("menu.model.settings"), format!("{cmd} {}", w("reglages", "settings"))).detail(t!("menu.model.settings_detail")));
                 let mut menu = Menu::new(t!("menu.model"), items);

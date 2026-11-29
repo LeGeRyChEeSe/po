@@ -108,6 +108,10 @@ en = "Model settings…"
 fr = "consignes propres, échantillonnage, fenêtre, cache"
 en = "own instructions, sampling, window, cache"
 
+[menu.model.to_start]
+fr = "installé - démarre au choix (le modèle en cours s'arrête)"
+en = "installed - starts when chosen (the running model stops)"
+
 [menu.model.auto]
 fr = "Automatique (le routeur choisit)"
 en = "Automatic (the router chooses)"
