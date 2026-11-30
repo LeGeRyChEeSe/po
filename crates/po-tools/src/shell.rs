@@ -22,8 +22,46 @@ use serde_json::{Value, json};
 use crate::{Tool, ToolContext, required_str};
 
 /// Set for the commands the `bash` tool runs in the foreground of a turn - not for the jobs
-/// started in the background, which outlive the turn.
+/// started in the background, which outlive the turn. Its value is a witness file that exists
+/// while the command runs, holding Po's pid: what the command leaves running after it (a server
+/// started with `&`) inherits the variable, but the witness is gone by then.
 pub const FOREGROUND_MARK: &str = "PO_FOREGROUND_TOOL";
+
+/// The witness of a command of the turn: created before it starts, removed when it ends (or is
+/// stopped).
+struct ForegroundWitness(std::path::PathBuf);
+
+impl ForegroundWitness {
+    fn new() -> Option<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join("po-foreground");
+        std::fs::create_dir_all(&dir).ok()?;
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!("{}-{n}.mark", std::process::id()));
+        std::fs::write(&path, std::process::id().to_string()).ok()?;
+        Some(Self(path))
+    }
+
+    /// With forward slashes: read the same by a POSIX shell and by Windows.
+    fn value(&self) -> String {
+        self.0.to_string_lossy().replace('\\', "/")
+    }
+}
+
+impl Drop for ForegroundWitness {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Whether the command of a turn named by `mark` (the value of [`FOREGROUND_MARK`]) still
+/// runs: its witness is there and the Po that wrote it lives.
+pub fn foreground_command_running(mark: &str) -> bool {
+    std::fs::read_to_string(mark)
+        .ok()
+        .and_then(|pid| pid.trim().parse::<u32>().ok())
+        .is_some_and(crate::jobs::process_alive)
+}
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_TIMEOUT: Duration = Duration::from_secs(600);
@@ -178,10 +216,14 @@ impl Tool for BashTool {
             .min(MAX_TIMEOUT);
 
         let mut process = shell_command(command);
+        // Said to what it runs: `po hold` from here would stop the engine this very session
+        // waits on, which nobody would start again (seen: a session paused itself). Kept until
+        // the command ends, whichever way: what it leaves running is free of it after.
+        let witness = ForegroundWitness::new();
+        if let Some(witness) = &witness {
+            process.env(FOREGROUND_MARK, witness.value());
+        }
         process
-            // Said to what it runs: `po hold` from here would stop the engine this very session
-            // waits on, which nobody would start again (seen: a session paused itself).
-            .env(FOREGROUND_MARK, "1")
             .current_dir(ctx.workspace.root())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -1533,10 +1575,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_command_of_the_turn_is_marked_as_such() {
+    async fn a_command_of_the_turn_is_marked_while_it_runs_only() {
         let (_dir, ctx) = context();
-        let outcome = BashTool.run("b", json!({"command": format!("echo mark=${FOREGROUND_MARK}")}), &ctx).await;
-        assert!(outcome.content.contains("mark=1"), "{}", outcome.content);
+        // While it runs, its witness is there; what it leaves running finds it gone after.
+        let command = format!("echo \"mark=${FOREGROUND_MARK}\"; test -f \"${FOREGROUND_MARK}\" && echo witness-present");
+        let outcome = BashTool.run("b", json!({"command": command}), &ctx).await;
+        assert!(outcome.content.contains("witness-present"), "{}", outcome.content);
+        let mark = outcome.content.lines().find_map(|l| l.strip_prefix("mark=")).expect("the mark").trim().to_owned();
+        assert!(!foreground_command_running(&mark), "the command is over: {mark}");
+        assert!(!std::path::Path::new(&mark).exists(), "its witness is gone");
+    }
+
+    #[test]
+    fn a_witness_counts_only_while_the_po_that_wrote_it_lives() {
+        let dir = tempfile::tempdir().unwrap();
+        let alive = dir.path().join("alive.mark");
+        std::fs::write(&alive, std::process::id().to_string()).unwrap();
+        assert!(foreground_command_running(&alive.to_string_lossy()));
+        let dead = dir.path().join("dead.mark");
+        std::fs::write(&dead, u32::MAX.to_string()).unwrap();
+        assert!(!foreground_command_running(&dead.to_string_lossy()), "a Po that crashed blocks nobody");
+        assert!(!foreground_command_running("1"), "the old mark of an older Po");
     }
 
     #[tokio::test]

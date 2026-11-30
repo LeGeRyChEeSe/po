@@ -323,6 +323,23 @@ fn prune(dir: &Path) {
     }
 }
 
+/// Whether a process with this pid runs on this machine.
+pub fn process_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        win::alive(pid, 0)
+    }
+    #[cfg(unix)]
+    {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
 /// Whether its process still runs - the same process, not another one given its pid since.
 fn alive(job: &Job) -> bool {
     #[cfg(windows)]

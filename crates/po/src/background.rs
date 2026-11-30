@@ -219,7 +219,9 @@ pub async fn hold(reason: Option<&str>) -> Result<(), String> {
     // From a command a session runs in the foreground of its turn: that session would wait for
     // the engine it just stopped, and nobody would start it again. A script started in the
     // background (`bash` with `background`) may pause it; the turn ends meanwhile.
-    if std::env::var_os(po_tools::shell::FOREGROUND_MARK).is_some() {
+    // Only while that command runs: a server it started with `&` inherits the variable, but may
+    // pause the engine once the command is over (seen: an app started from a session).
+    if std::env::var(po_tools::shell::FOREGROUND_MARK).is_ok_and(|mark| po_tools::shell::foreground_command_running(&mark)) {
         return Err(po_i18n::t!("chat.hold.from_foreground").to_owned());
     }
     let reason = reason.map(str::trim).filter(|r| !r.is_empty()).map_or_else(|| po_i18n::t!("chat.hold.default_reason").to_owned(), str::to_owned);
