@@ -66,6 +66,7 @@ Outils
   /mcp garder <nom>       l'enregistre dans .mcp.json pour les prochaines sessions
   /mcp retirer <nom>      le débranche
   /skills [recharger]     compétences disponibles (.po/skills, .claude/skills)
+  /memoire [oublier <nom>]  ce que Po retient de lui-même, pour ce projet et partout
 Dictée vocale (whisper.cpp, désactivée par défaut)
   /voix                   état de la dictée
   /voix on|off            active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
@@ -148,6 +149,7 @@ Tools
   /mcp keep <name>        save it to .mcp.json for future sessions
   /mcp remove <name>      disconnect it
   /skills [reload]        available skills (.po/skills, .claude/skills)
+  /memory [forget <name>]   what Po remembers by itself, for this project and everywhere
 Voice dictation (whisper.cpp, off by default)
   /voice                  dictation status
   /voice on|off           turn dictation on or off (\"dictate\" button under the input, F3)
@@ -1832,3 +1834,27 @@ en = "a checklist for a change of several steps, a review of sizable changes, a 
 [cmd.rigor.full_hint]
 fr = "liste d'étapes, chaque changement relu (jusqu'à deux fois), « à tester » à la fin"
 en = "a checklist, every change reviewed (up to twice), a \"to test\" list at the end"
+
+[cmd.memory.global]
+fr = "Mémoire globale"
+en = "Global memory"
+
+[cmd.memory.project]
+fr = "Mémoire de ce projet"
+en = "This project's memory"
+
+[cmd.memory.empty]
+fr = "(rien pour l'instant)"
+en = "(nothing yet)"
+
+[cmd.memory.hint]
+fr = "Po enregistre de lui-même ce qu'il ne doit pas oublier. /memoire oublier <nom> en retire un souvenir."
+en = "Po saves by itself what it must not forget. /memory forget <name> removes a memory."
+
+[cmd.memory.forgotten]
+fr = "Souvenir oublié : {name}"
+en = "Memory forgotten: {name}"
+
+[cmd.memory.unknown]
+fr = "Aucun souvenir nommé {name}"
+en = "No memory named {name}"

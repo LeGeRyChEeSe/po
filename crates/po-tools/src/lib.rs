@@ -10,6 +10,7 @@ pub mod diff;
 pub mod fs;
 pub mod jobs;
 pub mod media;
+pub mod memory;
 pub mod search;
 pub mod shell;
 pub mod skills;
@@ -104,6 +105,7 @@ impl Registry {
         registry.register(Arc::new(search::GrepTool));
         registry.register(Arc::new(shell::BashTool));
         registry.register(Arc::new(jobs::JobsTool));
+        registry.register(Arc::new(memory::MemoryTool));
         registry.register(Arc::new(web::WebSearchTool));
         registry.register(Arc::new(web::WebFetchTool));
         registry

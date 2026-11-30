@@ -392,6 +392,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         }
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
+        "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/local" => local_command(agent, local, argument, &rest, &mut reply).await,
         "/moteurs" | "/moteur" | "/engines" | "/engine" => {
             let words: Vec<&str> = argument.into_iter().chain(rest.iter().copied()).collect();
@@ -1905,6 +1906,38 @@ async fn catalog(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>,
             reply.dim(t!("cmd.catalog.hint"));
         }
     }
+}
+
+/// `/memoire`: what Po remembers by itself, globally and for this project, and where;
+/// `/memoire oublier <nom>` forgets one (from the project's memory, else the global one).
+fn memory(extras: &Extras, argument: Option<&str>, name: Option<&str>, reply: &mut Reply) {
+    use po_i18n::t;
+    let places = [
+        (t!("cmd.memory.global"), po_tools::memory::global_dir()),
+        (t!("cmd.memory.project"), po_tools::memory::project_dir(&extras.workspace)),
+    ];
+    if let (Some("oublier" | "forget"), Some(name)) = (argument, name) {
+        let forgotten = places.iter().rev().filter_map(|(_, dir)| dir.as_ref()).any(|dir| po_tools::memory::delete(dir, name).is_ok());
+        if forgotten {
+            reply.accent(t!("cmd.memory.forgotten", name = name));
+        } else {
+            reply.warn(t!("cmd.memory.unknown", name = name));
+        }
+        return;
+    }
+    for (title, dir) in places {
+        let Some(dir) = dir else { continue };
+        let memories = po_tools::memory::list(&dir);
+        reply.section(format!("{title} ({})", memories.len()));
+        reply.dim(dir.display().to_string());
+        if memories.is_empty() {
+            reply.dim(t!("cmd.memory.empty"));
+        }
+        for m in memories {
+            reply.item(&m.name, &format!("{} · {}", m.kind, m.description));
+        }
+    }
+    reply.dim(t!("cmd.memory.hint"));
 }
 
 fn skills(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, reply: &mut Reply) {

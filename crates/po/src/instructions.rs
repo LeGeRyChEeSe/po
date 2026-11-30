@@ -1,4 +1,4 @@
-//! Project instructions: `AGENTS.md`, `CLAUDE.md`, `PO.md`, and the user's memory.
+//! Project instructions: `AGENTS.md`, `CLAUDE.md`, `PO.md`, and Po's own memory.
 //!
 //! `AGENTS.md` has become the common format of agent harnesses; `CLAUDE.md` is the one many
 //! repositories already have. Reading them spares the user from repeating their guidelines,
@@ -24,13 +24,10 @@ pub struct Instructions {
 pub fn discover(workspace: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if let Some(home) = dirs::home_dir() {
-        for candidate in [home.join(".po").join("AGENTS.md"), home.join(".claude").join("CLAUDE.md")] {
-            if candidate.is_file() {
-                files.push(candidate);
-            }
-        }
-        if let Some(memory) = memory_index(&home, workspace) {
-            files.push(memory);
+        // Po's own global instructions only: another tool's files (Claude Code's) are its, not Po's.
+        let candidate = home.join(".po").join("AGENTS.md");
+        if candidate.is_file() {
+            files.push(candidate);
         }
     }
     // Walk up to the repository root (the folder containing `.git`) without going past it:
@@ -51,36 +48,19 @@ pub fn discover(workspace: &Path) -> Vec<PathBuf> {
     chain.reverse();
     for dir in chain {
         for name in NAMES {
-            for candidate in [dir.join(name), dir.join(".claude").join(name)] {
-                if candidate.is_file() && !files.contains(&candidate) {
-                    files.push(candidate);
-                }
+            let candidate = dir.join(name);
+            if candidate.is_file() && !files.contains(&candidate) {
+                files.push(candidate);
             }
         }
     }
     files
 }
 
-/// Index of the memory that Claude Code keeps for this folder
-/// (`~/.claude/projects/<folder>/memory/MEMORY.md`). The user already relies on it: reading
-/// what it learned about their machine and projects avoids rediscovering everything. Observed:
-/// launched in the home folder, Claude Code knew where to find Strata thanks to it, while Po
-/// searched the disk.
-/// Memory folder of this working folder, if it exists.
-pub fn memory_dir(workspace: &Path) -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
-    memory_index(&home, workspace).and_then(|index| index.parent().map(Path::to_path_buf))
-}
-
-fn memory_index(home: &Path, workspace: &Path) -> Option<PathBuf> {
-    let index = home.join(".claude").join("projects").join(memory_slug(workspace)).join("memory").join("MEMORY.md");
-    index.is_file().then_some(index)
-}
-
-/// Name of the project folder in Claude Code: every character other than letters and digits
-/// becomes a dash (`C:\Users\alice` → `C--Users-alice`).
-fn memory_slug(workspace: &Path) -> String {
-    workspace.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+/// Po's memory folders for this working folder (the global one, then the project's): read by
+/// the model, written through its `memory` tool. Po keeps its own and reads no other tool's.
+pub fn memory_dirs(workspace: &Path) -> Vec<PathBuf> {
+    po_tools::memory::global_dir().into_iter().chain(po_tools::memory::project_dir(workspace)).collect()
 }
 
 pub fn load(workspace: &Path) -> Instructions {
@@ -94,16 +74,7 @@ pub fn load(workspace: &Path) -> Instructions {
         if content.is_empty() {
             continue;
         }
-        let is_memory = file.file_name().is_some_and(|n| n == "MEMORY.md");
-        let block = if is_memory {
-            let dir = file.parent().map(|d| d.display().to_string()).unwrap_or_default();
-            format!(
-                "\n\n## User memory (notes from their previous sessions)\nEach line points to a detailed note in \
-                 {dir}: read it when the topic comes up.\n{content}"
-            )
-        } else {
-            format!("\n\n## Instructions - {}\n{content}", file.display())
-        };
+        let block = format!("\n\n## Instructions - {}\n{content}", file.display());
         if text.len() + block.len() > MAX_TOTAL {
             truncated = true;
             break;
@@ -111,6 +82,8 @@ pub fn load(workspace: &Path) -> Instructions {
         text.push_str(&block);
         kept.push(file);
     }
+    // Its own memory last: how to keep it, and what it holds.
+    text.push_str(&po_tools::memory::prompt_block(workspace));
     Instructions { files: kept, text, truncated }
 }
 
@@ -137,22 +110,18 @@ mod tests {
         assert!(!text.contains("outside the repository"));
     }
 
+    /// Po reads its own instructions and memory only: another tool's (`.claude/`) are not its.
     #[test]
-    fn folder_name_follows_claude_code() {
-        assert_eq!(memory_slug(Path::new(r"C:\Users\alice")), "C--Users-alice");
-        assert_eq!(memory_slug(Path::new(r"D:\Documents\Projets\Po")), "D--Documents-Projets-Po");
-        assert_eq!(memory_slug(Path::new("/home/k/po")), "-home-k-po");
-    }
-
-    #[test]
-    fn memory_is_attached_with_its_folder() {
-        let home = tempfile::tempdir().unwrap();
-        let ws = home.path().join("ws");
-        std::fs::create_dir_all(&ws).unwrap();
-        let dir = home.path().join(".claude").join("projects").join(memory_slug(&ws)).join("memory");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("MEMORY.md"), "- [Strata](strata.md) - server on 8080").unwrap();
-        assert_eq!(memory_index(home.path(), &ws), Some(dir.join("MEMORY.md")));
+    fn another_tools_folder_is_not_read_and_po_memory_always_is() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path().join("ws");
+        std::fs::create_dir_all(ws.join(".claude")).unwrap();
+        std::fs::write(ws.join(".claude").join("CLAUDE.md"), "claude code only").unwrap();
+        std::fs::write(ws.join("AGENTS.md"), "the project's").unwrap();
+        let text = load(&ws).text;
+        assert!(text.contains("the project's"));
+        assert!(!text.contains("claude code only"));
+        assert!(text.contains("## Your memory"), "the memory block, even empty");
     }
 
     #[test]

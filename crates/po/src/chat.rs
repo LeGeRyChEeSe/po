@@ -647,8 +647,8 @@ pub async fn run(
     let mut workspace = Workspace::new(std::env::current_dir().map_err(|e| e.to_string())?);
     // Reading is open on the whole machine, as for the shell; writing stays confined.
     workspace.read_everywhere();
-    // The memory notes cited in the prompt must be readable - read only.
-    if let Some(dir) = crate::instructions::memory_dir(workspace.root()) {
+    // Po's memory, cited in the prompt: readable (it is written through the `memory` tool).
+    for dir in crate::instructions::memory_dirs(workspace.root()) {
         workspace.allow_read(dir);
     }
     let ctx = ToolContext::new(workspace);
