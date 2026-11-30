@@ -1299,8 +1299,8 @@ fr = "En arrière-plan, détaché de Po : la commande continuera après le tour 
 en = "In the background, detached from Po: the command keeps running after the turn and the session (↓ to follow or stop it)."
 
 [tui.hold.started]
-fr = "⏸ Pause du moteur local : {reason}. Strata est arrêté le temps de ce travail et reviendra tout seul (F4 pour reprendre la main)."
-en = "⏸ Local engine paused: {reason}. Strata is stopped while this work runs and comes back by itself (F4 to take the hand back)."
+fr = "⏸ Pause du moteur local : {reason}. Strata est arrêté le temps de ce travail et reviendra tout seul (« Reprendre la main » pour l'arrêter avant)."
+en = "⏸ Local engine paused: {reason}. Strata is stopped while this work runs and comes back by itself (“Take the hand back” to stop it sooner)."
 
 [tui.hold.ended]
 fr = "▶ Pause du moteur terminée au bout de {minutes} min : Strata est revenu."

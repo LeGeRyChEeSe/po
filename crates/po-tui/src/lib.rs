@@ -2152,7 +2152,7 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
     match (host.engine_hold(), app.model_hold.is_some()) {
         (Some((reason, secs, take_back)), false) => {
             let since = std::time::Instant::now().checked_sub(Duration::from_secs(secs)).unwrap_or_else(std::time::Instant::now);
-            notify(&po_i18n::t!("tui.hold.started", reason = reason));
+            notify(app, &po_i18n::t!("tui.hold.started", reason = reason));
             app.model_hold = Some(ModelHold { reason, since, take_back: take_back.then(std::time::Instant::now) });
             changed = true;
         }
@@ -2186,12 +2186,17 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
 /// Said in the conversation and sent to the phone as a notification.
 fn heads(app: &mut App, text: String) {
     app.note(text.clone());
-    control::mirror().push(po_wire::Event::Heads { title: "Po".to_owned(), text, log: true });
+    control::mirror().push(po_wire::Event::Heads { title: heads_title(app), text, log: true });
 }
 
 /// A notification on the phone only: the screen already shows it (the pause's banner and line).
-fn notify(text: &str) {
-    control::mirror().push(po_wire::Event::Heads { title: "Po".to_owned(), text: text.to_owned(), log: false });
+fn notify(app: &App, text: &str) {
+    control::mirror().push(po_wire::Event::Heads { title: heads_title(app), text: text.to_owned(), log: false });
+}
+
+/// The notification's title: the session's, to tell which one speaks.
+fn heads_title(app: &App) -> String {
+    app.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Po".to_owned())
 }
 
 /// How a job stands, in the user's words.
