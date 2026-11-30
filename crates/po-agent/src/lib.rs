@@ -1112,7 +1112,7 @@ const DETACH_AFTER: std::time::Duration = std::time::Duration::from_millis(1500)
 /// Tools whose call may take long and leaves nothing half done when it goes on alone: a command,
 /// a page read. An edit or a write is quick, and a file opened for it must close after it.
 fn detachable(name: &str) -> bool {
-    matches!(name, "bash" | "web_fetch" | "web_search")
+    matches!(name, "bash" | "web_fetch" | "web_search" | "wait")
 }
 
 /// Stands for a call that went on in the background, in the step's results.

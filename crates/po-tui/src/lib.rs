@@ -2179,6 +2179,13 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
         }
     }
     app.jobs_known = Some(jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect());
+    // A reminder Po set for itself (`remind`): read when it rests, the user's messages first.
+    if !app.status.busy && app.model_hold.is_none() && app.pending_submit.is_none() {
+        let due = po_tools::wait::due_reminders();
+        if !due.is_empty() {
+            app.pending_submit = Some(po_i18n::t!("tui.remind.wake", note = due.join(" / ")));
+        }
+    }
     if changed {
         publish_status(app);
     }

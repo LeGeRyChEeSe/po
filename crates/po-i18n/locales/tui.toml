@@ -1329,3 +1329,7 @@ Regarde son résultat et reprends la tâche là où elle en est.]"""
 en = """[Po: the background job "{label}" ({id}) just ended: {state}. End of its output:
 {tail}
 Look at its result and go on with the task from where it stands.]"""
+
+[tui.remind.wake]
+fr = "[Po : rappel que tu t'étais programmé : {note}]"
+en = "[Po: reminder you set for yourself: {note}]"

@@ -14,6 +14,7 @@ pub mod memory;
 pub mod search;
 pub mod shell;
 pub mod skills;
+pub mod wait;
 pub mod web;
 pub mod workspace;
 
@@ -106,6 +107,8 @@ impl Registry {
         registry.register(Arc::new(shell::BashTool));
         registry.register(Arc::new(jobs::JobsTool));
         registry.register(Arc::new(memory::MemoryTool));
+        registry.register(Arc::new(wait::WaitTool));
+        registry.register(Arc::new(wait::RemindTool));
         registry.register(Arc::new(web::WebSearchTool));
         registry.register(Arc::new(web::WebFetchTool));
         registry
