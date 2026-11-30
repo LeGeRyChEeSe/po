@@ -1317,3 +1317,7 @@ en = "■ Job {state}: {label}."
 [tui.labs.engine_held]
 fr = "Po Labs ne peut pas démarrer : le moteur local est en pause ({reason}). Il pourra se lancer dès le retour de Strata."
 en = "Po Labs cannot start: the local engine is paused ({reason}). It may start once Strata is back."
+
+[tui.jobs.deferred_dropped]
+fr = "Tour interrompu : {n} script(s) prévu(s) pour la fin du tour ne démarre(nt) pas."
+en = "Turn stopped: {n} job(s) meant for the end of the turn do not start."

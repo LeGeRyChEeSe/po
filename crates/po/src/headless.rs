@@ -562,6 +562,16 @@ async fn turn(
             }
         }
     }
+    // The jobs the turn kept for its end (`bash` with `after_turn`): now, or none if it was stopped.
+    if interrupted {
+        po_tools::jobs::drop_deferred();
+    } else {
+        for started in po_tools::jobs::start_deferred() {
+            if let Err(err) = started {
+                mirror.push(po_wire::Event::Error { text: err });
+            }
+        }
+    }
     // What found no safe point is applied now, before the next turn.
     for line in std::mem::take(&mut waiting.deferred) {
         let _ = command(agent, host, &line).await;

@@ -5599,6 +5599,21 @@ async fn run_turn(
 
     app.last_interrupted = interrupted;
     stop_running_tools(app);
+    // The jobs the turn asked to start once it is over (`bash` with `after_turn`): now, the
+    // turn having said all it had to say - a generation that pauses the engine no longer cuts
+    // it mid-step. A turn the user stopped starts none.
+    if interrupted {
+        let dropped = po_tools::jobs::drop_deferred();
+        if dropped > 0 {
+            app.note(po_i18n::t!("tui.jobs.deferred_dropped", n = dropped));
+        }
+    } else {
+        for started in po_tools::jobs::start_deferred() {
+            if let Err(err) = started {
+                app.error(err);
+            }
+        }
+    }
     // The pause line stays while the pause does: it is followed by itself, turn or not.
     let held = app.model_hold.is_some();
     if interrupted {

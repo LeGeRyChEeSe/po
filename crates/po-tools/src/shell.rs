@@ -148,8 +148,9 @@ impl Tool for BashTool {
                  after this turn, this session and even a crash of Po - for servers, watchdogs and \
                  long jobs that must not stop with you; its output goes to a log, read or stopped \
                  with `jobs`, and you are told when it ends. When such a job pauses the local engine \
-                 (`po hold`, as a video generation does), end your turn right after starting it: \
-                 the engine stops under you mid-step, and you are told what happened once it is back.",
+                 (`po hold`, as a video generation does), start it with `after_turn`: it starts once your \
+                 turn is over, after all you said, instead of stopping the engine under you mid-step; you \
+                 are told what happened once it is back.",
                 detected_shell().description
             ),
             json!({
@@ -158,6 +159,7 @@ impl Tool for BashTool {
                     "command": {"type": "string"},
                     "timeout_seconds": {"type": "integer", "description": "120 by default, 600 at most"},
                     "background": {"type": "boolean", "description": "true: start it detached, as a job that outlives Po (see `jobs`)"},
+                    "after_turn": {"type": "boolean", "description": "with `background`: start it only once your turn is over - for a job that pauses the local engine (`po hold`, a video generation): say everything first, it is the last thing you do"},
                     "description": {"type": "string", "description": "with `background`: what it is for, in a few words, shown in the user's list of jobs"}
                 },
                 "required": ["command"]
@@ -192,6 +194,19 @@ impl Tool for BashTool {
         // Detached: a job of its own, which nothing that ends Po ends.
         if input.get("background").and_then(Value::as_bool).unwrap_or(false) {
             let label = input.get("description").and_then(Value::as_str).unwrap_or("");
+            // The last thing of the turn: kept until the turn is over, so that a job that pauses
+            // the engine (a video generation) cannot cut the model mid-step.
+            if input.get("after_turn").and_then(Value::as_bool).unwrap_or(false) {
+                crate::jobs::defer(command, ctx.workspace.root(), label);
+                let label = if label.trim().is_empty() { crate::jobs::short(command, 60) } else { label.trim().to_owned() };
+                return ToolOutcome::ok(
+                    id,
+                    "Kept to start in the background as soon as your turn is over - nothing runs yet. Say now all you \
+                     have to say, then end your turn (`done`) without another tool call: the job starts right after, and if \
+                     it pauses the local engine you are told what happened once it is back.",
+                )
+                .with_display(po_i18n::t!("tools.bash.deferred", label = label));
+            }
             return match crate::jobs::start(command, ctx.workspace.root(), label, None) {
                 Ok(job) => {
                     let log = crate::jobs::log_path(&job.id).map(|p| p.display().to_string()).unwrap_or_default();

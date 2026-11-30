@@ -220,6 +220,25 @@ fn load(dir: &Path, id: &str) -> Option<Job> {
     serde_json::from_str(&std::fs::read_to_string(record_path(dir, id)).ok()?).ok()
 }
 
+/// Jobs to start once the turn is over (`bash` with `after_turn`): command, folder, label.
+static DEFERRED: std::sync::Mutex<Vec<(String, PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Keeps a job to start when the turn ends: the last thing the turn does, after all it said.
+pub fn defer(command: &str, cwd: &Path, label: &str) {
+    DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push((command.to_owned(), cwd.to_path_buf(), label.to_owned()));
+}
+
+/// The turn is over: its deferred jobs start, in the order asked.
+pub fn start_deferred() -> Vec<Result<Job, String>> {
+    let pending = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(|e| e.into_inner()));
+    pending.into_iter().map(|(command, cwd, label)| start(&command, &cwd, &label, None)).collect()
+}
+
+/// The turn was stopped: its deferred jobs do not start. Returns how many there were.
+pub fn drop_deferred() -> usize {
+    std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(|e| e.into_inner())).len()
+}
+
 /// The job named `id`.
 pub fn get(id: &str) -> Option<Job> {
     load(&dir()?, id.trim())
@@ -587,6 +606,27 @@ mod tests {
         let stopped = JobsTool.run("s", serde_json::json!({"action": "stop", "id": &id}), &ctx).await;
         assert!(!stopped.is_error, "{}", stopped.content);
         assert_eq!(state(&get(&id).unwrap()), State::Stopped);
+    }
+
+    /// A job for the end of the turn starts nothing at once; it starts when the turn is over, or
+    /// not at all when the turn was stopped.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_job_kept_for_the_end_of_the_turn_starts_only_then() {
+        use crate::Tool;
+        let (_guard, dir) = scratch();
+        let ctx = crate::ToolContext::new(crate::Workspace::new(dir.path()));
+        let input = serde_json::json!({"command": "echo generated", "background": true, "after_turn": true, "description": "a generation"});
+        let kept = crate::shell::BashTool.run("b", input.clone(), &ctx).await;
+        assert!(!kept.is_error && kept.content.contains("end your turn"), "{}", kept.content);
+        assert!(list().is_empty(), "nothing runs during the turn");
+        let started = start_deferred();
+        assert_eq!(started.len(), 1);
+        assert_eq!(list().len(), 1, "started once the turn is over");
+        assert_eq!(list()[0].0.label, "a generation");
+        crate::shell::BashTool.run("b", input, &ctx).await;
+        assert_eq!(drop_deferred(), 1, "a stopped turn starts none");
+        assert!(start_deferred().is_empty());
     }
 
     #[test]

@@ -63,3 +63,7 @@ en = "$ {command} - code {code} in {secs} s"
 [tools.skill.display]
 fr = "compétence {name}"
 en = "skill {name}"
+
+[tools.bash.deferred]
+fr = "lancé à la fin du tour, en arrière-plan : {label}"
+en = "started at the end of the turn, in the background: {label}"
