@@ -150,6 +150,9 @@ pub fn start(command: &str, cwd: &Path, label: &str, session: Option<String>) ->
             .arg(&script)
             // A job outlives the turn: what it runs may pause the engine (`po hold`).
             .env_remove(crate::shell::FOREGROUND_MARK)
+            // Said to what it runs: `po load` started from it hands the engine to a process
+            // outside the job, which would otherwise kill the engine with the script.
+            .env(JOB_MARK, &id)
             .current_dir(cwd)
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone().map(std::process::Stdio::from).unwrap_or_else(|_| std::process::Stdio::null()))
@@ -347,6 +350,9 @@ fn prune(dir: &Path) {
 }
 
 /// Whether a process with this pid runs on this machine.
+/// Set in the environment of what a job runs: its id.
+pub const JOB_MARK: &str = "PO_JOB";
+
 pub fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {

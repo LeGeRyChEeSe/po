@@ -791,3 +791,15 @@ en = "Hand back forced: the pause lifts once the model has started again (the sc
 [chat.hold.from_foreground]
 fr = "po hold refusé : lancé depuis une commande du tour en cours, il arrêterait le moteur que cette session attend, et personne ne le relancerait. Lancez-le depuis un script en arrière-plan (bash avec background: true), puis terminez le tour."
 en = "po hold refused: run from a command of the turn in progress, it would stop the engine this session waits on, and nobody would start it again. Run it from a script started in the background (bash with background: true), then end the turn."
+
+[chat.background.handed_out]
+fr = "Lancé depuis un script de Po : le chargement de {model} est confié à un processus hors du script, qui lui survivra…"
+en = "Run from a Po script: loading {model} is handed to a process outside the script, which will outlive it…"
+
+[chat.background.handed_out_done]
+fr = "{model} est prêt sur le port {port}."
+en = "{model} is ready on port {port}."
+
+[chat.background.handed_out_failed]
+fr = "Le chargement confié hors du script n'a pas abouti : po load dans un terminal dira pourquoi."
+en = "The load handed outside the script did not succeed: po load in a terminal will say why."

@@ -279,8 +279,52 @@ pub async fn release(target: Option<&str>) -> Result<(), String> {
     result
 }
 
+/// Inside a script Po started, or one of its commands, an engine started here would belong to
+/// that script's job and die when the script is stopped (2026-11-30: Strata gone at the second
+/// its script was). The load is then handed to a `po load` that Windows itself starts (WMI),
+/// outside any job, and waited for as a load here would be. `None`: not inside a script, or the
+/// hand-off could not be made - the load is done here.
+#[cfg(windows)]
+async fn load_outside_job(target: &str) -> Option<Result<(), String>> {
+    use std::os::windows::process::CommandExt;
+    if std::env::var_os(po_tools::jobs::JOB_MARK).is_none() && std::env::var_os(po_tools::shell::FOREGROUND_MARK).is_none() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let line = format!("\"{}\" load \"{}\"", exe.display(), target.replace('"', ""));
+    let script = format!(
+        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{}'}}; if ($r.ReturnValue -eq 0) {{ $r.ProcessId }} else {{ exit 1 }}",
+        line.replace('\'', "''")
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    println!("{}", po_i18n::t!("chat.background.handed_out", model = target));
+    // `po load` ends once the model answers, or on a failure.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1800);
+    while po_tools::jobs::process_alive(pid) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Some(match BackgroundServerInfo::load() {
+        Some(info) if info.is_alive().await => {
+            println!("{}", po_i18n::t!("chat.background.handed_out_done", model = info.model, port = info.port));
+            Ok(())
+        }
+        _ => Err(po_i18n::t!("chat.background.handed_out_failed").to_owned()),
+    })
+}
+
 /// Loads a model in the background outside of a session.
 pub async fn load(target: Option<&str>) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(target) = target.map(str::trim).filter(|t| !t.is_empty())
+        && let Some(done) = load_outside_job(target).await
+    {
+        return done;
+    }
     let mut local = LocalManager::detect();
     let mut engines = Engines::default();
     crate::engines_ui::detect(&mut local, &mut engines).await;
