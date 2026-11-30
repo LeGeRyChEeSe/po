@@ -1321,3 +1321,11 @@ en = "Po Labs cannot start: the local engine is paused ({reason}). It may start 
 [tui.jobs.deferred_dropped]
 fr = "Tour interrompu : {n} script(s) prévu(s) pour la fin du tour ne démarre(nt) pas."
 en = "Turn stopped: {n} job(s) meant for the end of the turn do not start."
+
+[tui.jobs.wake]
+fr = """[Po : le script en arrière-plan « {label} » ({id}) vient de se terminer : {state}. Fin de sa sortie :
+{tail}
+Regarde son résultat et reprends la tâche là où elle en est.]"""
+en = """[Po: the background job "{label}" ({id}) just ended: {state}. End of its output:
+{tail}
+Look at its result and go on with the task from where it stands.]"""

@@ -2163,24 +2163,44 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
         }
         _ => {}
     }
-    let now: Vec<(String, bool, String, String)> = po_tools::jobs::list()
-        .into_iter()
-        .map(|(job, state)| (job.id.clone(), state.running(), job.label.clone(), job_state_label(state)))
-        .collect();
+    let jobs = po_tools::jobs::list();
     if let Some(known) = app.jobs_known.take() {
-        for (id, running, label, state) in &now {
+        for (job, state) in &jobs {
+            let (id, label, running) = (&job.id, &job.label, state.running());
             match known.iter().find(|(k, _)| k == id) {
-                None if *running => heads(app, po_i18n::t!("tui.jobs.started", label = label, id = id)),
-                Some((_, true)) if !running => heads(app, po_i18n::t!("tui.jobs.ended_heads", label = label, state = state)),
+                None if running => heads(app, po_i18n::t!("tui.jobs.started", label = label, id = id)),
+                Some((_, true)) if !running => {
+                    heads(app, po_i18n::t!("tui.jobs.ended_heads", label = label, state = job_state_label(*state)));
+                    wake_for_job(app, job, *state);
+                }
                 _ => continue,
             }
             changed = true;
         }
     }
-    app.jobs_known = Some(now.into_iter().map(|(id, running, ..)| (id, running)).collect());
+    app.jobs_known = Some(jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect());
     if changed {
         publish_status(app);
     }
+}
+
+/// A job this session started ended while Po rests: Po is woken with how it ended and the end
+/// of its output, to look at the result and go on - as Claude Code is when its background
+/// commands end (the user used to have to write for Po to notice). Not for a job the user
+/// stopped, nor during a pause of the engine, nor when something already waits to be sent.
+fn wake_for_job(app: &mut App, job: &po_tools::jobs::Job, state: po_tools::jobs::State) {
+    if job.owner != Some(std::process::id())
+        || state == po_tools::jobs::State::Stopped
+        || app.status.busy
+        || app.model_hold.is_some()
+        || app.pending_submit.is_some()
+        || !po_i18n::prefs::get_bool("wake_on_jobs").unwrap_or(true)
+    {
+        return;
+    }
+    let tail = po_tools::jobs::output(&job.id, 15).unwrap_or_default();
+    let tail = if tail.trim().is_empty() { po_i18n::t!("tui.jobs.no_output").to_owned() } else { tail };
+    app.pending_submit = Some(po_i18n::t!("tui.jobs.wake", label = job.label, id = job.id, state = job_state_label(state), tail = tail));
 }
 
 /// Said in the conversation and sent to the phone as a notification.
@@ -6960,6 +6980,44 @@ mod tests {
         assert_eq!(app.labs_proposal(), None, "nothing proposed during the pause");
         app.model_hold = None;
         assert_eq!(app.labs_proposal(), Some(LabsAsk::Requests(1)));
+    }
+
+    /// A job of this session ending while Po rests wakes it with how it ended; one the user
+    /// stopped, one of another Po, or one ending during a turn or a pause does not.
+    #[test]
+    fn a_job_of_this_session_ending_while_po_rests_wakes_it() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let job = |owner: Option<u32>| po_tools::jobs::Job {
+            id: "j1".into(),
+            command: "python gen.py".into(),
+            label: "video generation".into(),
+            cwd: ".".into(),
+            pid: 1,
+            started: 0,
+            created: 0,
+            session: None,
+            exit: Some(0),
+            ended: Some(1),
+            stopped: false,
+            owner,
+        };
+        let mine = job(Some(std::process::id()));
+        let mut app = App::new();
+        wake_for_job(&mut app, &mine, po_tools::jobs::State::Ended(Some(0)));
+        let woken = app.pending_submit.take().expect("woken");
+        assert!(woken.contains("video generation") && woken.contains("j1"), "{woken}");
+
+        wake_for_job(&mut app, &mine, po_tools::jobs::State::Stopped);
+        assert!(app.pending_submit.is_none(), "stopped by the user");
+        wake_for_job(&mut app, &job(Some(std::process::id() + 1)), po_tools::jobs::State::Ended(Some(0)));
+        assert!(app.pending_submit.is_none(), "another Po's");
+        app.status.busy = true;
+        wake_for_job(&mut app, &mine, po_tools::jobs::State::Ended(Some(1)));
+        assert!(app.pending_submit.is_none(), "a turn runs: it reads the end with its tool results");
+        app.status.busy = false;
+        app.model_hold = Some(ModelHold { reason: "video".into(), since: std::time::Instant::now(), take_back: None });
+        wake_for_job(&mut app, &mine, po_tools::jobs::State::Ended(Some(0)));
+        assert!(app.pending_submit.is_none(), "the engine is paused");
     }
 
     /// The Po Labs notebook in the big card scrolls with the wheel, within what it holds.

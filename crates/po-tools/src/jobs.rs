@@ -43,6 +43,9 @@ pub struct Job {
     /// Stopped on request.
     #[serde(default)]
     pub stopped: bool,
+    /// The Po process that started it: that session is woken when it ends.
+    #[serde(default)]
+    pub owner: Option<u32>,
 }
 
 /// Where a job stands.
@@ -200,6 +203,7 @@ pub fn start(command: &str, cwd: &Path, label: &str, session: Option<String>) ->
         exit: None,
         ended: None,
         stopped: false,
+        owner: Some(std::process::id()),
     };
     save(&dir, &job).map_err(|e| e.to_string())?;
     // While this Po lives, it sees the end and keeps the code. Dropping the child never stops it.
