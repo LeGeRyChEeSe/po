@@ -393,6 +393,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
+        "/rewind" | "/retour" => rewind(agent, argument, &mut reply),
         "/local" => local_command(agent, local, argument, &rest, &mut reply).await,
         "/moteurs" | "/moteur" | "/engines" | "/engine" => {
             let words: Vec<&str> = argument.into_iter().chain(rest.iter().copied()).collect();
@@ -1906,6 +1907,29 @@ async fn catalog(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>,
             reply.dim(t!("cmd.catalog.hint"));
         }
     }
+}
+
+/// `/rewind [n]`: undoes the last turn (or the last `n`): the files `write` and `edit` changed go
+/// back as they were, and the conversation as it stood before.
+fn rewind(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply) {
+    use po_i18n::t;
+    let n = argument.and_then(|a| a.parse::<usize>().ok()).unwrap_or(1);
+    let Some(done) = po_tools::checkpoint::rewind(n) else {
+        reply.warn(t!("cmd.rewind.nothing"));
+        return;
+    };
+    agent.session.messages.truncate(done.messages);
+    reply.accent(t!("cmd.rewind.done", n = done.turns));
+    for path in &done.restored {
+        reply.item(&path.display().to_string(), &t!("cmd.rewind.restored"));
+    }
+    for path in &done.removed {
+        reply.item(&path.display().to_string(), &t!("cmd.rewind.removed"));
+    }
+    for path in &done.failed {
+        reply.warn(t!("cmd.rewind.failed", path = path.display()));
+    }
+    reply.dim(t!("cmd.rewind.shell"));
 }
 
 /// `/memoire`: what Po remembers by itself, globally and for this project, and where;

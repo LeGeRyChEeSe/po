@@ -209,6 +209,8 @@ impl Tool for WriteTool {
         } else {
             content
         };
+        // Kept as it was, to undo the turn (`/rewind`).
+        crate::checkpoint::remember(&resolved);
         match tokio::fs::write(&resolved, content).await {
             Ok(()) => {
                 let verb = if existed { "replaced" } else { "created" };
@@ -298,6 +300,8 @@ impl Tool for EditTool {
                 new.to_owned()
             };
             let updated = format!("{content}{new_owned}");
+            // Kept as it was, to undo the turn (`/rewind`).
+            crate::checkpoint::remember(&resolved);
             return match tokio::fs::write(&resolved, &updated).await {
                 Ok(()) => {
                     let mut outcome = ToolOutcome::ok(id, format!("{path}: appended {} bytes", new_owned.len()))
@@ -346,6 +350,8 @@ impl Tool for EditTool {
         }
 
         let updated = if all { content.replace(old, new) } else { content.replacen(old, new, 1) };
+        // Kept as it was, to undo the turn (`/rewind`).
+        crate::checkpoint::remember(&resolved);
         match tokio::fs::write(&resolved, &updated).await {
             Ok(()) => {
                 let count = if all { occurrences } else { 1 };

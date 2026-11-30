@@ -5585,6 +5585,8 @@ async fn run_turn(
     // History length before the turn: if the user interrupts, this is the point we go back to so
     // the session stays consistent.
     let checkpoint = agent.session.messages.len();
+    // What the turn changes in files is kept as it was, to undo it (`/rewind`).
+    po_tools::checkpoint::begin_turn(checkpoint);
     let pause = agent.pause_handle();
     let waiting = agent.message_handle();
     waiting.store(false, std::sync::atomic::Ordering::Relaxed);

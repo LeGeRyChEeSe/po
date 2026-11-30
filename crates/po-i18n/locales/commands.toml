@@ -67,6 +67,7 @@ Outils
   /mcp retirer <nom>      le débranche
   /skills [recharger]     compétences disponibles (.po/skills, .claude/skills)
   /memoire [oublier <nom>]  ce que Po retient de lui-même, pour ce projet et partout
+  /retour [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
 Dictée vocale (whisper.cpp, désactivée par défaut)
   /voix                   état de la dictée
   /voix on|off            active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
@@ -150,6 +151,7 @@ Tools
   /mcp remove <name>      disconnect it
   /skills [reload]        available skills (.po/skills, .claude/skills)
   /memory [forget <name>]   what Po remembers by itself, for this project and everywhere
+  /rewind [n]             undoes the last turn (or the last n): files and conversation
 Voice dictation (whisper.cpp, off by default)
   /voice                  dictation status
   /voice on|off           turn dictation on or off (\"dictate\" button under the input, F3)
@@ -1858,3 +1860,27 @@ en = "Memory forgotten: {name}"
 [cmd.memory.unknown]
 fr = "Aucun souvenir nommé {name}"
 en = "No memory named {name}"
+
+[cmd.rewind.nothing]
+fr = "Rien à annuler : aucun tour gardé dans cette session."
+en = "Nothing to undo: no turn kept in this session."
+
+[cmd.rewind.done]
+fr = "{n} tour(s) annulé(s) : la conversation repart d'avant, les fichiers modifiés sont revenus à leur état d'avant."
+en = "{n} turn(s) undone: the conversation goes back to before them, the changed files are as they were."
+
+[cmd.rewind.restored]
+fr = "remis comme avant"
+en = "put back as it was"
+
+[cmd.rewind.removed]
+fr = "supprimé (créé par ce tour)"
+en = "removed (created by that turn)"
+
+[cmd.rewind.failed]
+fr = "Impossible de remettre {path} (trop gros pour être gardé, ou écriture refusée)."
+en = "Could not put {path} back (too big to keep, or the write was refused)."
+
+[cmd.rewind.shell]
+fr = "Les changements faits par des commandes bash ne sont pas suivis : ils restent."
+en = "Changes made by bash commands are not tracked: they stay."
