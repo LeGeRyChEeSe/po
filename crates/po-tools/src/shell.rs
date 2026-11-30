@@ -197,7 +197,13 @@ impl Tool for BashTool {
             // The last thing of the turn: kept until the turn is over, so that a job that pauses
             // the engine (a video generation) cannot cut the model mid-step.
             if input.get("after_turn").and_then(Value::as_bool).unwrap_or(false) {
-                crate::jobs::defer(command, ctx.workspace.root(), label);
+                if !crate::jobs::defer(command, ctx.workspace.root(), label) {
+                    return ToolOutcome::ok(
+                        id,
+                        "This very command is already kept: it starts once when your turn is over (`jobs` lists it). \
+                         Do not ask for it again - end your turn now (`done`).",
+                    );
+                }
                 let label = if label.trim().is_empty() { crate::jobs::short(command, 60) } else { label.trim().to_owned() };
                 return ToolOutcome::ok(
                     id,

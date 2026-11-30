@@ -231,8 +231,25 @@ fn load(dir: &Path, id: &str) -> Option<Job> {
 static DEFERRED: std::sync::Mutex<Vec<(String, PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// Keeps a job to start when the turn ends: the last thing the turn does, after all it said.
-pub fn defer(command: &str, cwd: &Path, label: &str) {
-    DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push((command.to_owned(), cwd.to_path_buf(), label.to_owned()));
+/// `false` when the same command, in the same folder, is already kept: it would start twice (a
+/// model that did not see it kept asked again, and two identical generations ran, 2026-12-01).
+pub fn defer(command: &str, cwd: &Path, label: &str) -> bool {
+    let mut kept = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.iter().any(|(c, d, _)| c.trim() == command.trim() && d == cwd) {
+        return false;
+    }
+    kept.push((command.to_owned(), cwd.to_path_buf(), label.to_owned()));
+    true
+}
+
+/// The jobs kept for the end of the turn, by their label (else their command).
+pub fn deferred() -> Vec<String> {
+    DEFERRED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(command, _, label)| if label.trim().is_empty() { short(command, 60) } else { label.trim().to_owned() })
+        .collect()
 }
 
 /// The turn is over: its deferred jobs start, in the order asked.
@@ -439,13 +456,17 @@ impl crate::Tool for JobsTool {
         match action {
             "list" => {
                 let jobs = list();
-                if jobs.is_empty() {
+                // What waits for the end of the turn is listed too: not seeing it, a model asked
+                // again for a job already kept, and it started twice (2026-12-01).
+                let kept = deferred();
+                if jobs.is_empty() && kept.is_empty() {
                     return po_core::ToolOutcome::ok(id, "no job");
                 }
-                let lines: Vec<String> = jobs
+                let mut lines: Vec<String> = jobs
                     .iter()
                     .map(|(job, state)| format!("{} · {} · {} · {} · in {}", job.id, state.word(), age(job), job.label, job.cwd))
                     .collect();
+                lines.extend(kept.iter().map(|label| format!("(not started yet) · starts when this turn ends · {label}")));
                 po_core::ToolOutcome::ok(id, lines.join("\n"))
             }
             "output" if !job_id.is_empty() => {
@@ -630,6 +651,10 @@ mod tests {
         let kept = crate::shell::BashTool.run("b", input.clone(), &ctx).await;
         assert!(!kept.is_error && kept.content.contains("end your turn"), "{}", kept.content);
         assert!(list().is_empty(), "nothing runs during the turn");
+        let listed = JobsTool.run("j", serde_json::json!({"action": "list"}), &ctx).await;
+        assert!(listed.content.contains("starts when this turn ends") && listed.content.contains("a generation"), "{}", listed.content);
+        let again = crate::shell::BashTool.run("b", input.clone(), &ctx).await;
+        assert!(again.content.contains("already kept"), "{}", again.content);
         let started = start_deferred();
         assert_eq!(started.len(), 1);
         assert_eq!(list().len(), 1, "started once the turn is over");
