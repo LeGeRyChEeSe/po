@@ -394,6 +394,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/rewind" | "/retour" => rewind(agent, argument, &mut reply),
+        "/permissions" | "/autorisations" => permissions(extras, argument, &rest.join(" "), &mut reply),
         "/local" => local_command(agent, local, argument, &rest, &mut reply).await,
         "/moteurs" | "/moteur" | "/engines" | "/engine" => {
             let words: Vec<&str> = argument.into_iter().chain(rest.iter().copied()).collect();
@@ -1909,6 +1910,43 @@ async fn catalog(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>,
     }
 }
 
+/// `/permissions`: the lasting rules (always allowed, always refused); `autoriser <rule>` or
+/// `refuser <rule>` adds one to the project's file.
+fn permissions(extras: &Extras, argument: Option<&str>, rule: &str, reply: &mut Reply) {
+    use po_i18n::t;
+    let deny = match argument {
+        Some("autoriser" | "allow") => Some(false),
+        Some("refuser" | "deny") => Some(true),
+        _ => None,
+    };
+    if let Some(deny) = deny {
+        match po_tools::rules::add(&extras.workspace, deny, rule) {
+            Ok(file) => reply.accent(t!("cmd.permissions.added", rule = rule.trim(), file = file.display())),
+            Err(err) => reply.warn(err),
+        }
+        return;
+    }
+    let rules = po_tools::rules::load(&extras.workspace);
+    reply.section(t!("cmd.permissions.allow"));
+    if rules.allow.is_empty() {
+        reply.dim(t!("cmd.permissions.none"));
+    }
+    for rule in &rules.allow {
+        reply.plain(rule.clone());
+    }
+    reply.section(t!("cmd.permissions.deny"));
+    if rules.deny.is_empty() {
+        reply.dim(t!("cmd.permissions.none"));
+    }
+    for rule in &rules.deny {
+        reply.plain(rule.clone());
+    }
+    for file in po_tools::rules::files(&extras.workspace) {
+        reply.dim(file.display().to_string());
+    }
+    reply.dim(t!("cmd.permissions.hint"));
+}
+
 /// `/rewind [n]`: undoes the last turn (or the last `n`): the files `write` and `edit` changed go
 /// back as they were, and the conversation as it stood before.
 fn rewind(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply) {
@@ -1921,10 +1959,10 @@ fn rewind(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply) {
     agent.session.messages.truncate(done.messages);
     reply.accent(t!("cmd.rewind.done", n = done.turns));
     for path in &done.restored {
-        reply.item(&path.display().to_string(), &t!("cmd.rewind.restored"));
+        reply.item(path.display().to_string(), t!("cmd.rewind.restored"));
     }
     for path in &done.removed {
-        reply.item(&path.display().to_string(), &t!("cmd.rewind.removed"));
+        reply.item(path.display().to_string(), t!("cmd.rewind.removed"));
     }
     for path in &done.failed {
         reply.warn(t!("cmd.rewind.failed", path = path.display()));
@@ -1958,7 +1996,7 @@ fn memory(extras: &Extras, argument: Option<&str>, name: Option<&str>, reply: &m
             reply.dim(t!("cmd.memory.empty"));
         }
         for m in memories {
-            reply.item(&m.name, &format!("{} · {}", m.kind, m.description));
+            reply.item(&m.name, format!("{} · {}", m.kind, m.description));
         }
     }
     reply.dim(t!("cmd.memory.hint"));

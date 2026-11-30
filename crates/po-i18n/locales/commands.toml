@@ -68,6 +68,7 @@ Outils
   /skills [recharger]     compétences disponibles (.po/skills, .claude/skills)
   /memoire [oublier <nom>]  ce que Po retient de lui-même, pour ce projet et partout
   /retour [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
+  /permissions [autoriser|refuser <règle>]  règles durables : toujours autorisé, toujours refusé
 Dictée vocale (whisper.cpp, désactivée par défaut)
   /voix                   état de la dictée
   /voix on|off            active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
@@ -152,6 +153,7 @@ Tools
   /skills [reload]        available skills (.po/skills, .claude/skills)
   /memory [forget <name>]   what Po remembers by itself, for this project and everywhere
   /rewind [n]             undoes the last turn (or the last n): files and conversation
+  /permissions [allow|deny <rule>]  lasting rules: always allowed, always refused
 Voice dictation (whisper.cpp, off by default)
   /voice                  dictation status
   /voice on|off           turn dictation on or off (\"dictate\" button under the input, F3)
@@ -1884,3 +1886,23 @@ en = "Could not put {path} back (too big to keep, or the write was refused)."
 [cmd.rewind.shell]
 fr = "Les changements faits par des commandes bash ne sont pas suivis : ils restent."
 en = "Changes made by bash commands are not tracked: they stay."
+
+[cmd.permissions.allow]
+fr = "Toujours autorisé"
+en = "Always allowed"
+
+[cmd.permissions.deny]
+fr = "Toujours refusé"
+en = "Always refused"
+
+[cmd.permissions.none]
+fr = "(aucune règle)"
+en = "(no rule)"
+
+[cmd.permissions.added]
+fr = "Règle ajoutée : {rule} ({file})"
+en = "Rule added: {rule} ({file})"
+
+[cmd.permissions.hint]
+fr = "Une règle : outil, ou outil:motif (* pour n'importe quoi), ex. bash:cargo test*. Un refus l'emporte toujours. /permissions autoriser <règle> ou refuser <règle>."
+en = "A rule: tool, or tool:pattern (* for anything), e.g. bash:cargo test*. A refusal always wins. /permissions allow <rule> or deny <rule>."

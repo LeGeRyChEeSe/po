@@ -3520,7 +3520,14 @@ impl Agent {
                 outcomes.push(ToolOutcome::error(&id, format!("blocked by a hook of the user: {reason}")));
                 continue;
             }
-            let permission = if opened.is_some() || self.pre_approved(&name, &input) { Permission::Allow } else { tool.permission(&input) };
+            // The user's lasting rules: a refusal wins over everything, an allowance spares the question.
+            let ruled = po_tools::rules::decide(self.ctx.workspace.root(), &name, &input);
+            let permission = match ruled {
+                Some(Permission::Deny) => Permission::Deny,
+                _ if opened.is_some() || self.pre_approved(&name, &input) => Permission::Allow,
+                Some(ruled) => ruled,
+                None => tool.permission(&input),
+            };
             match permission {
                 Permission::Deny => {
                     self.friction(awareness::FrictionKind::Denied, name.as_str(), "refused by the security policy");
