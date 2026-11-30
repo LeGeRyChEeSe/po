@@ -9,6 +9,7 @@
 pub mod checkpoint;
 pub mod diff;
 pub mod fs;
+pub mod hooks;
 pub mod jobs;
 pub mod media;
 pub mod memory;

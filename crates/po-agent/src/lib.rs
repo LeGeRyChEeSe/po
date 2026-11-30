@@ -3514,6 +3514,12 @@ impl Agent {
                 input = shown;
                 opened = Some(dir);
             }
+            // The user's hooks first: a rule they wrote holds whatever the model remembers.
+            if let Err(reason) = po_tools::hooks::before_tool(self.ctx.workspace.root(), &name, &input) {
+                sink(AgentEvent::ToolDenied { name: name.clone(), summary });
+                outcomes.push(ToolOutcome::error(&id, format!("blocked by a hook of the user: {reason}")));
+                continue;
+            }
             let permission = if opened.is_some() || self.pre_approved(&name, &input) { Permission::Allow } else { tool.permission(&input) };
             match permission {
                 Permission::Deny => {

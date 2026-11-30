@@ -5648,6 +5648,8 @@ async fn run_turn(
             }
         }
     }
+    // The user's `turn_end` hooks, in the background.
+    po_tools::hooks::turn_end(agent.workspace_root());
     // The pause line stays while the pause does: it is followed by itself, turn or not.
     let held = app.model_hold.is_some();
     if interrupted {
