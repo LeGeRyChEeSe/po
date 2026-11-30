@@ -33,7 +33,7 @@ fr = "interface en français"
 en = "interface in English"
 
 [common.language.usage]
-fr = "/langue fr ou /langue en"
+fr = "/language fr ou /language en"
 en = "/language en or /language fr"
 
 [common.language.hint]

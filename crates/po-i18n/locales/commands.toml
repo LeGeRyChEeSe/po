@@ -8,85 +8,85 @@ Session
   /labs [on|off]          Po Labs : façonnez Po en en parlant (désactivé par défaut)
   /contributions          Po Labs : vos changements à partager avec la communauté
   /scripts                scripts lancés en arrière-plan : voir leur sortie, les arrêter (↓)
-  /catalogue [catégorie]  extensions de la communauté : voir, installer, voter
-  /langue <fr|en>         langue de l'interface, changée tout de suite
-  /parametres             tous les réglages, même pendant un tour (F2, Ctrl+K)
+  /catalog [category]     extensions de la communauté : voir, installer, voter
+  /language <fr|en>       langue de l'interface, changée tout de suite
+  /settings               tous les réglages, même pendant un tour (F2, Ctrl+K)
   /plan                   mode plan : lecture seule, le modèle propose un plan (Maj+Tab)
   /builder                mode builder (défaut) : les actions sensibles demandent votre accord
   /bypass                 mode bypass : tout est autorisé sans demander
   /auto                   mode auto : relance le travail jusqu'à ses objectifs vérifiés - pas plus juste
                           que builder, ~3× plus long ; pour une tâche longue laissée sans surveillance
   /auto-bypass            mode auto, même coût, sans aucune demande d'autorisation
-  /reprendre [n|titre]                      reprend une autre conversation de ce projet
-  /raccourci [labs|pause] <touches>         change un raccourci (1 à 4 touches)
-  /statusline [demande|defaut]              personnalise la barre sous la saisie
-  /verbosite [faible|moyenne|elevee]        ce que montre le travail d'un tour
-  /rigueur [auto|direct|standard|complet]   méthode d'un tour : liste d'étapes, relecture des changements
-  /theme [nom]                              couleurs de l'interface (Po, Océan, Forêt…)
-  /profil                                   profils : rétro-ingénieur, relecteur… (créer en le décrivant)
-  /modele reglages [réglage valeur]         réglages du modèle en cours : consigne, échantillonnage…
-  /configurer                               moteurs et modèles du PC : détection, modèle par défaut
-  /reflexion [none|low|medium|high|defaut]  niveau de réflexion du modèle local
-  /reflexion budget [n|auto|off]            tokens de réflexion par réponse
-  /temperature [valeur|defaut]              température imposée
-  /raisonnement [on|off]                     affiche ou masque le raisonnement du modèle
-  /contexte                                  place occupée dans la fenêtre de contexte
-  /etat [on|off]                             ce que Po dit au modèle de la session (contexte, téléphone, accrocs)
-  /frictions [n|undo <id>]                   accrocs récurrents repérés par Po, réparations proposées
-  /cache                                     cache du serveur et vitesse du dernier appel
-  /nouveau                                   repart d'une conversation vide
-  /compacter                                 résume l'historique pour alléger les requêtes
-  /instructions                              fichiers AGENTS.md / CLAUDE.md / PO.md lus
-  /criteres [ajouter <texte>|retirer <n>|vider]  critères vérifiés en fin de tour
+  /resume [n|title]                       reprend une autre conversation de ce projet
+  /shortcut [labs|pause] <keys>           change un raccourci (1 à 4 touches)
+  /statusline [request|default]           personnalise la barre sous la saisie
+  /verbosity [low|medium|high]            ce que montre le travail d'un tour
+  /rigor [auto|direct|standard|full]      méthode d'un tour : liste d'étapes, relecture des changements
+  /theme [name]                           couleurs de l'interface (Po, Océan, Forêt…)
+  /profile                                profils : rétro-ingénieur, relecteur… (créer en le décrivant)
+  /model settings [setting value]         réglages du modèle en cours : consigne, échantillonnage…
+  /setup                                  moteurs et modèles du PC : détection, modèle par défaut
+  /effort [none|low|medium|high|default]  niveau de réflexion du modèle local
+  /effort budget [n|auto|off]             tokens de réflexion par réponse
+  /temperature [value|default]            température imposée
+  /thinking [on|off]                      affiche ou masque le raisonnement du modèle
+  /context                                place occupée dans la fenêtre de contexte
+  /state [on|off]                         ce que Po dit au modèle de la session (contexte, téléphone, accrocs)
+  /frictions [n|undo <id>]                accrocs récurrents repérés par Po, réparations proposées
+  /cache                                  cache du serveur et vitesse du dernier appel
+  /new                                    repart d'une conversation vide
+  /compact                                résume l'historique pour alléger les requêtes
+  /instructions                           fichiers AGENTS.md / CLAUDE.md / PO.md lus
+  /criteria [add <text>|remove <n>|clear]  critères vérifiés en fin de tour
 Modèles
-  /modeles                liste les modèles et leur marge
-  /mode [nom]             change le mode de budget (sans nom : mode suivant)
-  /modele <id|auto>       impose un modèle, ou rend la main au routeur
-  /modele decharger [nom] libère le modèle de la session, ou un autre modèle chargé (/modeles)
-  /moteurs [strata|llama]  serveurs de modèles locaux : trouvés, modèles, conseils, démarrer, dossiers
-  /local [n|stop|etat]    modèles GGUF de la machine, démarrage, arrêt
-  /local decharge <n>     décharge un modèle sans arrêter le serveur
+  /models                 liste les modèles et leur marge
+  /mode [name]            change le mode de budget (sans nom : mode suivant)
+  /model <id|auto>        impose un modèle, ou rend la main au routeur
+  /model unload [name]    libère le modèle de la session, ou un autre modèle chargé (/models)
+  /engines [strata|llama]  serveurs de modèles locaux : trouvés, modèles, conseils, démarrer, dossiers
+  /local [n|stop|status]  modèles GGUF de la machine, démarrage, arrêt
+  /local unload <n>       décharge un modèle sans arrêter le serveur
   /local dossier <chemin> ajoute un dossier de modèles GGUF (retenu pour les sessions suivantes)
   /local serveur <chemin> choisit le binaire llama-server
-  /serveur [decharger|charger]  état du serveur local (Strata : VRAM, débit, MTP)
+  /server [unload|load]   état du serveur local (Strata : VRAM, débit, MTP)
 Sous-agents
   /agents                 sous-agents, modèle de chacun, parallélisme
-  /agents voir <nom>      règles et emplacement d'un sous-agent
-  /agents creer [projet|global] <description>  le modèle de la session rédige un sous-agent
-  /agents modele <nom> <id|session|auto>       modèle d'un sous-agent (retenu)
-  /agents parallele <n|auto>  sessions simultanées sur le serveur de la session (retenu)
-  /agents retirer <nom>   supprime un sous-agent personnalisé
-  /agents recharger       relit .po/agents et les sous-agents permanents
+  /agents show <name>     règles et emplacement d'un sous-agent
+  /agents create [project|global] <description>  le modèle de la session rédige un sous-agent
+  /agents model <name> <id|session|auto>         modèle d'un sous-agent (retenu)
+  /agents parallel <n|auto>  sessions simultanées sur le serveur de la session (retenu)
+  /agents remove <name>   supprime un sous-agent personnalisé
+  /agents reload          relit .po/agents et les sous-agents permanents
   /delegation [on|off]    autorise ou non les sous-agents
 Outils
-  /outils                 outils visibles par le modèle
+  /tools                  outils visibles par le modèle
   /mcp                    serveurs MCP branchés et disponibles
-  /mcp activer <nom>      lance un serveur déclaré dans .mcp.json
-  /mcp ajouter <nom> <commande|url> [args…]   branche un serveur (stdio, ou HTTP par son adresse)
-  /mcp garder <nom>       l'enregistre dans .mcp.json pour les prochaines sessions
-  /mcp retirer <nom>      le débranche
-  /skills [recharger]     compétences disponibles (.po/skills, .claude/skills)
-  /memoire [oublier <nom>]  ce que Po retient de lui-même, pour ce projet et partout
-  /retour [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
-  /permissions [autoriser|refuser <règle>]  règles durables : toujours autorisé, toujours refusé
+  /mcp enable <name>      lance un serveur déclaré dans .mcp.json
+  /mcp add <name> <command|url> [args…]   branche un serveur (stdio, ou HTTP par son adresse)
+  /mcp keep <name>        l'enregistre dans .mcp.json pour les prochaines sessions
+  /mcp remove <name>      le débranche
+  /skills [reload]        compétences disponibles (.po/skills, .claude/skills)
+  /memory [forget <name>]   ce que Po retient de lui-même, pour ce projet et partout
+  /rewind [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
+  /permissions [allow|deny <rule>]  règles durables : toujours autorisé, toujours refusé
 Dictée vocale (whisper.cpp, désactivée par défaut)
-  /voix                   état de la dictée
-  /voix on|off            active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
-  /voix installer         télécharge whisper.cpp et le modèle retenus
-  /voix moteur <cpu|gpu [n]>   processeur, ou carte graphique (la plus libre par défaut)
-  /voix modele <small|base|turbo>  modèle de transcription
-  /voix micros            micros disponibles ; /voix micro <nom|auto> pour en choisir un
-  /voix langue <fr|en|auto>  langue parlée
-  /voix tester <fichier.wav>   transcrit un fichier
+  /voice                  état de la dictée
+  /voice on|off           active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
+  /voice install          télécharge whisper.cpp et le modèle retenus
+  /voice engine <cpu|gpu [n]>  processeur, ou carte graphique (la plus libre par défaut)
+  /voice model <small|base|turbo>  modèle de transcription
+  /voice mics             micros disponibles ; /voice mic <nom|auto> pour en choisir un
+  /voice language <fr|en|auto>  langue parlée
+  /voice test <file.wav>  transcrit un fichier
 Divers
   !commande               exécute une commande ; sa sortie est jointe à la demande suivante
   @chemin                 joint un fichier (ou une image) à la demande
   /rc                     piloter Po depuis le téléphone : compte GitHub, nom du PC, appareils, service
-  /controle               adresse MCP pour piloter cette session de l'extérieur
-  /redemarrer             relance Po (binaire installé) sur la même session
-  /objectifs              objectifs de la tâche et leur état (validé ou non)
-  /cout                   dépense de la session
-  /quitter                termine la session
+  /control                adresse MCP pour piloter cette session de l'extérieur
+  /restart                relance Po (binaire installé) sur la même session
+  /goals                  objectifs de la tâche et leur état (validé ou non)
+  /cost                   dépense de la session
+  /quit                   termine la session
 """
 en = """
 Session
@@ -179,7 +179,7 @@ fr = "disponible dans l'interface plein écran"
 en = "available in the full-screen interface"
 
 [cmd.settings.line_mode]
-fr = "le panneau des réglages s'ouvre dans l'interface plein écran - ici, chaque réglage a sa commande (/aide)"
+fr = "le panneau des réglages s'ouvre dans l'interface plein écran - ici, chaque réglage a sa commande (/help)"
 en = "the settings panel opens in the full-screen interface - here, each setting has its own command (/help)"
 
 [cmd.goals.none]
@@ -299,7 +299,7 @@ fr = "modèle imposé : {id}"
 en = "model pinned: {id}"
 
 [cmd.model.unknown]
-fr = "modèle inconnu : {id} (voir /modeles)"
+fr = "modèle inconnu : {id} (voir /models)"
 en = "unknown model: {id} (see /models)"
 
 [cmd.cost.cloud]
@@ -315,7 +315,7 @@ fr = "total"
 en = "total"
 
 [cmd.unknown]
-fr = "commande inconnue : {command} - /aide"
+fr = "commande inconnue : {command} - /help"
 en = "unknown command: {command} - /help"
 
 [cmd.server_setting]
@@ -409,7 +409,7 @@ fr = "{requests} requêtes servies · {in_flight} en cours · fenêtre {window} 
 en = "{requests} requests served · {in_flight} in flight · {window}-token window"
 
 [cmd.server.unload_hint]
-fr = "/serveur decharger rend la VRAM sans arrêter le serveur"
+fr = "/server unload rend la VRAM sans arrêter le serveur"
 en = "/server unload releases the VRAM without stopping the server"
 
 [cmd.server.kind_llama]
@@ -423,7 +423,7 @@ en = "OpenAI-compatible server"
 # /criteres
 
 [cmd.criteria.usage_add]
-fr = "usage : /criteres ajouter <critère vérifiable>"
+fr = "usage : /criteria add <critère vérifiable>"
 en = "usage: /criteria add <verifiable criterion>"
 
 [cmd.criteria.added]
@@ -439,11 +439,11 @@ fr = "retiré : {text}"
 en = "removed: {text}"
 
 [cmd.criteria.usage_remove]
-fr = "usage : /criteres retirer <numéro>"
+fr = "usage : /criteria remove <numéro>"
 en = "usage: /criteria remove <number>"
 
 [cmd.criteria.none]
-fr = "aucun critère d'acceptation - /criteres ajouter <critère>"
+fr = "aucun critère d'acceptation - /criteria add <critère>"
 en = "no acceptance criteria - /criteria add <criterion>"
 
 [cmd.criteria.none_hint]
@@ -467,7 +467,7 @@ en = "output attached to your next request"
 # /reflexion, /temperature
 
 [cmd.effort.state]
-fr = "réflexion : {level} - /reflexion none|low|medium|high|defaut"
+fr = "réflexion : {level} - /effort none|low|medium|high|default"
 en = "reasoning effort: {level} - /effort none|low|medium|high|default"
 
 [cmd.effort.default]
@@ -483,11 +483,11 @@ fr = "le serveur relira la conversation une fois au prochain tour (cache invalid
 en = "the server will re-read the conversation once on the next turn (cache invalidated)"
 
 [cmd.effort.budget_auto]
-fr = "budget de réflexion : {n} tokens par réponse (auto) - /reflexion budget <n>|auto|off"
+fr = "budget de réflexion : {n} tokens par réponse (auto) - /effort budget <n>|auto|off"
 en = "thinking budget: {n} tokens per reply (auto) - /effort budget <n>|auto|off"
 
 [cmd.effort.budget_fixed]
-fr = "budget de réflexion : {n} tokens par réponse - /reflexion budget auto pour revenir au calcul"
+fr = "budget de réflexion : {n} tokens par réponse - /effort budget auto pour revenir au calcul"
 en = "thinking budget: {n} tokens per reply - /effort budget auto to go back to the computed one"
 
 [cmd.effort.budget_none]
@@ -533,7 +533,7 @@ fr = "cette session ne perçoit rien d'elle-même (pas de capteurs)"
 en = "this session perceives nothing about itself (no senses)"
 
 [cmd.state.disabled]
-fr = "désactivé : le modèle ne reçoit rien (/etat on pour le réactiver)"
+fr = "désactivé : le modèle ne reçoit rien (/state on pour le réactiver)"
 en = "off: the model receives nothing (/state on to turn it back on)"
 
 [cmd.state.read]
@@ -641,7 +641,7 @@ fr = "{n} sous-agents chargés"
 en = "{n} subagents loaded"
 
 [cmd.agents.usage_show]
-fr = "usage : /agents voir <nom> - /agents pour la liste"
+fr = "usage : /agents show <nom> - /agents pour la liste"
 en = "usage: /agents show <name> - /agents for the list"
 
 [cmd.agents.detail]
@@ -649,7 +649,7 @@ fr = "outils : {tools} · modèle : {model} · {source}"
 en = "tools: {tools} · model: {model} · {source}"
 
 [cmd.agents.usage_model]
-fr = "usage : /agents modele <nom> <id|session|auto> - session : le modèle de la conversation ; auto : le routeur choisit"
+fr = "usage : /agents model <nom> <id|session|auto> - session : le modèle de la conversation ; auto : le routeur choisit"
 en = "usage: /agents model <name> <id|session|auto> - session: the conversation's model; auto: the router chooses"
 
 [cmd.agents.unknown_list]
@@ -657,7 +657,7 @@ fr = "sous-agent inconnu : {name} - /agents pour la liste"
 en = "unknown subagent: {name} - /agents for the list"
 
 [cmd.agents.unknown_model]
-fr = "modèle inconnu : {id} - /modeles pour la liste"
+fr = "modèle inconnu : {id} - /models pour la liste"
 en = "unknown model: {id} - /models for the list"
 
 [cmd.agents.model_set]
@@ -665,15 +665,15 @@ fr = "{name} : modèle {choice}"
 en = "{name}: model {choice}"
 
 [cmd.agents.usage_parallel]
-fr = "usage : /agents parallele <1..16|auto> - auto : les slots annoncés par le serveur"
+fr = "usage : /agents parallel <1..16|auto> - auto : les slots annoncés par le serveur"
 en = "usage: /agents parallel <1..16|auto> - auto: the slots announced by the server"
 
 [cmd.agents.usage_create]
-fr = "usage : /agents creer [projet|global] <ce que doit faire le sous-agent>"
+fr = "usage : /agents create [project|global] <ce que doit faire le sous-agent>"
 en = "usage: /agents create [project|global] <what the subagent should do>"
 
 [cmd.agents.usage_remove]
-fr = "usage : /agents retirer <nom>"
+fr = "usage : /agents remove <nom>"
 en = "usage: /agents remove <name>"
 
 [cmd.agents.unknown]
@@ -681,7 +681,7 @@ fr = "sous-agent inconnu : {name}"
 en = "unknown subagent: {name}"
 
 [cmd.agents.builtin]
-fr = "{name} est un rôle fourni : il ne se retire pas (/agents modele pour le régler)"
+fr = "{name} est un rôle fourni : il ne se retire pas (/agents model pour le régler)"
 en = "{name} is a built-in role: it cannot be removed (use /agents model to set it)"
 
 [cmd.agents.removed]
@@ -689,7 +689,7 @@ fr = "{name} retiré ({path})"
 en = "{name} removed ({path})"
 
 [cmd.agents.unknown_sub]
-fr = "/agents {sub} : inconnu - voir /aide"
+fr = "/agents {sub} : inconnu - voir /help"
 en = "/agents {sub}: unknown - see /help"
 
 [cmd.agents.parallelism]
@@ -733,7 +733,7 @@ fr = "{count} en tâche de fond"
 en = "{count} in the background"
 
 [cmd.agents.footer]
-fr = "/agents creer <description> pour en ajouter un · /agents voir <nom> pour ses règles"
+fr = "/agents create <description> pour en ajouter un · /agents show <nom> pour ses règles"
 en = "/agents create <description> to add one · /agents show <name> for its rules"
 
 [cmd.agents.saved]
@@ -773,13 +773,13 @@ fr = "{description} · outils : {tools}"
 en = "{description} · tools: {tools}"
 
 [cmd.agents.created_note]
-fr = "le fichier se modifie à la main ; /agents recharger pour relire"
+fr = "le fichier se modifie à la main ; /agents reload pour relire"
 en = "the file can be edited by hand; /agents reload to re-read it"
 
 # /mcp
 
 [cmd.mcp.none]
-fr = "aucun serveur MCP - /mcp ajouter <nom> <commande> [args…]"
+fr = "aucun serveur MCP - /mcp add <nom> <commande> [args…]"
 en = "no MCP server - /mcp add <name> <command> [args…]"
 
 [cmd.mcp.connected]
@@ -791,11 +791,11 @@ fr = "déclaré dans .mcp.json · {command}"
 en = "declared in .mcp.json · {command}"
 
 [cmd.mcp.not_started]
-fr = "○ = pas lancé : /mcp activer <nom>"
+fr = "○ = pas lancé : /mcp enable <nom>"
 en = "○ = not started: /mcp enable <name>"
 
 [cmd.mcp.usage_enable]
-fr = "usage : /mcp activer <nom>"
+fr = "usage : /mcp enable <nom>"
 en = "usage: /mcp enable <name>"
 
 [cmd.mcp.not_declared]
@@ -803,7 +803,7 @@ fr = "{name} n'est pas déclaré dans .mcp.json"
 en = "{name} is not declared in .mcp.json"
 
 [cmd.mcp.usage_add]
-fr = "usage : /mcp ajouter <nom> <commande> [args…]"
+fr = "usage : /mcp add <nom> <commande> [args…]"
 en = "usage: /mcp add <name> <command> [args…]"
 
 [cmd.mcp.already]
@@ -811,7 +811,7 @@ fr = "{name} est déjà branché"
 en = "{name} is already connected"
 
 [cmd.mcp.usage_remove]
-fr = "usage : /mcp retirer <nom>"
+fr = "usage : /mcp remove <nom>"
 en = "usage: /mcp remove <name>"
 
 [cmd.mcp.removed]
@@ -823,7 +823,7 @@ fr = "{name} n'est pas branché"
 en = "{name} is not connected"
 
 [cmd.mcp.usage_keep]
-fr = "usage : /mcp garder <nom>"
+fr = "usage : /mcp keep <nom>"
 en = "usage: /mcp keep <name>"
 
 [cmd.mcp.saved]
@@ -839,7 +839,7 @@ fr = "le fichier n'est pas un objet JSON valide, corrigez-le d'abord (il est lai
 en = "the file is not a valid JSON object, fix it first (it is left as it is)"
 
 [cmd.mcp.unknown_sub]
-fr = "sous-commande inconnue : {sub} - /aide"
+fr = "sous-commande inconnue : {sub} - /help"
 en = "unknown subcommand: {sub} - /help"
 
 [cmd.mcp.plugged]
@@ -883,7 +883,7 @@ en = "the model loads them itself when the task fits · tap the card to read it 
 # /local
 
 [cmd.local.usage_dir]
-fr = "usage : /local dossier <chemin d'un dossier existant contenant des .gguf>"
+fr = "usage : /local dir <chemin d'un dossier existant contenant des .gguf>"
 en = "usage: /local dir <path of an existing folder containing .gguf files>"
 
 [cmd.local.saved]
@@ -903,7 +903,7 @@ fr = "{n} modèles GGUF trouvés - /local pour la liste"
 en = "{n} GGUF models found - /local for the list"
 
 [cmd.local.usage_server]
-fr = "usage : /local serveur <chemin de llama-server(.exe)>"
+fr = "usage : /local server <chemin de llama-server(.exe)>"
 en = "usage: /local server <path of llama-server(.exe)>"
 
 [cmd.local.server_set]
@@ -923,7 +923,7 @@ fr = "aucun modèle numéro {n} - voir /local"
 en = "no model number {n} - see /local"
 
 [cmd.local.usage_unload]
-fr = "usage : /local decharge <numéro>"
+fr = "usage : /local unload <numéro>"
 en = "usage: /local unload <number>"
 
 [cmd.local.usage]
@@ -949,7 +949,7 @@ fr = "modèle : {model}"
 en = "model: {model}"
 
 [cmd.voice.model_missing]
-fr = "pas encore téléchargé - /voix installer"
+fr = "pas encore téléchargé - /voice install"
 en = "not downloaded yet - /voice install"
 
 [cmd.voice.models]
@@ -965,7 +965,7 @@ fr = "moteur : carte graphique {index}"
 en = "engine: graphics card {index}"
 
 [cmd.voice.cuda_missing]
-fr = "binaire CUDA pas encore téléchargé - /voix installer"
+fr = "binaire CUDA pas encore téléchargé - /voice install"
 en = "CUDA binary not downloaded yet - /voice install"
 
 [cmd.voice.no_gpu]
@@ -973,7 +973,7 @@ fr = "aucune carte NVIDIA trouvée (nvidia-smi)"
 en = "no NVIDIA card found (nvidia-smi)"
 
 [cmd.voice.usage_engine]
-fr = "/voix moteur cpu, ou /voix moteur gpu [index nvidia-smi]"
+fr = "/voice engine cpu, ou /voice engine gpu [index nvidia-smi]"
 en = "/voice engine cpu, or /voice engine gpu [nvidia-smi index]"
 
 [cmd.voice.language_set]
@@ -981,7 +981,7 @@ fr = "langue : {language}"
 en = "language: {language}"
 
 [cmd.voice.usage_language]
-fr = "/voix langue fr (ou en, auto…)"
+fr = "/voice language fr (ou en, auto…)"
 en = "/voice language fr (or en, auto…)"
 
 [cmd.voice.no_mic]
@@ -1013,11 +1013,11 @@ fr = "transcrit : {text}"
 en = "transcribed: {text}"
 
 [cmd.voice.usage_test]
-fr = "/voix tester <fichier.wav> - transcrit un fichier pour vérifier l'installation"
+fr = "/voice test <fichier.wav> - transcrit un fichier pour vérifier l'installation"
 en = "/voice test <file.wav> - transcribes a file to check the installation"
 
 [cmd.voice.unknown_sub]
-fr = "/voix {sub} : inconnu - /voix pour l'état"
+fr = "/voice {sub} : inconnu - /voice pour l'état"
 en = "/voice {sub}: unknown - /voice for the status"
 
 [cmd.voice.not_saved]
@@ -1033,7 +1033,7 @@ fr = "activée"
 en = "on"
 
 [cmd.voice.off_hint]
-fr = "désactivée (/voix on)"
+fr = "désactivée (/voice on)"
 en = "off (/voice on)"
 
 [cmd.voice.f_engine]
@@ -1061,7 +1061,7 @@ fr = "micro"
 en = "microphone"
 
 [cmd.voice.mic_default]
-fr = "automatique (/voix micros)"
+fr = "automatique (/voice mics)"
 en = "automatic (/voice mics)"
 
 [cmd.voice.ready]
@@ -1117,7 +1117,7 @@ fr = "prêt"
 en = "ready"
 
 [cmd.voice.ready_enable]
-fr = "prêt - /voix on pour activer la dictée"
+fr = "prêt - /voice on pour activer la dictée"
 en = "ready - /voice on to turn dictation on"
 
 # Settings panel
@@ -1187,7 +1187,7 @@ fr = "Raccourcis"
 en = "Shortcuts"
 
 [cmd.shortcut.usage]
-fr = "/raccourci labs ctrl+y · /raccourci pause alt+p · /raccourci labs defaut"
+fr = "/shortcut labs ctrl+y · /shortcut pause alt+p · /shortcut labs default"
 en = "/shortcut labs ctrl+y · /shortcut pause alt+p · /shortcut labs default"
 
 [cmd.shortcut.set]
@@ -1215,7 +1215,7 @@ fr = "reprise instantanée"
 en = "instant resume"
 
 [cmd.resume.usage]
-fr = "/reprendre <numéro> ou /reprendre <mots du titre> - la conversation en cours est enregistrée avant"
+fr = "/resume <numéro> ou /resume <mots du titre> - la conversation en cours est enregistrée avant"
 en = "/resume <number> or /resume <words of the title> - the current conversation is saved first"
 
 [cmd.resume.switching]
@@ -1235,7 +1235,7 @@ fr = "conversations rangées gardées {n} jour(s) au plus (au prochain démarrag
 en = "parked conversations kept {n} day(s) at most (from the next start)"
 
 [cmd.cache.limit_usage]
-fr = "/cache limite <Go> · /cache jours <n> · /cache vider"
+fr = "/cache limit <Go> · /cache days <n> · /cache clear"
 en = "/cache limit <GB> · /cache days <n> · /cache clear"
 
 [cmd.panel.kv_quota]
@@ -1275,7 +1275,7 @@ fr = "{size} Go sur {quota} Go · {n} conversation(s)"
 en = "{size} GB of {quota} GB · {n} conversation(s)"
 
 [cmd.cache.disk_where]
-fr = "fichiers dans {path} - /cache vider pour tout effacer"
+fr = "fichiers dans {path} - /cache clear pour tout effacer"
 en = "files in {path} - /cache clear to delete them all"
 
 [cmd.cache.disk_off]
@@ -1295,7 +1295,7 @@ fr = "Valeurs disponibles"
 en = "Available values"
 
 [cmd.statusline.usage]
-fr = "Dites ce que vous voulez : /statusline ajoute le modèle en cyan et retire l'heure · /statusline defaut pour revenir à l'origine"
+fr = "Dites ce que vous voulez : /statusline ajoute le modèle en cyan et retire l'heure · /statusline default pour revenir à l'origine"
 en = "Say what you want: /statusline add the model in cyan and drop the time · /statusline default to go back to the original"
 
 [cmd.statusline.reset]
@@ -1307,7 +1307,7 @@ fr = "barre de statut mise à jour"
 en = "status line updated"
 
 [cmd.statusline.undo]
-fr = "/statusline defaut pour revenir à la barre d'origine"
+fr = "/statusline default pour revenir à la barre d'origine"
 en = "/statusline default to go back to the original line"
 
 [cmd.statusline.failed]
@@ -1483,7 +1483,7 @@ fr = "état, VRAM, débit"
 en = "status, VRAM, speed"
 
 [cmd.panel.server_row.hint]
-fr = "Avec Strata : /serveur decharger rend la VRAM."
+fr = "Avec Strata : /server unload rend la VRAM."
 en = "With Strata: /server unload releases the VRAM."
 
 [cmd.panel.gguf]
@@ -1543,7 +1543,7 @@ fr = "Dictée vocale"
 en = "Voice dictation"
 
 [cmd.panel.voice.hint]
-fr = "Whisper sur cette machine : bouton « dicter » sous la saisie, ou F3. /voix installer la première fois."
+fr = "Whisper sur cette machine : bouton « dicter » sous la saisie, ou F3. /voice install la première fois."
 en = "Whisper on this machine: \"dictate\" button under the input, or F3. Run /voice install the first time."
 
 [cmd.panel.voice_engine]
@@ -1583,11 +1583,11 @@ fr = "Télécharge whisper.cpp et le modèle retenus (une seule fois)."
 en = "Downloads whisper.cpp and the chosen model (once only)."
 
 [cmd.catalog.usage]
-fr = "Usage : /catalogue [catégorie] · /catalogue voir|installer|retirer|voter <nom>"
+fr = "Usage : /catalog [catégorie] · /catalog show|install|remove|vote <nom>"
 en = "Usage: /catalog [category] · /catalog show|install|remove|vote <name>"
 
 [cmd.catalog.hint]
-fr = "/catalogue voir <nom> pour lire une extension avant de l'installer · installer · retirer · voter (👍, un par compte GitHub)"
+fr = "/catalog show <nom> pour lire une extension avant de l'installer · install · remove · vote (👍, un par compte GitHub)"
 en = "/catalog show <name> to read an extension before installing it · install · remove · vote (👍, one per GitHub account)"
 
 [cmd.catalog.empty]
@@ -1603,7 +1603,7 @@ fr = "« {name} » n'est pas dans le catalogue"
 en = "“{name}” is not in the catalog"
 
 [cmd.catalog.already]
-fr = "« {name} » est déjà installée (/catalogue retirer {name} pour l'enlever)"
+fr = "« {name} » est déjà installée (/catalog remove {name} pour l'enlever)"
 en = "“{name}” is already installed (/catalog remove {name} to take it off)"
 
 [cmd.catalog.taken]
@@ -1623,7 +1623,7 @@ fr = "Installée : {title}. Elle s'applique tout de suite."
 en = "Installed: {title}. It applies right away."
 
 [cmd.catalog.statusline_set]
-fr = "La barre sous la saisie a changé ; /catalogue retirer la remet comme avant."
+fr = "La barre sous la saisie a changé ; /catalog remove la remet comme avant."
 en = "The bar under the input changed; /catalog remove puts it back as it was."
 
 [cmd.catalog.removed]
@@ -1691,7 +1691,7 @@ fr = "  … {n} ligne(s) de plus"
 en = "  … {n} more line(s)"
 
 [cmd.catalog.show_hint]
-fr = "/catalogue installer {name} pour l'installer · /catalogue voter {name} pour la recommander"
+fr = "/catalog install {name} pour l'installer · /catalog vote {name} pour la recommander"
 en = "/catalog install {name} to install it · /catalog vote {name} to recommend it"
 
 [cmd.theme.label]
@@ -1719,7 +1719,7 @@ fr = "Gardés pour ce modèle, d'une session à l'autre : changer de modèle cha
 en = "Kept for this model, from one session to the next: another model has its own."
 
 [profile.how]
-fr = "/modele reglages <réglage> <valeur> pour changer, /modele reglages defaut pour tout remettre"
+fr = "/model settings <réglage> <valeur> pour changer, /model settings default pour tout remettre"
 en = "/model settings <setting> <value> to change, /model settings default to reset everything"
 
 [profile.saved]
@@ -1852,7 +1852,7 @@ fr = "(rien pour l'instant)"
 en = "(nothing yet)"
 
 [cmd.memory.hint]
-fr = "Po enregistre de lui-même ce qu'il ne doit pas oublier. /memoire oublier <nom> en retire un souvenir."
+fr = "Po enregistre de lui-même ce qu'il ne doit pas oublier. /memory forget <nom> en retire un souvenir."
 en = "Po saves by itself what it must not forget. /memory forget <name> removes a memory."
 
 [cmd.memory.forgotten]
@@ -1904,5 +1904,5 @@ fr = "Règle ajoutée : {rule} ({file})"
 en = "Rule added: {rule} ({file})"
 
 [cmd.permissions.hint]
-fr = "Une règle : outil, ou outil:motif (* pour n'importe quoi), ex. bash:cargo test*. Un refus l'emporte toujours. /permissions autoriser <règle> ou refuser <règle>."
+fr = "Une règle : outil, ou outil:motif (* pour n'importe quoi), ex. bash:cargo test*. Un refus l'emporte toujours. /permissions allow <règle> ou deny <règle>."
 en = "A rule: tool, or tool:pattern (* for anything), e.g. bash:cargo test*. A refusal always wins. /permissions allow <rule> or deny <rule>."

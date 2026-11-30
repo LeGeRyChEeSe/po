@@ -2205,6 +2205,15 @@ impl Agent {
         self.pending_context.push(text.into());
     }
 
+    /// During a turn, at a safe point: the notes waiting for the next request (the output of a
+    /// `!command` the user ran meanwhile) go into the turn now.
+    pub fn deliver_context_now(&mut self) {
+        if !self.pending_context.is_empty() {
+            let text = std::mem::take(&mut self.pending_context).join("\n\n");
+            self.inject_user_message(&text);
+        }
+    }
+
     /// Gives the agent what the host perceives (see [`awareness`]): from then on the model is told
     /// about the harness, when it changes (unless the `awareness` setting is off).
     pub fn set_senses(&mut self, senses: Arc<dyn awareness::Senses>) {

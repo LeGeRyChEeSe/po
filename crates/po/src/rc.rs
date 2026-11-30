@@ -19,11 +19,6 @@ use po_tui::menu::{Item, Menu};
 use crate::commands::Reply;
 use crate::service;
 
-/// The word of the interface's language: every subcommand exists in both.
-fn w(fr: &'static str, en: &'static str) -> &'static str {
-    if po_i18n::lang() == po_i18n::Lang::Fr { fr } else { en }
-}
-
 /// Where the phone app is downloaded from.
 pub fn app_link() -> String {
     format!("https://github.com/{}/releases/latest", crate::github::Config::from_env().upstream)
@@ -460,14 +455,14 @@ async fn login_screen(cmd: &str) -> Menu {
         None => {
             note.push(format!("~ {}", t!("rc.login.waiting", left = left(remaining))));
             vec![
-                Item::run(t!("rc.login.open"), format!("{cmd} {}", w("ouvrir", "open"))).then(cmd.to_owned()),
-                Item::run(t!("rc.login.new_code"), format!("{cmd} {}", w("nouveau-code", "new-code"))).then(cmd.to_owned()),
+                Item::run(t!("rc.login.open"), format!("{cmd} open")).then(cmd.to_owned()),
+                Item::run(t!("rc.login.new_code"), format!("{cmd} new-code")).then(cmd.to_owned()),
                 Item::close(t!("rc.login.later")),
             ]
         }
         Some(error) => {
             note.push(t!("rc.login.failed", error = error));
-            vec![Item::run(t!("rc.login.new_code"), format!("{cmd} {}", w("nouveau-code", "new-code"))).then(cmd.to_owned()), Item::close(t!("rc.close"))]
+            vec![Item::run(t!("rc.login.new_code"), format!("{cmd} new-code")).then(cmd.to_owned()), Item::close(t!("rc.close"))]
         }
     };
     Menu::new(t!("rc.login.title"), items).note(note.join("\n")).live().busy(failure.is_none())
@@ -503,7 +498,7 @@ fn welcome_with(cmd: &str, login: &str, at_logon: bool) -> Menu {
         note.push(String::new());
         note.push(t!("rc.welcome.offer_logon").to_owned());
         let yes = if po_i18n::lang() == po_i18n::Lang::Fr { 'o' } else { 'y' };
-        items.push(Item::run(t!("rc.welcome.logon_yes"), format!("{cmd} {}", w("installer", "install"))).key(yes).then(cmd.to_owned()));
+        items.push(Item::run(t!("rc.welcome.logon_yes"), format!("{cmd} install")).key(yes).then(cmd.to_owned()));
         items.push(Item::run(t!("rc.welcome.logon_no"), format!("{cmd} menu")).key('n'));
     }
     Menu::new(t!("rc.welcome.title"), items).note(note.join("\n")).live().busy(busy)
@@ -537,11 +532,11 @@ fn main_screen(cmd: &str, token: &str) -> Menu {
     let busy = running.as_ref().is_some_and(|s| s.state != "running");
     let service_detail = format!("{}{}", service_summary(), if at_logon { t!("rc.summary.at_logon") } else { "" });
     let items = vec![
-        Item::run(t!("rc.main.status"), format!("{cmd} {}", w("etat", "status"))),
-        Item::run(t!("rc.main.devices"), format!("{cmd} {}", w("appareils", "devices"))).detail(t!("menu.count", n = devices)),
+        Item::run(t!("rc.main.status"), format!("{cmd} status")),
+        Item::run(t!("rc.main.devices"), format!("{cmd} devices")).detail(t!("menu.count", n = devices)),
         Item::run(t!("rc.main.service"), format!("{cmd} service")).detail(service_detail),
-        Item::run(t!("rc.main.account"), format!("{cmd} {}", w("compte", "account"))).detail(login.unwrap_or_default()),
-        Item::fill(t!("menu.rc.name"), format!("{cmd} {} ", w("nom", "name"))).detail(service::Settings::load().name()),
+        Item::run(t!("rc.main.account"), format!("{cmd} account")).detail(login.unwrap_or_default()),
+        Item::fill(t!("menu.rc.name"), format!("{cmd} name ")).detail(service::Settings::load().name()),
         Item::run(t!("rc.main.mobile"), format!("{cmd} mobile")),
         Item::close(t!("rc.close")),
     ];
@@ -562,8 +557,8 @@ fn account_screen(cmd: &str, token: Option<&str>) -> Menu {
         None => t!("rc.account.checking").to_owned(),
     };
     let items = vec![
-        Item::run(t!("menu.rc.switch"), format!("{cmd} {}", w("changer", "switch"))).then(cmd.to_owned()).detail(t!("rc.account.switch_hint")),
-        Item::run(t!("menu.rc.logout"), format!("{cmd} {}", w("deconnecter", "logout"))).detail(t!("rc.account.logout_hint")),
+        Item::run(t!("menu.rc.switch"), format!("{cmd} switch")).then(cmd.to_owned()).detail(t!("rc.account.switch_hint")),
+        Item::run(t!("menu.rc.logout"), format!("{cmd} logout")).detail(t!("rc.account.logout_hint")),
         back_item(cmd, "menu"),
     ];
     Menu::new(t!("rc.main.account"), items).note(note).live().back(format!("{cmd} menu")).at(2)
@@ -573,7 +568,7 @@ fn devices_screen(cmd: &str) -> Menu {
     let back = format!("{cmd} menu");
     let Some(state) = service::running() else {
         let items = vec![
-            Item::run(t!("menu.rc.start"), format!("{cmd} {}", w("demarrer", "start"))).then(format!("{cmd} {}", w("appareils", "devices"))),
+            Item::run(t!("menu.rc.start"), format!("{cmd} start")).then(format!("{cmd} devices")),
             back_item(cmd, "menu"),
         ];
         return Menu::new(t!("rc.main.devices"), items).note(t!("rc.devices.service_off")).live().back(back);
@@ -581,7 +576,7 @@ fn devices_screen(cmd: &str) -> Menu {
     let mut items: Vec<Item> = state
         .devices
         .iter()
-        .map(|(id, name, kind, seen)| Item::run(format!("{name} ({})", kind_label(kind)), format!("{cmd} {} {id}", w("appareil", "device"))).detail(service::ago(*seen)))
+        .map(|(id, name, kind, seen)| Item::run(format!("{name} ({})", kind_label(kind)), format!("{cmd} device {id}")).detail(service::ago(*seen)))
         .collect();
     let note = if items.is_empty() { t!("rc.devices.none").to_owned() } else { t!("rc.devices.note").to_owned() };
     let empty = items.is_empty();
@@ -592,7 +587,7 @@ fn devices_screen(cmd: &str) -> Menu {
 }
 
 fn device_screen(cmd: &str, id: &str) -> Option<Menu> {
-    let devices = format!("{cmd} {}", w("appareils", "devices"));
+    let devices = format!("{cmd} devices");
     let state = service::running()?;
     let Some((id, name, kind, seen)) = state.devices.iter().find(|d| d.0 == id) else {
         // Revoked meanwhile: the list says so.
@@ -600,7 +595,7 @@ fn device_screen(cmd: &str, id: &str) -> Option<Menu> {
     };
     let note = [t!("rc.device.kind", kind = kind_label(kind)), t!("rc.device.seen", ago = service::ago(*seen)), t!("rc.device.id", id = id)].join("\n");
     let items = vec![
-        Item::run(t!("rc.device.revoke"), format!("{cmd} {} {id}", w("revoquer", "revoke"))).then(devices.clone()).detail(t!("menu.rc.revoke_note")),
+        Item::run(t!("rc.device.revoke"), format!("{cmd} revoke {id}")).then(devices.clone()).detail(t!("menu.rc.revoke_note")),
         Item::run(t!("rc.back"), devices.clone()),
     ];
     Some(Menu::new(name.clone(), items).note(note).live().back(devices).at(1))
@@ -616,13 +611,13 @@ fn service_screen(cmd: &str) -> Menu {
         note.insert(1, format!("~ {}", t!("rc.welcome.service_connecting")));
     }
     let mut items = vec![match &running {
-        Some(_) => Item::run(t!("menu.rc.stop"), format!("{cmd} {}", w("arreter", "stop"))).then(here.clone()).detail(t!("rc.service.stop_hint")),
-        None => Item::run(t!("menu.rc.start"), format!("{cmd} {}", w("demarrer", "start"))).then(here.clone()),
+        Some(_) => Item::run(t!("menu.rc.stop"), format!("{cmd} stop")).then(here.clone()).detail(t!("rc.service.stop_hint")),
+        None => Item::run(t!("menu.rc.start"), format!("{cmd} start")).then(here.clone()),
     }];
     items.push(if installed() {
-        Item::run(t!("menu.rc.no_logon"), format!("{cmd} {}", w("retirer", "uninstall"))).then(here.clone())
+        Item::run(t!("menu.rc.no_logon"), format!("{cmd} uninstall")).then(here.clone())
     } else {
-        Item::run(t!("menu.rc.logon"), format!("{cmd} {}", w("installer", "install"))).then(here.clone()).detail(t!("menu.rc.logon_hint"))
+        Item::run(t!("menu.rc.logon"), format!("{cmd} install")).then(here.clone()).detail(t!("menu.rc.logon_hint"))
     });
     items.push(back_item(cmd, "menu"));
     let at = items.len() - 1;
@@ -633,7 +628,7 @@ fn mobile_screen(cmd: &str) -> Menu {
     let mut note = vec![t!("rc.mobile.intro").to_owned(), String::new()];
     note.extend(steps(None));
     let items = vec![
-        Item::run(t!("rc.mobile.open"), format!("{cmd} {}", w("telecharger", "download"))).then(format!("{cmd} mobile")).detail(app_link()),
+        Item::run(t!("rc.mobile.open"), format!("{cmd} download")).then(format!("{cmd} mobile")).detail(app_link()),
         back_item(cmd, "menu"),
     ];
     Menu::new(t!("rc.mobile.title"), items).note(note.join("\n")).back(format!("{cmd} menu")).at(1)

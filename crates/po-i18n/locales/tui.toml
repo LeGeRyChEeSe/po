@@ -273,7 +273,7 @@ fr = "prise de contrôle indisponible (le serveur local n'a pas pu s'ouvrir)"
 en = "remote control unavailable (the local server could not start)"
 
 [tui.toast.voice_off]
-fr = "dictée désactivée - /voix on (et /voix installer la première fois)"
+fr = "dictée désactivée - /voice on (et /voice install la première fois)"
 en = "dictation is off - /voix on (and /voix installer the first time)"
 
 [tui.toast.voice_nothing]
@@ -313,7 +313,7 @@ fr = "touche : {code} {modifiers}"
 en = "key: {code} {modifiers}"
 
 [tui.toast.mouse_test_on]
-fr = "test de la souris : chaque geste s'affiche ici · /souris test pour arrêter"
+fr = "test de la souris : chaque geste s'affiche ici · /mouse test pour arrêter"
 en = "mouse test: every gesture shows up here · /souris test to stop"
 
 [tui.toast.mouse_test_off]
@@ -341,8 +341,8 @@ fr = "redémarrage sur la même session, avec le binaire installé…"
 en = "restarting on the same session, with the installed binary…"
 
 [tui.toast.setting_noted]
-fr = "réglage noté - appliqué après l'appel d'outil en cours, sinon à la fin du tour"
-en = "setting noted - applied after the running tool call, otherwise at the end of the turn"
+fr = "noté - s'exécute au prochain point sûr du tour (dès la fin de l'appel en cours)"
+en = "noted - runs at the turn's next safe point (as soon as the call in progress ends)"
 
 [tui.toast.applied]
 fr = "appliqué : {list}"
@@ -449,15 +449,15 @@ fr = "ffmpeg introuvable dans le PATH (il enregistre le micro)"
 en = "ffmpeg not found in PATH (it records the microphone)"
 
 [tui.voice.no_whisper]
-fr = "whisper.cpp ({flavor}) n'est pas installé - /voix installer"
+fr = "whisper.cpp ({flavor}) n'est pas installé - /voice install"
 en = "whisper.cpp ({flavor}) is not installed - /voix installer"
 
 [tui.voice.no_whisper_short]
-fr = "whisper.cpp n'est pas installé - /voix installer"
+fr = "whisper.cpp n'est pas installé - /voice install"
 en = "whisper.cpp is not installed - /voix installer"
 
 [tui.voice.no_model]
-fr = "modèle {model} absent - /voix installer"
+fr = "modèle {model} absent - /voice install"
 en = "model {model} is missing - /voix installer"
 
 [tui.voice.no_microphone]
@@ -489,7 +489,7 @@ fr = "déplier ou replier raisonnements et outils"
 en = "expand or collapse reasoning and tools"
 
 [tui.shortcut.settings]
-fr = "réglages, même pendant un tour (aussi /parametres)"
+fr = "réglages, même pendant un tour (aussi /settings)"
 en = "settings, even during a turn (also /parametres)"
 
 [tui.shortcut.palette]
@@ -561,7 +561,7 @@ fr = "rendu effectué, terminal restauré"
 en = "rendering done, terminal restored"
 
 [tui.card.control.po_add]
-fr = "/mcp ajouter po-live {placeholder}"
+fr = "/mcp add po-live {placeholder}"
 en = "/mcp add po-live {placeholder}"
 
 # Po Labs: proposal, card, notebook, pause.
@@ -839,7 +839,7 @@ fr = "Merci ! Votre contribution est envoyée aux développeurs de Po. Elle pour
 en = "Thank you! Your contribution was sent to Po's developers. It may be part of a future version (not necessarily the next one), and your name will be credited among the contributors."
 
 [tui.labs.shared_extension]
-fr = "Merci ! Votre contribution est envoyée. Une fois validée par les développeurs, elle sera disponible dans le catalogue de la communauté (/catalogue)."
+fr = "Merci ! Votre contribution est envoyée. Une fois validée par les développeurs, elle sera disponible dans le catalogue de la communauté (/catalog)."
 en = "Thank you! Your contribution was sent. Once the developers approve it, it will be in the community catalog (/catalog)."
 
 [tui.labs.cat.appearance]
@@ -1333,3 +1333,11 @@ Look at its result and go on with the task from where it stands.]"""
 [tui.remind.wake]
 fr = "[Po : rappel que tu t'étais programmé : {note}]"
 en = "[Po: reminder you set for yourself: {note}]"
+
+[tui.toast.stops_turn]
+fr = "{text} : le tour s'arrête, puis la commande s'exécute"
+en = "{text}: the turn stops, then the command runs"
+
+[tui.control.stops_turn]
+fr = "le tour s'arrête, puis cette commande s'exécute"
+en = "the turn stops, then this command runs"

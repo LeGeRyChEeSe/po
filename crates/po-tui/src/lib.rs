@@ -400,6 +400,8 @@ pub struct App {
     pub labs: bool,
     /// `/…` command to run on the loop's next pass (touch on an indicator).
     pending_command: Option<String>,
+    /// `/new`, `/resume`, `/quit`… typed during a turn: the turn stops, then it runs.
+    stop_then: Option<String>,
     /// That command runs as it is, without offering its menu.
     pending_plain: bool,
     /// The menu opened again once the pending command has run.
@@ -699,6 +701,7 @@ impl App {
             mouse_debug: false,
             labs: po_i18n::prefs::get_bool("labs").unwrap_or(false),
             pending_command: None,
+            stop_then: None,
             pending_plain: false,
             pending_then: None,
             menu_built: std::time::Instant::now(),
@@ -3425,11 +3428,9 @@ fn turn_menu_chosen(app: &mut App, pause: &AtomicBool, mouse: &mut MouseCapture)
         app.menu = Some(menu);
         return;
     }
-    // Loading a model or resuming a session cannot happen mid-turn: it waits for the turn's end,
-    // like the same command typed.
-    if between_turns_only(&command) {
-        app.toast(po_i18n::t!("tui.toast.queued", text = command));
-        app.queued.push_back(command);
+    // A command that replaces the conversation stops the turn, then runs.
+    if stops_the_turn(&command) {
+        stop_then(app, command);
         return;
     }
     let cache = app.tabs_cache.clone();
@@ -3740,6 +3741,8 @@ async fn host_command(
     {
         app.title = agent.title.clone();
         app.workspace = host.workspace();
+        // A turn stopped for it is not waiting any more: the conversation it belonged to is gone.
+        app.user_pause = app.user_pause && agent.is_paused();
         app.transcript.clear();
         app.replay(&agent.session.full_history(), agent.workspace_root());
         app.transcript.scroll_to_bottom();
@@ -4349,7 +4352,9 @@ fn defer_command(app: &mut App, command: String, typed: bool, pause: &AtomicBool
     // A longer command (`/reflexion budget 2048`, `/criteres ajouter …`) is kept as it is: they
     // all apply, in order.
     let words: Vec<&str> = command.split_whitespace().collect();
-    if let [name, _] = words[..] {
+    if !command.starts_with('!')
+        && let [name, _] = words[..]
+    {
         app.deferred.retain(|(c, _)| {
             let earlier: Vec<&str> = c.split_whitespace().collect();
             !(earlier.len() == 2 && earlier[0] == name)
@@ -4360,8 +4365,6 @@ fn defer_command(app: &mut App, command: String, typed: bool, pause: &AtomicBool
     app.toast(po_i18n::t!("tui.toast.setting_noted"));
 }
 
-/// Commands that only apply between two turns: they replace the conversation, summarize it, or
-/// load a model - none of that can be done in the middle of a turn.
 /// Whether a text is one of Po's commands (`/state`, `/état`), rather than words that merely
 /// start with a slash (`/usr/lib`, an answer about a path).
 fn is_command(app: &App, text: &str) -> bool {
@@ -4371,29 +4374,19 @@ fn is_command(app: &App, text: &str) -> bool {
         && (app.command_names.iter().any(|n| n == name) || app.commands.iter().any(|(n, _)| n == name))
 }
 
-pub fn between_turns_only(command: &str) -> bool {
+/// Commands that replace the conversation or leave Po. Typed during a turn, they stop it, then
+/// run: the turn could not go on in a conversation that is no longer there. Every other command
+/// works during a turn - at once when it only reads or touches the interface, else at the turn's
+/// next safe point (a setting, a model to load, a `!command`).
+pub fn stops_the_turn(command: &str) -> bool {
     let name = command.split_whitespace().next().unwrap_or("");
-    matches!(
-        name,
-        "/nouveau"
-            | "/new"
-            | "/clear"
-            | "/reprendre"
-            | "/resume"
-            | "/compacter"
-            | "/compact"
-            | "/quitter"
-            | "/quit"
-            | "/q"
-            | "/exit"
-            | "/local"
-            | "/serveur"
-            | "/server"
-            | "/moteurs"
-            | "/moteur"
-            | "/engines"
-            | "/engine"
-    ) || command.starts_with('!')
+    matches!(name, "/new" | "/clear" | "/nouveau" | "/resume" | "/reprendre" | "/quit" | "/quitter" | "/q" | "/exit")
+}
+
+/// A command that stops the turn: the turn stops at once, and the command runs after.
+fn stop_then(app: &mut App, command: String) {
+    app.toast(po_i18n::t!("tui.toast.stops_turn", text = command));
+    app.stop_then = Some(command);
 }
 
 /// Applies the commands noted during the turn.
@@ -4411,6 +4404,10 @@ async fn apply_deferred(
     let mut applied = Vec::new();
     for (command, typed) in std::mem::take(&mut app.deferred) {
         let output = host_command(app, &command, agent, host, backend, terminal).await?;
+        // A `!command`'s output reaches the turn in progress, not only the next one.
+        if busy && command.starts_with('!') {
+            agent.deliver_context_now();
+        }
         if typed {
             app.transcript.push(Line::new(LineKind::CardTitle, command.clone()));
             push_output(app, output.lines);
@@ -4640,6 +4637,10 @@ async fn event_loop(
     let mut turns_seen = app.turns_done;
     loop {
         wave |= render::take_wave();
+        // A command typed during the turn that stopped for it.
+        if let Some(command) = app.stop_then.take() {
+            app.pending_command = Some(command);
+        }
         // A touch on an indicator requests a command.
         if let Some(command) = app.pending_command.take() {
             let plain = std::mem::take(&mut app.pending_plain);
@@ -5776,7 +5777,7 @@ async fn drive_turn(
     tokio::pin!(turn);
 
     let mut finished = None;
-    while finished.is_none() && !interrupted {
+    while finished.is_none() && !interrupted && app.stop_then.is_none() {
         tokio::select! {
             result = &mut turn => finished = Some(result),
             // The beat keeps the animation alive even when the model says nothing: a local model
@@ -5849,9 +5850,9 @@ async fn drive_turn(
             // next safe point, a message waits for the end of the turn.
             Some(request) = control.recv() => {
                 let answer = match request.action.clone() {
-                    control::Action::Command(command) if between_turns_only(&command) => {
-                        app.queued.push_back(command);
-                        (po_i18n::t!("tui.control.queued_command").to_owned(), false)
+                    control::Action::Command(command) if stops_the_turn(&command) => {
+                        stop_then(app, command);
+                        (po_i18n::t!("tui.control.stops_turn").to_owned(), false)
                     }
                     control::Action::Command(command) => {
                         let cache = app.tabs_cache.clone();
@@ -5979,11 +5980,10 @@ async fn drive_turn(
                                 if let Some(pending) = app.pending_question.as_mut() {
                                     pending.typing = None;
                                 }
-                                if between_turns_only(&text) {
-                                    app.toast(po_i18n::t!("tui.toast.queued", text = text));
-                                    app.queued.push_back(text);
-                                } else if let Some(menu) = turn_menu(app, &text).filter(|_| !settings::opens_panel(&text)) {
+                                if let Some(menu) = turn_menu(app, &text).filter(|_| !settings::opens_panel(&text)) {
                                     app.menu = Some(menu);
+                                } else if stops_the_turn(&text) {
+                                    stop_then(app, text);
                                 } else if command_now(app, host, &text).await.is_none() {
                                     let cache = app.tabs_cache.clone();
                                     if !tui_command(app, &text, &mut || cache.clone(), mouse) {
@@ -6064,11 +6064,14 @@ async fn drive_turn(
                         KeyAction::Complete => {
                             app.complete();
                         }
-                        KeyAction::Queue(text) if text.starts_with('/') && !between_turns_only(&text) => {
-                            // An interface command runs right away; a setting waits for the turn's
-                            // next safe point.
+                        KeyAction::Queue(text) if text.starts_with('/') || text.starts_with('!') => {
+                            // Every command works during a turn: an interface command or a reading
+                            // at once, one that replaces the conversation stops the turn first, the
+                            // rest (a setting, a model to load, a `!command`) at the next safe point.
                             if let Some(menu) = turn_menu(app, &text).filter(|_| !settings::opens_panel(&text)) {
                                 app.menu = Some(menu);
+                            } else if stops_the_turn(&text) {
+                                stop_then(app, text);
                             } else if command_now(app, host, &text).await.is_none() {
                                 let cache = app.tabs_cache.clone();
                                 if !tui_command(app, &text, &mut || cache.clone(), mouse) {
@@ -6079,11 +6082,9 @@ async fn drive_turn(
                         KeyAction::Queue(text) => {
                             app.toast(po_i18n::t!("tui.toast.queued", text = text));
                             // A message goes in at the next safe point, after the tools of the
-                            // step in progress; a `!command` waits for the end of the turn.
-                            if !text.starts_with('!') {
-                                pause.store(true, std::sync::atomic::Ordering::Relaxed);
-                                waiting.store(true, std::sync::atomic::Ordering::Relaxed);
-                            }
+                            // step in progress.
+                            pause.store(true, std::sync::atomic::Ordering::Relaxed);
+                            waiting.store(true, std::sync::atomic::Ordering::Relaxed);
                             app.queued.push_back(text);
                         }
                         KeyAction::ToggleExpand => app.expanded = !app.expanded,
@@ -6111,6 +6112,10 @@ async fn drive_turn(
                 }
             }
         }
+    }
+    // A command that replaces the conversation was typed: the turn stops for it.
+    if finished.is_none() && app.stop_then.is_some() {
+        interrupted = true;
     }
     Ok((finished, interrupted))
 }
@@ -6835,12 +6840,36 @@ mod tests {
         assert_eq!(app.deferred.last().map(|(c, _)| c.as_str()), Some("/reflexion budget 2048"));
         assert!(pause.load(std::sync::atomic::Ordering::Relaxed));
 
-        // A choice that only applies between two turns waits for the turn's end.
-        app.menu = Some(Menu::new("s", vec![Item::run("load", "/serveur charger")]));
+        // Loading a model no longer waits for the turn's end: the next safe point.
+        app.menu = Some(Menu::new("s", vec![Item::run("load", "/server load")]));
         menu_choose(&mut app, Some(0));
         turn_menu_chosen(&mut app, &pause, &mut mouse);
-        assert_eq!(app.queued.back().map(String::as_str), Some("/serveur charger"));
-        assert!(!app.deferred.iter().any(|(c, _)| c.starts_with("/serveur")));
+        assert_eq!(app.deferred.last().map(|(c, _)| c.as_str()), Some("/server load"));
+        assert!(app.queued.is_empty());
+
+        // A choice that replaces the conversation stops the turn, then runs.
+        app.menu = Some(Menu::new("r", vec![Item::run("session 2", "/resume 2")]));
+        menu_choose(&mut app, Some(0));
+        turn_menu_chosen(&mut app, &pause, &mut mouse);
+        assert_eq!(app.stop_then.as_deref(), Some("/resume 2"));
+        assert!(!app.deferred.iter().any(|(c, _)| c.starts_with("/resume")));
+    }
+
+    #[test]
+    fn every_command_works_during_a_turn_only_those_replacing_the_conversation_stop_it() {
+        for command in ["/new", "/clear", "/resume 3", "/quit", "/nouveau", "/quitter"] {
+            assert!(stops_the_turn(command), "{command}");
+        }
+        for command in ["/engines", "/engines strata start", "/local", "/server load", "/compact", "/moteurs", "!git status", "/model qwen"] {
+            assert!(!stops_the_turn(command), "{command}");
+        }
+        // Two shell commands starting with the same word are both kept, in order.
+        let mut app = App::new();
+        let pause = AtomicBool::new(false);
+        defer_command(&mut app, "!git status".into(), true, &pause);
+        defer_command(&mut app, "!git log".into(), true, &pause);
+        let noted: Vec<&str> = app.deferred.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(noted, ["!git status", "!git log"]);
     }
 
     #[test]

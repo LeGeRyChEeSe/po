@@ -348,7 +348,7 @@ fun ContextSheet(state: AppState, onClose: () -> Unit) {
             Spacer(Modifier.height(14.dp))
 
             Button(
-                onClick = { onClose(); state.send(InputRec.Command("/compacter")) },
+                onClick = { onClose(); state.send(InputRec.Command("/compact")) },
                 modifier = Modifier.fillMaxWidth().height(44.dp)
             ) {
                 Text(stringResource(R.string.compact))
@@ -1451,7 +1451,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                 OutlinedButton(onClick = { onClose(); state.command("/model settings") }, Modifier.weight(1f)) { Text(stringResource(R.string.model_settings)) }
-                OutlinedButton(onClick = { onClose(); state.command("/configurer") }, Modifier.weight(1f)) { Text(stringResource(R.string.local_models)) }
+                OutlinedButton(onClick = { onClose(); state.command("/setup") }, Modifier.weight(1f)) { Text(stringResource(R.string.local_models)) }
             }
         }
     }

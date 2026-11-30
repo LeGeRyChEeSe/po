@@ -207,7 +207,7 @@ fr = "un à la fois, l'agent principal les attend"
 en = "one at a time, the main agent waits for them"
 
 [chat.start.help_hint]
-fr = "/aide pour les commandes"
+fr = "/help pour les commandes"
 en = "/help for commands"
 
 [chat.fullscreen_unavailable]
@@ -215,7 +215,7 @@ fr = "mode plein écran indisponible sur ce terminal - reprise en flux"
 en = "full-screen mode unavailable on this terminal - falling back to streaming"
 
 [chat.line.abandoned]
-fr = "(ligne abandonnée - /quitter pour sortir)"
+fr = "(ligne abandonnée - /quit pour sortir)"
 en = "(line discarded - /quit to exit)"
 
 [chat.line.work_mode]

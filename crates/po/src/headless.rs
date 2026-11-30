@@ -466,8 +466,8 @@ async fn turn(
                                 waiting.queue.push_back(text);
                                 (po_i18n::t!("tui.control.queued_prompt").to_owned(), false)
                             }
-                            // A model to load, a session to replace: only between turns.
-                            Action::Command(line) if po_tui::between_turns_only(&line) => {
+                            // A session to replace, Po to leave: once the turn is over.
+                            Action::Command(line) if po_tui::stops_the_turn(&line) => {
                                 waiting.queue.push_back(line);
                                 (po_i18n::t!("tui.control.queued_command").to_owned(), false)
                             }

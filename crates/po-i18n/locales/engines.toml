@@ -193,7 +193,7 @@ fr = "Un moteur Strata est déjà en cours d'exécution sur ce PC mais ne répon
 en = "A Strata engine is already running on this PC but not responding on the port: start cancelled to prevent duplicates."
 
 [engines.strata.engine_already_running_hint]
-fr = "Si le serveur précédent est bloqué, utilisez /moteurs strata nettoyer pour le fermer."
+fr = "Si le serveur précédent est bloqué, utilisez /engines strata clean pour le fermer."
 en = "If the previous server is stuck, use /engines strata clean to terminate it."
 
 [engines.strata.port_busy]
@@ -201,7 +201,7 @@ fr = "Le port {port} est déjà utilisé : démarrage annulé pour éviter de la
 en = "Port {port} is already in use: start cancelled to prevent launching a duplicate instance."
 
 [engines.strata.port_busy_hint]
-fr = "Vérifiez si Strata est déjà en cours de chargement ou utilisez /moteurs strata nettoyer."
+fr = "Vérifiez si Strata est déjà en cours de chargement ou utilisez /engines strata clean."
 en = "Check if Strata is already loading or use /engines strata clean."
 
 [engines.strata.cleaned]
@@ -813,7 +813,7 @@ fr = "Annuler la détection"
 en = "Cancel the detection"
 
 [setup.cancelled]
-fr = "Détection annulée : /configurer la relance quand vous voulez."
+fr = "Détection annulée : /setup la relance quand vous voulez."
 en = "Detection cancelled: /setup starts it again whenever you want."
 
 [setup.cancel_load]
@@ -865,7 +865,7 @@ fr = "aucun"
 en = "none"
 
 [setup.how]
-fr = "{cmd} ouvre le choix des modèles ; /moteurs pour le détail des moteurs"
+fr = "{cmd} ouvre le choix des modèles ; /engines pour le détail des moteurs"
 en = "{cmd} opens the choice of models; /engines for the engines in detail"
 
 [setup.unknown]
@@ -877,7 +877,7 @@ fr = "{model} est le modèle par défaut de toutes les sessions."
 en = "{model} is the default model of every session."
 
 [setup.gone]
-fr = "Le modèle par défaut {model} n'est plus sur ce PC : /configurer pour en choisir un autre."
+fr = "Le modèle par défaut {model} n'est plus sur ce PC : /setup pour en choisir un autre."
 en = "The default model {model} is no longer on this PC: /setup to choose another."
 
 [setup.no_room]
@@ -953,7 +953,7 @@ fr = "Démarrage de {model}…"
 en = "Starting {model}…"
 
 [setup.cards_tuned]
-fr = "Préréglage : {preset} · template : {template} - à changer dans /profil"
+fr = "Préréglage : {preset} · template : {template} - à changer dans /profile"
 en = "Preset: {preset} · template: {template} - changed in /profile"
 
 [setup.preset_standard]
@@ -965,7 +965,7 @@ fr = "Préréglage « {name} » ajouté à la config."
 en = "Preset “{name}” added to the config."
 
 [engines.strata.no_preset]
-fr = "Préréglage « {name} » introuvable dans {dir} : choisis-en un autre dans /profil, ou « standard »."
+fr = "Préréglage « {name} » introuvable dans {dir} : choisis-en un autre dans /profile, ou « standard »."
 en = "Preset “{name}” not found in {dir}: choose another in /profile, or “standard”."
 
 [setup.cards_template_own]
@@ -1001,5 +1001,5 @@ fr = "Profil appliqué au modèle : {model} a redémarré, et sa configuration d
 en = "Profile applied to the model: {model} started again, and its start configuration is checked."
 
 [engines.profile.not_applied]
-fr = "Le redémarrage de {model} n'a pas pu être vérifié : le profil n'est peut-être pas appliqué au modèle (voir /moteurs)."
+fr = "Le redémarrage de {model} n'a pas pu être vérifié : le profil n'est peut-être pas appliqué au modèle (voir /engines)."
 en = "The restart of {model} could not be checked: the profile may not apply to the model (see /engines)."

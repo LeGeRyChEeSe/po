@@ -19,7 +19,7 @@ use po_tui::menu::{Item, Menu};
 
 use crate::commands::Reply;
 use crate::engines_ops::Model;
-use crate::engines_ui::{Engines, Scanned, w};
+use crate::engines_ui::{Engines, Scanned};
 use crate::local_ui::LocalManager;
 
 /// Where the background search stands.
@@ -156,7 +156,7 @@ pub fn absorb(local: &mut LocalManager) {
 /// Tells the phones following the session that this screen opened by itself and waits for a
 /// choice (`true`), or that it no longer does: they open it too, once.
 pub fn offer(on: bool) {
-    po_tui::control::mirror().offer(on.then(|| w("/configurer", "/setup").to_owned()));
+    po_tui::control::mirror().offer(on.then(|| "/setup".to_owned()));
 }
 
 /// Should the screen open by itself at the start of a session? The first time, and whenever no
@@ -218,9 +218,9 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
     if !words.is_empty() {
         return None;
     }
-    let detect = format!("{cmd} {}", w("detecter", "detect"));
+    let detect = format!("{cmd} detect");
     if let Some(elapsed) = running() {
-        let items = vec![Item::run(t!("setup.cancel"), format!("{cmd} {}", w("annuler", "cancel"))).then(cmd.to_owned())];
+        let items = vec![Item::run(t!("setup.cancel"), format!("{cmd} cancel")).then(cmd.to_owned())];
         return Some(Menu::new(t!("setup.title"), items).note(format!("~ {}", t!("setup.searching", secs = elapsed.as_secs()))).live().busy(true));
     }
     let engines = &local.engines;
@@ -232,8 +232,8 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
     let prefs = LocalPrefs::load();
     let models = crate::engines_ops::all_models(local, Some(report));
     let best = recommended(local, engines);
-    let use_word = w("utiliser", "use");
-    let cards_word = w("cartes", "cards");
+    let use_word = "use";
+    let cards_word = "cards";
     let hardware = report.hardware.clone();
     let mut items = Vec::new();
     let default_name = prefs.default_model.as_deref();
@@ -286,7 +286,7 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
     let advice = crate::engines_ui::advice_for(local, report, None);
     if let Some(item) = advice.iter().find(|a| a.fit.usable() && !a.chosen_installed) {
         items.push(
-            Item::show(format!("⬇ {} · {}", item.card.name, item.quant.name), format!("{} {}", w("/moteurs", "/engines"), w("conseils", "advice")))
+            Item::show(format!("⬇ {} · {}", item.card.name, item.quant.name), "/engines advice".to_owned())
                 .detail(t!("setup.download", fit = item.fit.label())),
         );
     }
@@ -370,7 +370,7 @@ fn cards_menu(cmd: &str, name: &str, local: &LocalManager) -> Option<Menu> {
     // Measured now: the free memory is what decides.
     let hardware = Hardware::detect();
     let current = LocalPrefs::load().model(model.name()).placement.unwrap_or_default();
-    let place_word = w("placer", "place");
+    let place_word = "place";
     let mut items = vec![Item::run(t!("setup.cards_auto"), format!("{cmd} {place_word} auto {}", model.name())).detail(placement_detail(&model, local, &hardware, &Placement::default())).current(current.is_auto())];
     let options = placement_options(&model, local, &hardware);
     for option in &options {
@@ -438,7 +438,7 @@ pub async fn command(agent: &mut Agent, local: &mut LocalManager, words: &[&str]
             for line in card_lines(&Hardware::detect()) {
                 reply.dim(line);
             }
-            reply.dim(t!("setup.cards_how", cmd = w("/configurer", "/setup")));
+            reply.dim(t!("setup.cards_how", cmd = "/setup"));
         }
         _ => {
             if local.engines.report.is_none() {
@@ -451,7 +451,7 @@ pub async fn command(agent: &mut Agent, local: &mut LocalManager, words: &[&str]
             if let Some(best) = recommended(local, &local.engines) {
                 reply.field(t!("setup.recommended"), best);
             }
-            reply.dim(t!("setup.how", cmd = w("/configurer", "/setup")));
+            reply.dim(t!("setup.how", cmd = "/setup"));
         }
     }
 }

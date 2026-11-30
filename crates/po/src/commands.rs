@@ -219,6 +219,19 @@ fn help(reply: &mut Reply) {
 /// The commands that need neither the agent nor the end of the turn - a display setting, the
 /// language, the help, the remote control, the work mode through its shared handle: carried out
 /// at once, even in the middle of a turn. `None`: this one waits for the turn's next safe point.
+/// The French names commands had before they all took their English one: still understood,
+/// never offered (the help and the completion show the English names only).
+pub const FRENCH_NAMES: &[&str] = &[
+    "/catalogue", "/langue", "/parametres", "/reprendre", "/raccourci", "/verbosite", "/rigueur",
+    "/profil", "/modele", "/configurer", "/reflexion", "/raisonnement", "/contexte", "/etat",
+    "/nouveau", "/compacter", "/criteres", "/modeles", "/moteurs", "/serveur", "/outils",
+    "/memoire", "/retour", "/voix", "/controle", "/redemarrer", "/objectifs", "/cout", "/quitter",
+    "/aide", "/moteur", "/modèle", "/réflexion", "/état", "/critères", "/mémoire", "/paramètres",
+    "/délégation", "/compétences", "/dictee", "/dictée", "/telecommande", "/télécommande",
+    "/sous-agents", "/barre", "/verbosité", "/thème", "/thèmes", "/température", "/coût",
+    "/contrôle", "/redémarrer", "/autorisations", "/souris",
+];
+
 pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>) -> Option<Reply> {
     use po_i18n::t;
     let mut reply = Reply::default();
@@ -2238,17 +2251,26 @@ mod tests {
     }
 
     #[test]
-    fn the_help_mentions_every_recognized_command() {
+    fn the_help_names_every_command_in_english_in_both_languages() {
         use po_i18n::Lang;
-        let cases = [
-            (Lang::Fr, ["/statusline", "/verbosite", "/reflexion", "/temperature", "/contexte", "/etat", "/frictions", "/cache", "/nouveau", "/mcp", "/skills", "/outils", "/delegation", "/agents", "/local", "/mode", "/modele", "/cout", "/quitter", "/voix", "/criteres", "/serveur", "/moteurs"]),
-            (Lang::En, ["/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills", "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/voice", "/criteria", "/server", "/engines"]),
+        let commands = [
+            "/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills",
+            "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/voice", "/criteria", "/server", "/engines",
         ];
-        for (lang, commands) in cases {
-            let help = po_i18n::text_in("cmd.help.text", lang).unwrap();
-            for command in commands {
-                assert!(help.contains(command), "{command} missing from the help ({})", lang.code());
-            }
+        let names = |lang| po_tui::complete::commands_from_help(po_i18n::text_in("cmd.help.text", lang).unwrap());
+        let (fr, en) = (names(Lang::Fr), names(Lang::En));
+        for command in commands {
+            assert!(fr.iter().any(|(n, _)| n == command), "{command} missing from the French help");
+            assert!(en.iter().any(|(n, _)| n == command), "{command} missing from the English help");
         }
+        // The same names, described in each language.
+        let only = |list: &[(String, String)]| list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        assert_eq!(only(&fr), only(&en));
+        assert!(fr.iter().any(|(n, d)| n == "/engines" && d.contains("modèles locaux")), "{fr:?}");
+        // A French name is no longer offered, but still understood.
+        for french in FRENCH_NAMES {
+            assert!(!fr.iter().any(|(n, _)| n == french), "{french} offered");
+        }
+        assert!(FRENCH_NAMES.contains(&"/moteurs") && FRENCH_NAMES.contains(&"/quitter"));
     }
 }

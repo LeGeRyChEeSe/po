@@ -15,7 +15,6 @@ use po_i18n::t;
 use po_tui::menu::{Item, Menu};
 
 use crate::commands::Reply;
-use crate::engines_ui::w;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Role {
@@ -95,7 +94,7 @@ adversary would: logic, types, edge cases.";
 fn builtins() -> Vec<Role> {
     vec![Role {
         name: "retro-ingenieur".into(),
-        description: w(
+        description: crate::engines_ui::w(
             "Rétro-ingénierie et systèmes : binaires, protocoles, émulation de serveur, correctifs ciblés",
             "Reverse engineering and systems: binaries, protocols, server emulation, targeted patches",
         )
@@ -380,7 +379,7 @@ async fn write_draft(agent: &mut Agent, request: String, replaces: Option<String
     }
     show_draft(&role, reply);
     set_draft(Some(Draft { role, replaces }));
-    po_tui::open_menu_after(format!("{} {}", w("/profil", "/profile"), w("brouillon", "draft")));
+    po_tui::open_menu_after("/profile draft".to_owned());
 }
 
 fn show_draft(role: &Role, reply: &mut Reply) {
@@ -528,7 +527,7 @@ pub async fn command(agent: &mut Agent, workspace: &Path, words: &[&str], reply:
             if agent.role() == Some(role.name.as_str()) {
                 activate(agent, Some(&role), reply);
             } else {
-                po_tui::open_menu_after(format!("{} {} {}", w("/profil", "/profile"), w("gerer", "manage"), role.name));
+                po_tui::open_menu_after(format!("/profile manage {}", role.name));
             }
         }
         ["abandonner" | "discard"] => {
@@ -618,28 +617,28 @@ pub fn menu(cmd: &str, words: &[&str], agent: &Agent, workspace: &Path) -> Optio
     match words {
         [] => {
             let roles = list();
-            let mut items = vec![Item::run(t!("roles.base"), format!("{cmd} {}", w("aucun", "none"))).detail(t!("roles.base_detail")).current(active.is_none())];
+            let mut items = vec![Item::run(t!("roles.base"), format!("{cmd} none")).detail(t!("roles.base_detail")).current(active.is_none())];
             for role in &roles {
                 let mut detail = role.description.clone();
                 if project.as_deref() == Some(role.name.as_str()) {
                     detail = format!("{detail} · {}", t!("roles.project_mark"));
                 }
                 items.push(
-                    Item::run(&role.name, format!("{cmd} {} {}", w("utiliser", "use"), role.name))
+                    Item::run(&role.name, format!("{cmd} use {}", role.name))
                         .detail(detail)
                         .current(active.as_deref() == Some(role.name.as_str())),
                 );
             }
-            items.push(Item::fill(t!("roles.create"), format!("{cmd} {} ", w("creer", "create"))).detail(t!("roles.create_detail")));
+            items.push(Item::fill(t!("roles.create"), format!("{cmd} create ")).detail(t!("roles.create_detail")));
             if let Some(d) = draft() {
-                items.push(Item::run(t!("roles.draft_pending", name = d.role.name), format!("{cmd} {}", w("brouillon", "draft"))));
+                items.push(Item::run(t!("roles.draft_pending", name = d.role.name), format!("{cmd} draft")));
             }
             if !roles.is_empty() {
-                items.push(Item::run(t!("roles.manage"), format!("{cmd} {}", w("gerer", "manage"))));
+                items.push(Item::run(t!("roles.manage"), format!("{cmd} manage")));
             }
             if let Some((_, name, created)) = dir().and_then(|d| last_change(&d)) {
                 let what = if created { t!("roles.undo_create", name = name) } else { t!("roles.undo_change", name = name) };
-                items.push(Item::run(t!("roles.undo"), format!("{cmd} {}", w("annuler", "undo"))).detail(what).then(cmd.to_owned()));
+                items.push(Item::run(t!("roles.undo"), format!("{cmd} undo")).detail(what).then(cmd.to_owned()));
             }
             let note = match &active {
                 Some(name) => t!("roles.note_active", name = name),
@@ -650,27 +649,27 @@ pub fn menu(cmd: &str, words: &[&str], agent: &Agent, workspace: &Path) -> Optio
         ["gerer" | "gérer" | "manage"] => {
             let items = list()
                 .into_iter()
-                .map(|role| Item::run(&role.name, format!("{cmd} {} {}", w("gerer", "manage"), role.name)).detail(role.description))
+                .map(|role| Item::run(&role.name, format!("{cmd} manage {}", role.name)).detail(role.description))
                 .collect();
             Some(Menu::new(t!("roles.manage"), items).back(cmd.to_owned()))
         }
         ["gerer" | "gérer" | "manage", name] => {
             let role = load(name)?;
-            let here = format!("{cmd} {} {}", w("gerer", "manage"), role.name);
+            let here = format!("{cmd} manage {}", role.name);
             let is_project = project.as_deref() == Some(role.name.as_str());
             let mut items = vec![
-                Item::run(t!("roles.use_now"), format!("{cmd} {} {}", w("utiliser", "use"), role.name)).current(active.as_deref() == Some(role.name.as_str())),
+                Item::run(t!("roles.use_now"), format!("{cmd} use {}", role.name)).current(active.as_deref() == Some(role.name.as_str())),
                 if is_project {
-                    Item::run(t!("roles.project_unset"), format!("{cmd} {} {}", w("projet", "project"), w("aucun", "none"))).then(here.clone())
+                    Item::run(t!("roles.project_unset"), format!("{cmd} project none")).then(here.clone())
                 } else {
-                    Item::run(t!("roles.project_use"), format!("{cmd} {} {}", w("projet", "project"), role.name)).then(here.clone())
+                    Item::run(t!("roles.project_use"), format!("{cmd} project {}", role.name)).then(here.clone())
                 },
-                Item::show(t!("roles.show"), format!("{cmd} {} {}", w("voir", "show"), role.name)),
-                Item::fill(t!("roles.edit"), format!("{cmd} {} {} ", w("modifier", "edit"), role.name)).detail(t!("roles.edit_detail")),
+                Item::show(t!("roles.show"), format!("{cmd} show {}", role.name)),
+                Item::fill(t!("roles.edit"), format!("{cmd} edit {} ", role.name)).detail(t!("roles.edit_detail")),
             ];
-            items.push(Item::run(t!("roles.delete"), format!("{cmd} {} {}", w("supprimer", "delete"), role.name)).then(cmd.to_owned()));
+            items.push(Item::run(t!("roles.delete"), format!("{cmd} delete {}", role.name)).then(cmd.to_owned()));
             let note = if role.description.is_empty() { String::new() } else { role.description.clone() };
-            Some(Menu::new(role.name.clone(), items).note(note).back(format!("{cmd} {}", w("gerer", "manage"))))
+            Some(Menu::new(role.name.clone(), items).note(note).back(format!("{cmd} manage")))
         }
         ["brouillon" | "draft"] => {
             let d = draft()?;
@@ -679,9 +678,9 @@ pub fn menu(cmd: &str, words: &[&str], agent: &Agent, workspace: &Path) -> Optio
                 None => t!("roles.draft_title", name = d.role.name),
             };
             let items = vec![
-                Item::run(t!("roles.save"), format!("{cmd} {}", w("enregistrer", "save"))).key(w("e", "s").chars().next().unwrap_or('e')),
-                Item::fill(t!("roles.refine"), format!("{cmd} {} ", w("retoucher", "refine"))).detail(t!("roles.refine_detail")).key('r'),
-                Item::run(t!("roles.discard"), format!("{cmd} {}", w("abandonner", "discard"))).key('a'),
+                Item::run(t!("roles.save"), format!("{cmd} save")).key("s".chars().next().unwrap_or('e')),
+                Item::fill(t!("roles.refine"), format!("{cmd} refine ")).detail(t!("roles.refine_detail")).key('r'),
+                Item::run(t!("roles.discard"), format!("{cmd} discard")).key('a'),
             ];
             Some(Menu::new(title, items).note(d.role.description.clone()))
         }

@@ -50,17 +50,17 @@ fn session(agent: &Agent) -> Tab {
         .hint(po_i18n::t!("labs.timer_hint")),
         Row::prompt(
             format!("{} · {}", po_i18n::t!("labs.shortcut_label"), po_tui::labs::shortcut("labs").label()),
-            "/raccourci labs ",
+            "/shortcut labs ",
         )
         .hint(po_i18n::t!("labs.shortcut_hint")),
         Row::prompt(
             format!("{} · {}", po_i18n::t!("labs.pause_label"), po_tui::labs::shortcut("pause").label()),
-            "/raccourci pause ",
+            "/shortcut pause ",
         )
         .hint(po_i18n::t!("labs.shortcut_hint")),
         Row::choice(
             po_i18n::t!("common.language.label"),
-            vec![("Français".into(), "/langue fr".into()), ("English".into(), "/language en".into())],
+            vec![("Français".into(), "/language fr".into()), ("English".into(), "/language en".into())],
             usize::from(po_i18n::lang() == po_i18n::Lang::En),
         )
         .hint(po_i18n::t!("common.language.hint")),
@@ -68,21 +68,21 @@ fn session(agent: &Agent) -> Tab {
     let server = crate::engines_ops::server_setting_label(agent, t!("cmd.panel.server"));
     let server = server.as_str();
     let effort = options(&[
-        (server, "/reflexion defaut"),
-        ("none", "/reflexion none"),
-        ("low", "/reflexion low"),
-        ("medium", "/reflexion medium"),
-        ("high", "/reflexion high"),
+        (server, "/effort default"),
+        ("none", "/effort none"),
+        ("low", "/effort low"),
+        ("medium", "/effort medium"),
+        ("high", "/effort high"),
     ]);
     let current = position(&effort, s.reasoning_effort.as_deref().unwrap_or(server));
 
     let thinking_budget = options(&[
-        ("auto", "/reflexion budget auto"),
-        ("2k", "/reflexion budget 2k"),
-        ("4k", "/reflexion budget 4k"),
-        ("8k", "/reflexion budget 8k"),
-        ("16k", "/reflexion budget 16k"),
-        (t!("cmd.panel.thinking_budget.server"), "/reflexion budget off"),
+        ("auto", "/effort budget auto"),
+        ("2k", "/effort budget 2k"),
+        ("4k", "/effort budget 4k"),
+        ("8k", "/effort budget 8k"),
+        ("16k", "/effort budget 16k"),
+        (t!("cmd.panel.thinking_budget.server"), "/effort budget off"),
     ]);
     let current_budget = match s.thinking_budget {
         None => 0,
@@ -132,21 +132,21 @@ fn session(agent: &Agent) -> Tab {
         Row::choice(t!("cmd.panel.temperature"), temperature, current_t).hint(t!("cmd.panel.temperature.hint")),
         Row::choice(
             t!("cmd.panel.thinking"),
-            options(&[(t!("cmd.panel.thinking.folded"), "/raisonnement off"), (t!("cmd.panel.thinking.streamed"), "/raisonnement on")]),
+            options(&[(t!("cmd.panel.thinking.folded"), "/thinking off"), (t!("cmd.panel.thinking.streamed"), "/thinking on")]),
             usize::from(s.show_thinking),
         )
         .hint(t!("cmd.panel.thinking.hint")),
         Row::choice(t!("cmd.panel.budget"), budget, current_mode).hint(t!("cmd.panel.budget.hint")),
-        Row::prompt(t!("cmd.panel.add_criterion"), "/criteres ajouter ").hint(t!("cmd.panel.add_criterion.hint")),
+        Row::prompt(t!("cmd.panel.add_criterion"), "/criteria add ").hint(t!("cmd.panel.add_criterion.hint")),
     ];
     for (i, criterion) in s.criteria.iter().enumerate() {
         rows.push(
-            Row::run(t!("cmd.panel.criterion", n = i + 1), criterion.clone(), format!("/criteres retirer {}", i + 1))
+            Row::run(t!("cmd.panel.criterion", n = i + 1), criterion.clone(), format!("/criteria remove {}", i + 1))
                 .hint(t!("cmd.panel.criterion.hint")),
         );
     }
-    rows.push(Row::run(t!("cmd.panel.compact"), "", "/compacter").hint(t!("cmd.panel.compact.hint")));
-    rows.push(Row::run(t!("cmd.panel.new"), "", "/nouveau").hint(t!("cmd.panel.new.hint")));
+    rows.push(Row::run(t!("cmd.panel.compact"), "", "/compact").hint(t!("cmd.panel.compact.hint")));
+    rows.push(Row::run(t!("cmd.panel.new"), "", "/new").hint(t!("cmd.panel.new.hint")));
     rows.splice(0..0, featured);
     Tab { title: t!("cmd.panel.tab.session").into(), rows }
 }
@@ -194,8 +194,8 @@ fn subagents(agent: &Agent) -> Tab {
 
 fn models(agent: &Agent, engines: &str) -> Tab {
     let router = agent.router();
-    let mut choice = vec![(t!("cmd.panel.automatic").to_owned(), "/modele auto".to_owned())];
-    choice.extend(router.models().iter().map(|m| (m.id.clone(), format!("/modele {}", m.id))));
+    let mut choice = vec![(t!("cmd.panel.automatic").to_owned(), "/model auto".to_owned())];
+    choice.extend(router.models().iter().map(|m| (m.id.clone(), format!("/model {}", m.id))));
     let current = router.pinned().map(|id| position(&choice, id)).unwrap_or(0);
     let mut rows = vec![Row::choice(t!("cmd.panel.session_model"), choice, current).hint(t!("cmd.panel.session_model.hint"))];
     for model in router.models() {
@@ -210,9 +210,8 @@ fn models(agent: &Agent, engines: &str) -> Tab {
         ));
     }
     // The engines first: for a beginner, the way in to everything local.
-    let engines_cmd = if po_i18n::lang() == po_i18n::Lang::Fr { "/moteurs" } else { "/engines" };
-    rows.push(Row::open(t!("cmd.panel.engines"), engines, engines_cmd).hint(t!("cmd.panel.engines.hint")));
-    rows.push(Row::run(t!("cmd.panel.server_row"), t!("cmd.panel.server_row.value"), "/serveur").hint(t!("cmd.panel.server_row.hint")));
+        rows.push(Row::open(t!("cmd.panel.engines"), engines, "/engines").hint(t!("cmd.panel.engines.hint")));
+    rows.push(Row::run(t!("cmd.panel.server_row"), t!("cmd.panel.server_row.value"), "/server").hint(t!("cmd.panel.server_row.hint")));
     rows.push(Row::run(t!("cmd.panel.gguf"), "", "/local").hint(t!("cmd.panel.gguf.hint")));
     // The conversations parked on disk: their limits.
     let pref = |key: &str, default: u64| {
@@ -259,12 +258,12 @@ fn tools(agent: &Agent, extras: &Extras) -> Tab {
     rows.push(Row::prompt(t!("cmd.panel.mcp_add"), "/mcp ajouter ").hint(t!("cmd.panel.mcp_add.hint")));
     rows.push(Row::run(t!("cmd.panel.skills"), format!("{}", extras.skills.len()), "/skills").hint(t!("cmd.panel.skills.hint")));
     rows.push(Row::info(t!("cmd.panel.instructions"), t!("cmd.panel.instructions.value", n = extras.instructions.len())));
-    rows.push(Row::run(t!("cmd.panel.visible_tools"), format!("{}", agent.registry().names().len()), "/outils"));
+    rows.push(Row::run(t!("cmd.panel.visible_tools"), format!("{}", agent.registry().names().len()), "/tools"));
     let voice = po_tui::voice::Settings::load();
     rows.push(
         Row::choice(
             t!("cmd.panel.voice"),
-            vec![(t!("cmd.panel.disabled_f").into(), "/voix off".into()), (t!("cmd.panel.enabled_f").into(), "/voix on".into())],
+            vec![(t!("cmd.panel.disabled_f").into(), "/voice off".into()), (t!("cmd.panel.enabled_f").into(), "/voice on".into())],
             usize::from(voice.enabled),
         )
         .hint(t!("cmd.panel.voice.hint")),
@@ -272,7 +271,7 @@ fn tools(agent: &Agent, extras: &Extras) -> Tab {
     rows.push(
         Row::choice(
             t!("cmd.panel.voice_engine"),
-            vec![(t!("cmd.voice.cpu").into(), "/voix moteur cpu".into()), (t!("cmd.panel.gpu").into(), "/voix moteur gpu".into())],
+            vec![(t!("cmd.voice.cpu").into(), "/voice engine cpu".into()), (t!("cmd.panel.gpu").into(), "/voice engine gpu".into())],
             usize::from(voice.gpu.is_some()),
         )
         .hint(t!("cmd.panel.voice_engine.hint")),
@@ -281,7 +280,7 @@ fn tools(agent: &Agent, extras: &Extras) -> Tab {
     rows.push(
         Row::choice(
             t!("cmd.panel.voice_model"),
-            models.iter().map(|m| (m.to_string(), format!("/voix modele {m}"))).collect(),
+            models.iter().map(|m| (m.to_string(), format!("/voice model {m}"))).collect(),
             models.iter().position(|m| *m == voice.model).unwrap_or(0),
         )
         .hint(t!("cmd.panel.voice_model.hint")),
@@ -290,7 +289,7 @@ fn tools(agent: &Agent, extras: &Extras) -> Tab {
         Row::run(
             t!("cmd.panel.voice_install"),
             voice.missing().map(|_| t!("cmd.panel.todo")).unwrap_or(t!("cmd.panel.ready")),
-            "/voix installer",
+            "/voice install",
         )
         .hint(t!("cmd.panel.voice_install.hint")),
     );

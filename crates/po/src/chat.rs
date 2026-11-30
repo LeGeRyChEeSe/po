@@ -1279,7 +1279,7 @@ fn shortcut(
                     let origin = if model.is_local() { "local" } else { "cloud" };
                     println!("\r  {:<40} {origin}", model.id);
                 }
-                editor.prefill("/modele ");
+                editor.prefill("/model ");
             }
         }
         // Ctrl+R - give the VRAM back without leaving the session.
@@ -1807,10 +1807,10 @@ impl po_tui::Host for PoHost {
     }
 
     fn command_names(&self) -> Vec<String> {
-        [po_i18n::Lang::Fr, po_i18n::Lang::En]
+        po_tui::complete::commands_from_help(commands::help_text())
             .into_iter()
-            .filter_map(|lang| po_i18n::text_in("cmd.help.text", lang))
-            .flat_map(|help| po_tui::complete::commands_from_help(help).into_iter().map(|(name, _)| name))
+            .map(|(name, _)| name)
+            .chain(commands::FRENCH_NAMES.iter().map(|name| (*name).to_owned()))
             .collect()
     }
 
@@ -1924,7 +1924,7 @@ impl po_tui::Host for PoHost {
         let wanted = crate::setup::wanted_at_start(self.no_model);
         // Opened here by itself: the phones that follow the session open it too.
         crate::setup::offer(wanted);
-        wanted.then(|| crate::engines_ui::w("/configurer", "/setup").to_owned())
+        wanted.then(|| "/setup".to_owned())
     }
 
     async fn before_turn(&mut self, agent: &mut Agent) -> Option<po_tui::CommandOutput> {

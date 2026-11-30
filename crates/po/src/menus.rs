@@ -9,11 +9,6 @@ use po_tui::menu::{Item, Menu};
 use crate::commands::Extras;
 use crate::local_ui::LocalManager;
 
-/// The word of the interface's language: every subcommand exists in both.
-fn w(fr: &'static str, en: &'static str) -> &'static str {
-    if po_i18n::lang() == po_i18n::Lang::Fr { fr } else { en }
-}
-
 /// The menu of `line`, if it needs a choice it does not have.
 pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extras: &Extras) -> Option<Menu> {
     // What the background detection found is put in the session first: the menus show it.
@@ -56,7 +51,7 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                 vec![
                     Item::fill(t!("menu.statusline.describe"), format!("{cmd} ")).detail(t!("menu.statusline.describe_hint")),
                     Item::show(t!("menu.statusline.show"), cmd),
-                    Item::run(t!("menu.statusline.reset"), format!("{cmd} {}", w("defaut", "default"))),
+                    Item::run(t!("menu.statusline.reset"), format!("{cmd} default")),
                 ],
             )
         }),
@@ -100,7 +95,7 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
             let known = arg.is_some_and(|a| matches!(a, "defaut" | "défaut" | "default" | "auto") || a.replace(',', ".").parse::<f32>().is_ok_and(|v| (0.0..=2.0).contains(&v)));
             choose(arg, known, || {
                 let now = agent.settings.temperature;
-                let mut items = vec![Item::run(t!("menu.server_default"), format!("{cmd} {}", w("defaut", "default"))).current(now.is_none())];
+                let mut items = vec![Item::run(t!("menu.server_default"), format!("{cmd} default")).current(now.is_none())];
                 for value in [0.0f32, 0.2, 0.4, 0.6, 0.7, 0.8, 1.0] {
                     items.push(Item::run(format!("{value}"), format!("{cmd} {value}")).current(now.is_some_and(|n| (n - value).abs() < 1e-3)));
                 }
@@ -131,10 +126,10 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
             use po_router::BudgetMode;
             let now = agent.router().mode();
             let modes = [
-                (BudgetMode::MaxQuality, w("qualite", "quality")),
-                (BudgetMode::Balanced, w("equilibre", "balanced")),
-                (BudgetMode::SaveMaxTokens, w("economie", "save")),
-                (BudgetMode::Offline, w("hors-ligne", "offline")),
+                (BudgetMode::MaxQuality, "quality"),
+                (BudgetMode::Balanced, "balanced"),
+                (BudgetMode::SaveMaxTokens, "save"),
+                (BudgetMode::Offline, "offline"),
             ];
             Menu::new(t!("menu.mode"), modes.into_iter().map(|(m, word)| Item::run(m.label(), format!("{cmd} {word}")).current(m == now)).collect())
         }),
@@ -167,7 +162,7 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                 for name in &installed {
                     items.push(Item::run(name, format!("{cmd} {name}")).detail(t!("menu.model.to_start")));
                 }
-                items.push(Item::run(t!("menu.model.settings"), format!("{cmd} {}", w("reglages", "settings"))).detail(t!("menu.model.settings_detail")));
+                items.push(Item::run(t!("menu.model.settings"), format!("{cmd} settings")).detail(t!("menu.model.settings_detail")));
                 let mut menu = Menu::new(t!("menu.model"), items);
                 if let Some(typed) = arg {
                     menu = menu.note(t!("menu.unknown", value = typed));
@@ -185,8 +180,8 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                 t!("menu.server"),
                 vec![
                     Item::show(t!("menu.server.state"), cmd),
-                    Item::run(t!("menu.server.unload"), format!("{cmd} {}", w("decharger", "unload"))).detail(t!("menu.server.unload_hint")),
-                    Item::run(t!("menu.server.load"), format!("{cmd} {}", w("charger", "load"))),
+                    Item::run(t!("menu.server.unload"), format!("{cmd} unload")).detail(t!("menu.server.unload_hint")),
+                    Item::run(t!("menu.server.load"), format!("{cmd} load")),
                 ],
             )
         }),
@@ -197,7 +192,7 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                 t!("menu.skills"),
                 vec![
                     Item::show(t!("menu.skills.show"), cmd).detail(t!("menu.count", n = extras.skills.len())),
-                    Item::run(t!("menu.skills.reload"), format!("{cmd} {}", w("recharger", "reload"))),
+                    Item::run(t!("menu.skills.reload"), format!("{cmd} reload")),
                 ],
             )
         }),
@@ -209,26 +204,19 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
 /// The commands whose menu only reads the settings, prepared at the start of a turn: typed
 /// during it, they still offer their menu (the agent is busy then). In both languages.
 const DURING_A_TURN: &[&str] = &[
-    "/raisonnement", "/thinking", "/reflexion", "/réflexion", "/effort", "/reflexion budget", "/effort budget",
-    "/temperature", "/température", "/verbosite", "/verbosité", "/verbosity", "/rigueur", "/rigor", "/theme", "/thème", "/mode", "/modele", "/model", "/modèle",
-    "/delegation", "/délégation", "/langue", "/language", "/lang", "/labs", "/labs minuteur", "/labs timer",
-    "/criteres", "/critères", "/criteria", "/criteres retirer", "/criteria remove", "/raccourci", "/shortcut",
-    "/raccourci labs", "/raccourci pause", "/shortcut labs", "/shortcut pause", "/cache", "/cache limite",
-    "/cache jours", "/cache limit", "/cache days", "/statusline", "/barre", "/serveur", "/server", "/skills",
-    "/agents voir", "/agents show", "/agents modele", "/agents model", "/agents parallele", "/agents parallel",
-    "/agents retirer", "/agents remove", "/agents creer", "/agents create", "/mcp", "/mcp activer", "/mcp enable",
-    "/mcp garder", "/mcp keep", "/mcp retirer", "/mcp remove", "/voix", "/voice", "/voix moteur", "/voice engine",
-    "/voix modele", "/voice model", "/voix langue", "/voice language", "/profil", "/profile", "/profil gerer",
-    "/profile manage",
+    "/thinking", "/effort", "/effort budget", "/temperature", "/verbosity", "/rigor", "/theme", "/mode", "/model",
+    "/delegation", "/language", "/lang", "/labs", "/labs timer", "/criteria", "/criteria remove", "/shortcut",
+    "/shortcut labs", "/shortcut pause", "/cache", "/cache limit", "/cache days", "/statusline", "/server", "/skills",
+    "/agents show", "/agents model", "/agents parallel", "/agents remove", "/agents create", "/mcp", "/mcp enable",
+    "/mcp keep", "/mcp remove", "/voice", "/voice engine", "/voice model", "/voice language", "/profile",
+    "/profile manage", "/resume", "/local", "/engines", "/engines strata", "/engines llama", "/engines worker",
 ];
 
 /// The menus of [`DURING_A_TURN`] (and each subagent's model), by the line that opens them.
 pub async fn turn_menus(agent: &mut Agent, local: &mut LocalManager, extras: &Extras) -> Vec<(String, Menu)> {
     let mut lines: Vec<String> = DURING_A_TURN.iter().map(|l| (*l).to_owned()).collect();
-    lines.push("/configurer".into());
     lines.push("/setup".into());
     for key in ["", " reasoning", " temperature", " top_p", " top_k", " min_p", " repeat_penalty", " max_output", " context", " cache"] {
-        lines.push(format!("/modele reglages{key}"));
         lines.push(format!("/model settings{key}"));
     }
     // The settings, walked as menus from a phone during a turn too.
@@ -243,7 +231,6 @@ pub async fn turn_menus(agent: &mut Agent, local: &mut LocalManager, extras: &Ex
         }
     }
     for profile in agent.profiles() {
-        lines.push(format!("/agents modele {}", profile.name));
         lines.push(format!("/agents model {}", profile.name));
     }
     let mut out = Vec::new();
@@ -276,10 +263,10 @@ fn labs(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                 Item::run(t!("menu.labs.off"), format!("{cmd} off")).current(!on),
             ];
             if on {
-                items.push(Item::run(t!("menu.labs.go"), format!("{cmd} {}", w("lancer", "start"))));
+                items.push(Item::run(t!("menu.labs.go"), format!("{cmd} start")));
             }
             items.push(Item::show(t!("menu.labs.state"), cmd));
-            items.push(Item::run(t!("menu.labs.timer"), format!("{cmd} {}", w("minuteur", "timer"))).detail(timer_label(po_tui::labs::idle_minutes())));
+            items.push(Item::run(t!("menu.labs.timer"), format!("{cmd} timer")).detail(timer_label(po_tui::labs::idle_minutes())));
             items.push(Item::run(t!("menu.labs.contributions"), "/contributions"));
             Some(Menu::new("Po Labs", items))
         }
@@ -343,7 +330,7 @@ fn shortcut(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                 t!("menu.shortcut"),
                 vec![
                     Item::fill(t!("menu.shortcut.keys"), format!("{cmd} {action} ")).detail(t!("menu.shortcut.keys_hint")),
-                    Item::run(t!("menu.shortcut.default"), format!("{cmd} {action} {}", w("defaut", "default"))),
+                    Item::run(t!("menu.shortcut.default"), format!("{cmd} {action} default")),
                 ],
             )
             .note(t!("menu.shortcut.now", keys = shortcut(action).label())),
@@ -371,7 +358,7 @@ fn effort(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Option<
         Some("defaut" | "défaut" | "default" | "auto" | "none" | "low" | "medium" | "high") => None,
         typed => {
             let server = crate::engines_ops::server_setting_label(agent, t!("menu.server_default"));
-            let mut items = vec![Item::run(server, format!("{cmd} {}", w("defaut", "default"))).current(level.is_none())];
+            let mut items = vec![Item::run(server, format!("{cmd} default")).current(level.is_none())];
             for (value, label) in [("none", t!("menu.effort.none")), ("low", t!("menu.effort.low")), ("medium", t!("menu.effort.medium")), ("high", t!("menu.effort.high"))] {
                 items.push(Item::run(label, format!("{cmd} {value}")).detail(value).current(level.as_deref() == Some(value)));
             }
@@ -392,9 +379,9 @@ fn cache(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
             t!("menu.cache"),
             vec![
                 Item::show(t!("menu.cache.show"), cmd),
-                Item::run(t!("menu.cache.clear"), format!("{cmd} {}", w("vider", "clear"))).detail(t!("menu.cache.clear_hint")),
-                Item::run(t!("menu.cache.limit"), format!("{cmd} {}", w("limite", "limit"))).detail(pref("kv_quota_gb").map(|n| t!("menu.gb", n = n)).unwrap_or_default()),
-                Item::run(t!("menu.cache.days"), format!("{cmd} {}", w("jours", "days"))).detail(pref("kv_max_days").map(|n| t!("menu.days", n = n)).unwrap_or_default()),
+                Item::run(t!("menu.cache.clear"), format!("{cmd} clear")).detail(t!("menu.cache.clear_hint")),
+                Item::run(t!("menu.cache.limit"), format!("{cmd} limit")).detail(pref("kv_quota_gb").map(|n| t!("menu.gb", n = n)).unwrap_or_default()),
+                Item::run(t!("menu.cache.days"), format!("{cmd} days")).detail(pref("kv_max_days").map(|n| t!("menu.days", n = n)).unwrap_or_default()),
             ],
         )),
         Some(which @ ("limite" | "limit" | "jours" | "days")) if rest.is_empty() => {
@@ -416,22 +403,22 @@ fn criteria(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Optio
     let list = &agent.settings.criteria;
     let remove_items = |items: &mut Vec<Item>| {
         for (i, text) in list.iter().enumerate() {
-            items.push(Item::run(t!("menu.criteria.remove_one", text = text), format!("{cmd} {} {}", w("retirer", "remove"), i + 1)));
+            items.push(Item::run(t!("menu.criteria.remove_one", text = text), format!("{cmd} remove {}", i + 1)));
         }
     };
     match arg {
         None => {
-            let mut items = vec![Item::fill(t!("menu.criteria.add"), format!("{cmd} {} ", w("ajouter", "add"))).detail(t!("menu.criteria.add_hint"))];
+            let mut items = vec![Item::fill(t!("menu.criteria.add"), format!("{cmd} add ")).detail(t!("menu.criteria.add_hint"))];
             if !list.is_empty() {
                 items.push(Item::show(t!("menu.criteria.show"), cmd).detail(t!("menu.count", n = list.len())));
                 remove_items(&mut items);
-                items.push(Item::run(t!("menu.criteria.clear"), format!("{cmd} {}", w("vider", "clear"))));
+                items.push(Item::run(t!("menu.criteria.clear"), format!("{cmd} clear")));
             }
             Some(Menu::new(t!("menu.criteria"), items).note(t!("menu.criteria_note")))
         }
         Some("ajouter" | "add" | "+") if rest.is_empty() => Some(Menu::new(
             t!("menu.criteria"),
-            vec![Item::fill(t!("menu.criteria.add"), format!("{cmd} {} ", w("ajouter", "add"))).detail(t!("menu.criteria.add_hint"))],
+            vec![Item::fill(t!("menu.criteria.add"), format!("{cmd} add ")).detail(t!("menu.criteria.add_hint"))],
         )),
         Some("retirer" | "remove") if rest.first().and_then(|n| n.parse::<usize>().ok()).is_none_or(|n| n == 0 || n > list.len()) => {
             if list.is_empty() {
@@ -472,12 +459,12 @@ fn local_menu(cmd: &str, arg: Option<&str>, rest: &[&str], local: &mut LocalMana
         })
         .collect();
     items.push(Item::run(t!("menu.local.stop"), format!("{cmd} stop")));
-    items.push(Item::show(t!("menu.local.state"), format!("{cmd} {}", w("etat", "status"))));
+    items.push(Item::show(t!("menu.local.state"), format!("{cmd} status")));
     if !local.catalog.is_empty() {
-        items.push(Item::run(t!("menu.local.unload"), format!("{cmd} {}", w("decharge", "unload"))));
+        items.push(Item::run(t!("menu.local.unload"), format!("{cmd} unload")));
     }
-    items.push(Item::fill(t!("menu.local.folder"), format!("{cmd} {} ", w("dossier", "dir"))));
-    items.push(Item::fill(t!("menu.local.binary"), format!("{cmd} {} ", w("serveur", "server"))));
+    items.push(Item::fill(t!("menu.local.folder"), format!("{cmd} dir ")));
+    items.push(Item::fill(t!("menu.local.binary"), format!("{cmd} server ")));
     let menu = Menu::new(t!("menu.local"), items);
     Some(if local.catalog.is_empty() { menu.note(t!("cmd.local.none")) } else { menu })
 }
@@ -528,7 +515,7 @@ fn agents(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Option<
         Some(sub @ ("creer" | "créer" | "create" | "nouveau")) if rest.iter().all(|w| matches!(*w, "global" | "permanent" | "projet" | "project")) => Some(Menu::new(
             t!("menu.agents.create"),
             vec![
-                Item::fill(t!("menu.agents.create_project"), format!("{cmd} {sub} {} ", w("projet", "project"))).detail(t!("menu.agents.create_hint")),
+                Item::fill(t!("menu.agents.create_project"), format!("{cmd} {sub} project ")).detail(t!("menu.agents.create_hint")),
                 Item::fill(t!("menu.agents.create_global"), format!("{cmd} {sub} global ")).detail(t!("menu.agents.create_hint")),
             ],
         )),
@@ -536,13 +523,13 @@ fn agents(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Option<
             Menu::new(
                 t!("menu.agents"),
                 vec![
-                    Item::show(t!("menu.agents.list"), format!("{cmd} {}", w("liste", "list"))),
-                    Item::run(t!("menu.agents.show"), format!("{cmd} {}", w("voir", "show"))),
-                    Item::run(t!("menu.agents.model"), format!("{cmd} {}", w("modele", "model"))),
-                    Item::run(t!("menu.agents.parallel"), format!("{cmd} {}", w("parallele", "parallel"))),
-                    Item::run(t!("menu.agents.create"), format!("{cmd} {}", w("creer", "create"))),
-                    Item::run(t!("menu.agents.remove"), format!("{cmd} {}", w("retirer", "remove"))),
-                    Item::run(t!("menu.agents.reload"), format!("{cmd} {}", w("recharger", "reload"))),
+                    Item::show(t!("menu.agents.list"), format!("{cmd} list")),
+                    Item::run(t!("menu.agents.show"), format!("{cmd} show")),
+                    Item::run(t!("menu.agents.model"), format!("{cmd} model")),
+                    Item::run(t!("menu.agents.parallel"), format!("{cmd} parallel")),
+                    Item::run(t!("menu.agents.create"), format!("{cmd} create")),
+                    Item::run(t!("menu.agents.remove"), format!("{cmd} remove")),
+                    Item::run(t!("menu.agents.reload"), format!("{cmd} reload")),
                 ],
             )
             .note(t!("menu.unknown", value = other)),
@@ -557,17 +544,17 @@ fn mcp(cmd: &str, arg: Option<&str>, rest: &[&str], extras: &Extras) -> Option<M
     let names = |sub: &str, title: &str, list: &[&str]| -> Option<Menu> {
         (!list.is_empty()).then(|| Menu::new(title, list.iter().map(|n| Item::run(*n, format!("{cmd} {sub} {n}"))).collect()))
     };
-    let add = || Item::fill(t!("menu.mcp.add"), format!("{cmd} {} ", w("ajouter", "add"))).detail(t!("menu.mcp.add_hint"));
+    let add = || Item::fill(t!("menu.mcp.add"), format!("{cmd} add ")).detail(t!("menu.mcp.add_hint"));
     match arg {
         None => {
             let mut items = vec![Item::show(t!("menu.mcp.list"), cmd).detail(t!("menu.mcp.counts", on = connected.len(), off = declared.len()))];
             if !declared.is_empty() {
-                items.push(Item::run(t!("menu.mcp.enable"), format!("{cmd} {}", w("activer", "enable"))));
+                items.push(Item::run(t!("menu.mcp.enable"), format!("{cmd} enable")));
             }
             items.push(add());
             if !connected.is_empty() {
-                items.push(Item::run(t!("menu.mcp.keep"), format!("{cmd} {}", w("garder", "keep"))));
-                items.push(Item::run(t!("menu.mcp.remove"), format!("{cmd} {}", w("retirer", "remove"))));
+                items.push(Item::run(t!("menu.mcp.keep"), format!("{cmd} keep")));
+                items.push(Item::run(t!("menu.mcp.remove"), format!("{cmd} remove")));
             }
             Some(Menu::new(t!("menu.mcp"), items))
         }
@@ -591,13 +578,13 @@ async fn voice(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                         Item::run(t!("menu.voice.on"), format!("{cmd} on")).current(on),
                         Item::run(t!("menu.voice.off"), format!("{cmd} off")).current(!on),
                         Item::show(t!("menu.voice.state"), cmd),
-                        Item::run(t!("menu.voice.install"), format!("{cmd} {}", w("installer", "install"))),
-                        Item::run(t!("menu.voice.engine"), format!("{cmd} {}", w("moteur", "engine")))
+                        Item::run(t!("menu.voice.install"), format!("{cmd} install")),
+                        Item::run(t!("menu.voice.engine"), format!("{cmd} engine"))
                             .detail(settings.gpu.map_or_else(|| "CPU".to_owned(), |g| format!("GPU {g}"))),
-                        Item::run(t!("menu.voice.model"), format!("{cmd} {}", w("modele", "model"))).detail(&settings.model),
+                        Item::run(t!("menu.voice.model"), format!("{cmd} model")).detail(&settings.model),
                         Item::run(t!("menu.voice.mic"), format!("{cmd} micro")).detail(settings.microphone.clone().unwrap_or_else(|| t!("cmd.voice.automatic").to_owned())),
-                        Item::run(t!("menu.voice.language"), format!("{cmd} {}", w("langue", "language"))).detail(&settings.language),
-                        Item::fill(t!("menu.voice.test"), format!("{cmd} {} ", w("tester", "test"))).detail(t!("menu.voice.test_hint")),
+                        Item::run(t!("menu.voice.language"), format!("{cmd} language")).detail(&settings.language),
+                        Item::fill(t!("menu.voice.test"), format!("{cmd} test ")).detail(t!("menu.voice.test_hint")),
                     ],
                 ),
             )

@@ -41,7 +41,7 @@ fr = "Quand Po est libre, une proposition discrète apparaît au-dessus de la sa
 en = "When Po is free, a discreet proposal shows above the input: accept (Ctrl+Y) and Po Labs implements one request at a time in its own copy of Po, rebuilds and restarts Po. You try the change, then keep it, undo it or have it adjusted; the next request waits for your verdict. Ctrl+T pauses it."
 
 [labs.how.toggle]
-fr = "/labs on · /labs off · /labs go pour lancer · /labs minuteur <min> · /raccourci"
+fr = "/labs on · /labs off · /labs go pour lancer · /labs timer <min> · /shortcut"
 en = "/labs on · /labs off · /labs go to start · /labs timer <min> · /shortcut"
 
 [labs.requests]
@@ -135,7 +135,7 @@ fr = "Po Labs ne démarrera que sur votre accord"
 en = "Po Labs will start only when you accept"
 
 [labs.timer_state]
-fr = "minuteur Po Labs : {n} min (0 = jamais seul) - /labs minuteur <minutes>"
+fr = "minuteur Po Labs : {n} min (0 = jamais seul) - /labs timer <minutes>"
 en = "Po Labs timer: {n} min (0 = never by itself) - /labs timer <minutes>"
 
 [labs.timer_label]

@@ -78,7 +78,8 @@ impl Kind {
     }
 }
 
-/// The word of the interface's language: every subcommand exists in both.
+/// A text in the interface's language, for the few texts that are not in the locales
+/// (commands and their subcommands are in English, in both languages).
 pub(crate) fn w(fr: &'static str, en: &'static str) -> &'static str {
     if po_i18n::lang() == po_i18n::Lang::Fr { fr } else { en }
 }
@@ -571,7 +572,7 @@ fn engine_lines(kind: Kind, local: &LocalManager, engines: &Engines, agent: &Age
                 reply.item(format!("{}. {}{mark}", n + 1, entry.label()), with_profile(llama_model_detail(entry), &report.prefs, &entry.label()));
             }
             if report.llama.located.is_none() {
-                reply.warn(t!("engines.llama.missing_hint", cmd = format!("/{} llama {}", w("moteurs", "engines"), w("installer", "install"))));
+                reply.warn(t!("engines.llama.missing_hint", cmd = "/engines llama install"));
             }
         }
         Kind::Strata => {
@@ -612,7 +613,7 @@ fn overview_lines(local: &LocalManager, engines: &Engines, agent: &Agent, reply:
     }
     reply.field(t!("engines.game.label"), if report.prefs.game_mode { t!("engines.game.on") } else { t!("engines.game.off") });
     advice_lines(local, report, None, reply);
-    reply.dim(t!("engines.how", cmd = w("/moteurs", "/engines")));
+    reply.dim(t!("engines.how", cmd = "/engines"));
 }
 
 /// Puts the engines back into `local` once the work is done, whatever the path taken.
@@ -705,14 +706,14 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
             match (words.get(1), words.get(2), words.get(3..)) {
                 (Some(model), Some(reset), _) if matches!(*reset, "defaut" | "défaut" | "default") && words.len() == 3 => crate::engines_ops::reset_profile(agent, model, reply),
                 (Some(model), Some(key), Some(value)) if !value.is_empty() => crate::engines_ops::set_setting(agent, model, key, &value.join(" "), reply),
-                _ => reply.warn(t!("engines.profile.usage", cmd = format!("{} {}", w("/moteurs", "/engines"), w("reglage", "setting")))),
+                _ => reply.warn(t!("engines.profile.usage", cmd = "/engines setting")),
             }
             return;
         }
         _ => {}
     }
     let Some(kind) = first.and_then(Kind::parse) else {
-        reply.warn(t!("engines.usage", cmd = w("/moteurs", "/engines")));
+        reply.warn(t!("engines.usage", cmd = "/engines"));
         return;
     };
     let action = words.get(1).copied();
@@ -755,7 +756,7 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
             reply.accent(t!("engines.reset", engine = kind.name()));
             engine_lines(kind, local, engines, agent, reply);
         }
-        Some(other) => reply.warn(t!("engines.unknown_action", action = other, cmd = format!("{} {}", w("/moteurs", "/engines"), kind.word()))),
+        Some(other) => reply.warn(t!("engines.unknown_action", action = other, cmd = format!("/engines {}", kind.word()))),
     }
 }
 
@@ -775,7 +776,7 @@ fn save(prefs: &LocalPrefs, reply: &mut Reply) -> bool {
 async fn set_folder(kind: Kind, local: &mut LocalManager, engines: &mut Engines, raw: &str, reply: &mut Reply) {
     let dir = prefs::clean_path(raw);
     if dir.is_empty() || !std::path::Path::new(&dir).is_dir() {
-        reply.warn(t!("engines.usage.folder", cmd = format!("{} {} {}", w("/moteurs", "/engines"), kind.word(), w("dossier", "folder"))));
+        reply.warn(t!("engines.usage.folder", cmd = format!("/engines {} folder", kind.word())));
         return;
     }
     // Checked before anything is saved: a folder that does not hold the engine would only
@@ -833,7 +834,7 @@ fn executable_ok(kind: Kind, path: &std::path::Path) -> bool {
 
 async fn set_executable(kind: Kind, local: &mut LocalManager, engines: &mut Engines, raw: &str, reply: &mut Reply) {
     let path = prefs::clean_path(raw);
-    let usage = || t!("engines.usage.exe", cmd = format!("{} {} {}", w("/moteurs", "/engines"), kind.word(), "executable"), what = match kind {
+    let usage = || t!("engines.usage.exe", cmd = format!("/engines {} executable", kind.word()), what = match kind {
         Kind::Llama => t!("engines.exe.llama"),
         Kind::Strata => t!("engines.exe.strata"),
     });
@@ -862,7 +863,7 @@ async fn set_executable(kind: Kind, local: &mut LocalManager, engines: &mut Engi
 async fn add_models_dir(kind: Kind, local: &mut LocalManager, engines: &mut Engines, raw: &str, reply: &mut Reply) {
     let dir = prefs::clean_path(raw);
     if dir.is_empty() || !std::path::Path::new(&dir).is_dir() {
-        reply.warn(t!("engines.usage.models", cmd = format!("{} {} {}", w("/moteurs", "/engines"), kind.word(), w("modeles", "models"))));
+        reply.warn(t!("engines.usage.models", cmd = format!("/engines {} models", kind.word())));
         return;
     }
     let mut prefs = LocalPrefs::load();
@@ -929,7 +930,7 @@ async fn start(kind: Kind, agent: &mut Agent, local: &mut LocalManager, engines:
     match model {
         Some(model) => start_model(&model, agent, local, engines, game, reply).await,
         None if kind == Kind::Strata && engines.report.as_ref().is_some_and(|r| r.strata_install().is_none()) => reply.warn(t!("engines.strata.missing")),
-        None => reply.warn(t!("engines.start.which", cmd = format!("{} {} {}", w("/moteurs", "/engines"), kind.word(), w("demarrer", "start")))),
+        None => reply.warn(t!("engines.start.which", cmd = format!("/engines {} start", kind.word()))),
     }
 }
 
@@ -975,7 +976,7 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
         return;
     };
     let Some(config) = pick(&install.configs, raw, |c| c.model_name.clone()).cloned() else {
-        reply.warn(t!("engines.start.which", cmd = format!("{} strata {}", w("/moteurs", "/engines"), w("demarrer", "start"))));
+        reply.warn(t!("engines.start.which", cmd = "/engines strata start"));
         return;
     };
     // Already served: nothing to start, only to make sure the session knows it.
@@ -1307,7 +1308,7 @@ async fn build_menu(cmd: &str, words: &[&str], agent: &Agent, local: &mut LocalM
             let models: Vec<Item> = crate::engines_ops::all_models(local, engines.report.as_ref())
                 .into_iter()
                 .filter(|m| m.kind() == kind)
-                .map(|m| Item::run(m.name(), format!("{cmd} {} {}", w("demarrer", "start"), m.name())))
+                .map(|m| Item::run(m.name(), format!("{cmd} start {}", m.name())))
                 .collect();
             (!models.is_empty()).then(|| Menu::new(t!("engines.menu.pick_model"), models))
         }
@@ -1320,7 +1321,7 @@ async fn build_menu(cmd: &str, words: &[&str], agent: &Agent, local: &mut LocalM
                 // Several match: which one, with the arrows.
                 [_, _, ..] => Some(Menu::new(
                     t!("engines.find.several", fragment = fragment),
-                    found.iter().map(|m| Item::run(m.name(), format!("{cmd} {verb} {}{}", m.name(), if rest.last().is_some_and(|w| matches!(*w, "jeu" | "game")) { format!(" {}", w("jeu", "game")) } else { String::new() })).detail(m.kind().name())).collect(),
+                    found.iter().map(|m| Item::run(m.name(), format!("{cmd} {verb} {}{}", m.name(), if rest.last().is_some_and(|w| matches!(*w, "jeu" | "game")) { " game".to_owned() } else { String::new() })).detail(m.kind().name())).collect(),
                 )),
                 [one] if matches!(*verb, "modele" | "modèle" | "model") => {
                     let detail = model_detail(one, local, engines);
@@ -1345,7 +1346,7 @@ async fn build_menu(cmd: &str, words: &[&str], agent: &Agent, local: &mut LocalM
             (!folders.is_empty()).then(|| {
                 Menu::new(
                     t!("engines.menu.remove_folder"),
-                    folders.iter().enumerate().map(|(i, f)| Item::run(f, format!("{cmd} {} {} {}", kind.word(), w("retirer", "remove"), i + 1))).collect(),
+                    folders.iter().enumerate().map(|(i, f)| Item::run(f, format!("{cmd} {} remove {}", kind.word(), i + 1))).collect(),
                 )
             })
         }
@@ -1401,12 +1402,12 @@ fn main_menu(cmd: &str, agent: &Agent, local: &LocalManager, engines: &Engines, 
     }
     let game = report.prefs.game_mode;
     items.push(
-        Item::run(t!("engines.game.label"), format!("{cmd} {} {}", w("jeu", "game"), if game { "off" } else { "on" }))
+        Item::run(t!("engines.game.label"), format!("{cmd} game {}", if game { "off" } else { "on" }))
             .detail(if game { t!("engines.game.on") } else { t!("engines.game.off") }),
     );
-    items.push(Item::show(t!("engines.menu.advice"), format!("{cmd} {}", w("conseils", "advice"))).detail(t!("engines.menu.advice_hint")));
-    items.push(Item::show(t!("engines.menu.all"), format!("{cmd} {}", w("etat", "status"))));
-    items.push(Item::run(t!("engines.menu.detect"), format!("{cmd} {}", w("detecter", "detect"))));
+    items.push(Item::show(t!("engines.menu.advice"), format!("{cmd} advice")).detail(t!("engines.menu.advice_hint")));
+    items.push(Item::show(t!("engines.menu.all"), format!("{cmd} status")));
+    items.push(Item::run(t!("engines.menu.detect"), format!("{cmd} detect")));
     let base = hardware_line(&report.hardware);
     let note = match note {
         Some(n) => format!("{n} · {base}"),
@@ -1425,44 +1426,44 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
             found = report.llama.located.is_some();
             for (_, entry) in llama_models(local).iter() {
                 let active = local.active_model_id.as_deref() == Some(entry.label().as_str());
-                items.push(Item::run(entry.label(), format!("{cmd} {} {}", w("modele", "model"), entry.label())).detail(with_profile(llama_model_detail(entry), &report.prefs, &entry.label())).current(active));
+                items.push(Item::run(entry.label(), format!("{cmd} model {}", entry.label())).detail(with_profile(llama_model_detail(entry), &report.prefs, &entry.label())).current(active));
             }
             if local.supervisor.as_ref().is_some_and(|s| s.running().is_some()) || !outside_llama_ports(agent).is_empty() {
-                items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} {word} {}", w("arreter", "stop"))));
+                items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} {word} stop")));
             }
         }
         Kind::Strata => {
             found = report.strata.install.is_some();
             for config in report.strata_configs() {
                 let serving = report.strata_live.iter().any(|l| l.model == config.model_name);
-                items.push(Item::run(&config.model_name, format!("{cmd} {} {}", w("modele", "model"), config.model_name)).detail(with_profile(strata_model_detail(config, report), &report.prefs, &config.model_name)).current(serving));
+                items.push(Item::run(&config.model_name, format!("{cmd} model {}", config.model_name)).detail(with_profile(strata_model_detail(config, report), &report.prefs, &config.model_name)).current(serving));
             }
             if engines.strata_server.is_some() || !report.strata_live.is_empty() {
-                items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} {word} {}", w("arreter", "stop"))));
+                items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} {word} stop")));
             }
             if let Some(live) = report.strata_live.first() {
                 if live.loaded {
-                    items.push(Item::run(t!("engines.menu.unload"), w("/serveur decharger", "/server unload")).detail(t!("engines.menu.unload_hint")));
+                    items.push(Item::run(t!("engines.menu.unload"), "/server unload").detail(t!("engines.menu.unload_hint")));
                 } else {
-                    items.push(Item::run(t!("engines.menu.reload"), w("/serveur charger", "/server load")));
+                    items.push(Item::run(t!("engines.menu.reload"), "/server load"));
                 }
             }
         }
     }
-    items.push(Item::show(t!("engines.menu.advice"), format!("{cmd} {word} {}", w("conseils", "advice"))).detail(t!("engines.menu.advice_hint")));
+    items.push(Item::show(t!("engines.menu.advice"), format!("{cmd} {word} advice")).detail(t!("engines.menu.advice_hint")));
     if !found {
-        items.push(Item::show(t!("engines.menu.install"), format!("{cmd} {word} {}", w("installer", "install"))));
+        items.push(Item::show(t!("engines.menu.install"), format!("{cmd} {word} install")));
     }
-    items.push(Item::fill(t!("engines.menu.folder"), format!("{cmd} {word} {} ", w("dossier", "folder"))).detail(t!("engines.menu.folder_hint")));
+    items.push(Item::fill(t!("engines.menu.folder"), format!("{cmd} {word} folder ")).detail(t!("engines.menu.folder_hint")));
     let searched = report.prefs.engine(kind.key()).search_dirs();
     if !searched.is_empty() {
-        items.push(Item::run(t!("engines.menu.forget_folder"), format!("{cmd} {word} {}", w("oublier", "forget"))).detail(t!("menu.count", n = searched.len())));
+        items.push(Item::run(t!("engines.menu.forget_folder"), format!("{cmd} {word} forget")).detail(t!("menu.count", n = searched.len())));
     }
     items.push(Item::fill(t!("engines.menu.exe"), format!("{cmd} {word} executable ")).detail(match kind {
         Kind::Llama => t!("engines.exe.llama"),
         Kind::Strata => t!("engines.exe.strata"),
     }));
-    items.push(Item::fill(t!("engines.menu.models"), format!("{cmd} {word} {} ", w("modeles", "models"))).detail(match kind {
+    items.push(Item::fill(t!("engines.menu.models"), format!("{cmd} {word} models ")).detail(match kind {
         Kind::Llama => t!("engines.menu.models_hint_llama"),
         Kind::Strata => t!("engines.menu.models_hint_strata"),
     }));
@@ -1471,7 +1472,7 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
         Kind::Strata => report.prefs.engine(prefs::STRATA).models_dirs,
     };
     if !folders.is_empty() {
-        items.push(Item::run(t!("engines.menu.remove_folder"), format!("{cmd} {word} {}", w("retirer", "remove"))).detail(t!("menu.count", n = folders.len())));
+        items.push(Item::run(t!("engines.menu.remove_folder"), format!("{cmd} {word} remove")).detail(t!("menu.count", n = folders.len())));
     }
     if report.has_choice(kind) {
         items.push(Item::run(t!("engines.menu.auto"), format!("{cmd} {word} auto")).detail(t!("engines.menu.auto_hint")));
@@ -1481,10 +1482,10 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
         Kind::Strata => engines.strata_server.is_some() || !report.strata_live.is_empty(),
     };
     if running {
-        items.push(Item::show(t!("engines.menu.log"), format!("{cmd} {word} {}", w("journal", "log"))));
+        items.push(Item::show(t!("engines.menu.log"), format!("{cmd} {word} log")));
     }
-    items.push(Item::run(t!("engines.menu.detect"), format!("{cmd} {word} {}", w("detecter", "detect"))));
-    items.push(Item::show(t!("engines.menu.details"), format!("{cmd} {word} {}", w("etat", "status"))));
+    items.push(Item::run(t!("engines.menu.detect"), format!("{cmd} {word} detect")));
+    items.push(Item::show(t!("engines.menu.details"), format!("{cmd} {word} status")));
 
     let state = match kind {
         Kind::Llama => llama_state(local, agent),
@@ -1498,7 +1499,7 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
     choice_warnings(kind, report, &mut warnings);
     lines.extend(warnings.lines.into_iter().map(|(_, text)| text));
     lines.push(format!("{} · {state}", engine_where(kind, report)));
-    let model_word = format!(" {} ", w("modele", "model"));
+    let model_word = " model ".to_owned();
     if found && items.iter().all(|i| !matches!(&i.action, po_tui::menu::Action::Run(c) if c.contains(&model_word))) {
         lines.push(match kind {
             Kind::Llama => t!("engines.llama.no_models").to_owned(),

@@ -17,7 +17,7 @@ fr = "actif"
 en = "active"
 
 [roles.how]
-fr = "/profil ouvre le menu : choisir, créer en le décrivant, modifier, supprimer, annuler, profil du projet"
+fr = "/profile ouvre le menu : choisir, créer en le décrivant, modifier, supprimer, annuler, profil du projet"
 en = "/profile opens the menu: choose, create by describing it, change, delete, undo, project profile"
 
 [roles.note_base]
@@ -169,7 +169,7 @@ fr = "profil « {name} » supprimé"
 en = "profile \"{name}\" deleted"
 
 [roles.undo_hint]
-fr = "« Annuler la dernière modification » dans /profil le fait revenir."
+fr = "« Annuler la dernière modification » dans /profile le fait revenir."
 en = "\"Undo the last change\" in /profile brings it back."
 
 [roles.undone]

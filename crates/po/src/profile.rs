@@ -9,7 +9,6 @@ use po_local::prefs::{LocalPrefs, ModelProfile};
 use po_tui::menu::{Item, Menu};
 
 use crate::commands::Reply;
-use crate::engines_ui::w;
 
 /// The settings, in the menu's order: key, label, and whether only a model Po starts reads it.
 fn keys() -> Vec<(&'static str, &'static str, bool)> {
@@ -42,7 +41,7 @@ fn value(profile: &ModelProfile, key: &str) -> Option<String> {
         "context" => profile.context.map(|c| format!("{}k", c / 1024)),
         "cache" => profile.cache.clone(),
         "preset" => profile.preset.clone(),
-        "template" => profile.template.as_deref().map(|t| if t == "depot" { w("dépôt", "repo").to_owned() } else { t.to_owned() }),
+        "template" => profile.template.as_deref().map(|t| if t == "depot" { "repo".to_owned() } else { t.to_owned() }),
         _ => None,
     }
 }
@@ -70,7 +69,7 @@ fn choices(key: &str) -> Vec<String> {
         "max_output" => vec!["2k", "4k", "8k", "16k", "32k"],
         "context" => vec!["8k", "16k", "32k", "64k", "128k", "256k"],
         "cache" => vec!["f16", "q8_0", "q4_0", "int8", "k8v4"],
-        "template" => vec![w("dépôt", "repo")],
+        "template" => vec!["repo"],
         _ => Vec::new(),
     };
     fixed.into_iter().map(str::to_owned).collect()
@@ -293,9 +292,9 @@ pub fn menu(cmd: &str, words: &[&str], agent: &Agent) -> Option<Menu> {
             let mut items = Vec::new();
             let available = list_available_profiles(&prefs, &model);
             if !available.is_empty() {
-                items.push(Item::run(t!("profile.load_menu"), format!("{cmd} {}", w("charger", "load"))).detail(format!("{} disponibles", available.len())));
+                items.push(Item::run(t!("profile.load_menu"), format!("{cmd} load")).detail(format!("{} disponibles", available.len())));
             }
-            items.push(Item::fill(t!("profile.save_menu"), format!("{cmd} {} ", w("sauver", "save"))));
+            items.push(Item::fill(t!("profile.save_menu"), format!("{cmd} save ")));
             for (key, label, launch) in keys() {
                 if launch && !local {
                     continue;
@@ -309,10 +308,10 @@ pub fn menu(cmd: &str, words: &[&str], agent: &Agent) -> Option<Menu> {
                 items.push(item);
             }
             if local {
-                items.push(Item::run(t!("profile.key.cards"), format!("{} {} {model}", w("/configurer", "/setup"), w("cartes", "cards"))).detail(cards(&profile)));
+                items.push(Item::run(t!("profile.key.cards"), format!("/setup cards {model}")).detail(cards(&profile)));
             }
             if !profile.is_empty() {
-                items.push(Item::run(t!("engines.model.reset"), format!("{cmd} {}", w("defaut", "default"))).then(cmd.to_owned()));
+                items.push(Item::run(t!("engines.model.reset"), format!("{cmd} default")).then(cmd.to_owned()));
             }
             Some(Menu::new(t!("profile.title", model = model), items).note(t!("profile.note")))
         }
@@ -329,7 +328,7 @@ pub fn menu(cmd: &str, words: &[&str], agent: &Agent) -> Option<Menu> {
             let now = value(&profile, key);
             let back = cmd.to_owned();
             let none = if *key == "preset" { t!("setup.preset_standard") } else { t!("engines.profile.auto") };
-            let mut items = vec![Item::run(none, format!("{cmd} {key} {}", w("defaut", "default"))).current(now.is_none()).then(back.clone())];
+            let mut items = vec![Item::run(none, format!("{cmd} {key} default")).current(now.is_none()).then(back.clone())];
             for choice in choices(key) {
                 let current = now.as_deref() == Some(choice.as_str());
                 items.push(Item::run(choice.clone(), format!("{cmd} {key} {choice}")).current(current).then(back.clone()));

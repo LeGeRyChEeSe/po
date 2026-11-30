@@ -16,7 +16,7 @@ use po_provider::OpenAiProvider;
 use po_tui::menu::{Item, Menu};
 
 use crate::commands::Reply;
-use crate::engines_ui::{Engines, Kind, Report, w};
+use crate::engines_ui::{Engines, Kind, Report};
 use crate::local_ui::LocalManager;
 
 /// The port of the second card's model: the one after Strata's 8080.
@@ -452,18 +452,18 @@ pub fn reset_profile(agent: &mut Agent, model: &str, reply: &mut Reply) {
 pub fn model_menu(cmd: &str, model: &Model, detail: String) -> Menu {
     let name = model.name();
     let profile = LocalPrefs::load().model(name);
-    let start = w("demarrer", "start");
+    let start = "start";
     let mut items = vec![
         Item::run(t!("engines.model.start"), format!("{cmd} {start} {name}")).detail(detail),
-        Item::run(t!("engines.model.start_game"), format!("{cmd} {start} {name} {}", w("jeu", "game"))).detail(t!("engines.game.short")),
+        Item::run(t!("engines.model.start_game"), format!("{cmd} {start} {name} game")).detail(t!("engines.game.short")),
         Item::show(t!("engines.model.info"), format!("{cmd} info {name}")),
     ];
     for (key, label) in keys() {
         let value = current_value(&profile, key).unwrap_or_else(|| t!("engines.profile.auto").to_owned());
-        items.push(Item::run(format!("{} : {label}", t!("engines.model.setting")), format!("{cmd} {} {name} {key}", w("reglage", "setting"))).detail(value));
+        items.push(Item::run(format!("{} : {label}", t!("engines.model.setting")), format!("{cmd} setting {name} {key}")).detail(value));
     }
     if !profile.is_empty() {
-        items.push(Item::run(t!("engines.model.reset"), format!("{cmd} {} {name} {}", w("reglage", "setting"), w("defaut", "default"))));
+        items.push(Item::run(t!("engines.model.reset"), format!("{cmd} setting {name} default")));
     }
     let summary = profile_summary(&profile);
     Menu::new(name, items).note(if summary.is_empty() { t!("engines.profile.none").to_owned() } else { t!("engines.profile.note", summary = summary) })
@@ -474,8 +474,8 @@ pub fn setting_menu(cmd: &str, model: &Model, key: &str) -> Option<Menu> {
     let name = model.name();
     let (key, label) = keys().into_iter().find(|(k, label)| *k == key || label.eq_ignore_ascii_case(key))?;
     let current = current_value(&LocalPrefs::load().model(name), key);
-    let set = w("reglage", "setting");
-    let mut items = vec![Item::run(t!("engines.profile.auto"), format!("{cmd} {set} {name} {key} {}", w("defaut", "default"))).current(current.is_none())];
+    let set = "setting";
+    let mut items = vec![Item::run(t!("engines.profile.auto"), format!("{cmd} {set} {name} {key} default")).current(current.is_none())];
     for (label, value) in choices(key, model.kind()) {
         let here = current.as_deref() == Some(value.as_str());
         items.push(Item::run(label, format!("{cmd} {set} {name} {key} {value}")).current(here));
@@ -602,7 +602,7 @@ pub async fn start_worker(agent: &mut Agent, local: &mut LocalManager, engines: 
     engines.worker = Some(supervisor);
     engines.worker_model = Some(id.clone());
     reply.accent(t!("engines.worker.started", model = label, gpu = gpu.name, port = port, summary = entry.plan.summary()));
-    reply.dim(t!("engines.worker.use", cmd = format!("{} {} <agent> {id}", w("/agents", "/agents"), w("modele", "model"))));
+    reply.dim(t!("engines.worker.use", cmd = format!("/agents model <agent> {id}")));
 }
 
 pub async fn stop_worker(agent: &mut Agent, engines: &mut Engines) -> bool {
@@ -630,7 +630,7 @@ pub fn worker_advice(local: &LocalManager, reply: &mut Reply) {
     let best = worker_candidates(local, &gpu).into_iter().next();
     let model = best.map(|(_, e)| e.label()).unwrap_or_else(|| t!("engines.worker.small_model").to_owned());
     reply.item(t!("engines.worker.advice_name"), t!("engines.worker.advice", gpu = gpu.name, model = model));
-    reply.dim(format!("  {}", t!("engines.worker.advice_how", cmd = format!("{} worker", w("/moteurs", "/engines")))));
+    reply.dim(format!("  {}", t!("engines.worker.advice_how", cmd = "/engines worker")));
 }
 
 /// The worker's menu.
@@ -639,7 +639,7 @@ pub fn worker_menu(cmd: &str, local: &LocalManager, engines: &Engines) -> Menu {
     let Some((gpu, _)) = worker_gpu(&local.hardware, &prefs) else {
         return Menu::new(t!("engines.worker.title"), Vec::new()).note(t!("engines.worker.one_card"));
     };
-    let start = w("demarrer", "start");
+    let start = "start";
     let mut items: Vec<Item> = worker_candidates(local, &gpu)
         .into_iter()
         .take(8)
@@ -649,8 +649,8 @@ pub fn worker_menu(cmd: &str, local: &LocalManager, engines: &Engines) -> Menu {
         })
         .collect();
     if engines.worker.as_ref().is_some_and(|s| s.running().is_some()) {
-        items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} worker {}", w("arreter", "stop"))));
-        items.push(Item::show(t!("engines.menu.log"), format!("{cmd} {} worker", w("journal", "log"))));
+        items.push(Item::run(t!("engines.menu.stop"), format!("{cmd} worker stop")));
+        items.push(Item::show(t!("engines.menu.log"), format!("{cmd} log worker")));
     }
     let note = t!("engines.worker.note", gpu = gpu.name, free = format!("{:.1}", gpu.vram_free_mib as f64 / 1024.0), state = worker_state(engines));
     Menu::new(t!("engines.worker.title"), items).note(note)

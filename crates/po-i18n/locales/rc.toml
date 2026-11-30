@@ -13,11 +13,11 @@ fr = "non connecté"
 en = "not connected"
 
 [rc.connect_hint]
-fr = "/rc connecter, puis connectez-vous avec le même compte dans l'app Po du téléphone : c'est l'appairage."
+fr = "/rc connect, puis connectez-vous avec le même compte dans l'app Po du téléphone : c'est l'appairage."
 en = "/rc login, then sign in with the same account in the Po app on your phone: that is the pairing."
 
 [rc.needs_gist]
-fr = "Cette connexion ne donne pas accès aux gists, dont le contrôle à distance a besoin : /rc changer pour la refaire."
+fr = "Cette connexion ne donne pas accès aux gists, dont le contrôle à distance a besoin : /rc switch pour la refaire."
 en = "This connection has no access to gists, which remote control needs: /rc switch to make it again."
 
 [rc.account_error]
@@ -33,7 +33,7 @@ fr = "Nom du PC"
 en = "PC name"
 
 [rc.name_hint]
-fr = "/rc nom <nom> pour le changer : c'est ce que le téléphone affiche."
+fr = "/rc name <nom> pour le changer : c'est ce que le téléphone affiche."
 en = "/rc name <name> to change it: it is what the phone shows."
 
 [rc.renamed]
@@ -45,7 +45,7 @@ fr = "Déjà connecté à GitHub en tant que {login}."
 en = "Already connected to GitHub as {login}."
 
 [rc.switch_hint]
-fr = "/rc changer pour utiliser un autre compte."
+fr = "/rc switch pour utiliser un autre compte."
 en = "/rc switch to use another account."
 
 [rc.switch.other_account]
@@ -89,11 +89,11 @@ fr = "{id} · vu {ago}"
 en = "{id} · seen {ago}"
 
 [rc.devices_need_service]
-fr = "Le service n'est pas lancé : /rc demarrer."
+fr = "Le service n'est pas lancé : /rc start."
 en = "The service is not running: /rc start."
 
 [rc.revoke_hint]
-fr = "/rc revoquer <nom ou identifiant> :"
+fr = "/rc revoke <nom ou identifiant> :"
 en = "/rc revoke <name or id>:"
 
 [rc.revoked]
@@ -461,7 +461,7 @@ fr = "Service : arrêté"
 en = "Service: stopped"
 
 [service.status.signed_out]
-fr = "En attente d'une connexion GitHub (/rc connecter)"
+fr = "En attente d'une connexion GitHub (/rc connect)"
 en = "Waiting for a GitHub connection (/rc login)"
 
 [service.status.account]
@@ -549,7 +549,7 @@ fr = "Le fichier reçu est illisible."
 en = "The file received cannot be read."
 
 [service.voice_missing]
-fr = "La dictée n'est pas installée sur le PC ({what}) : tapez /voix installer dans Po."
+fr = "La dictée n'est pas installée sur le PC ({what}) : tapez /voice install dans Po."
 en = "Dictation is not installed on the PC ({what}): type /voice install in Po."
 
 [service.voice_too_long]
