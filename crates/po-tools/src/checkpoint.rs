@@ -20,30 +20,66 @@ struct Turn {
     skipped: Vec<PathBuf>,
 }
 
-static TURNS: std::sync::Mutex<Vec<Turn>> = std::sync::Mutex::new(Vec::new());
+/// The turns kept, the most recent last. One for the whole process (see the functions below);
+/// a test makes its own, out of reach of the other tests' writes.
+#[derive(Debug, Default)]
+pub struct Checkpoints {
+    turns: Vec<Turn>,
+}
+
+static TURNS: std::sync::Mutex<Checkpoints> =
+    std::sync::Mutex::new(Checkpoints { turns: Vec::new() });
+
+fn global() -> std::sync::MutexGuard<'static, Checkpoints> {
+    TURNS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// A turn begins, the conversation holding `messages` messages.
 pub fn begin_turn(messages: usize) {
-    let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-    turns.push(Turn { messages, ..Turn::default() });
-    let excess = turns.len().saturating_sub(KEEP_TURNS);
-    turns.drain(..excess);
+    global().begin_turn(messages);
 }
 
 /// `path` is about to change: its content now is kept, if it is the first change this turn.
 pub fn remember(path: &Path) {
-    let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(turn) = turns.last_mut() else { return };
-    if turn.files.iter().any(|(p, _)| p == path) || turn.skipped.iter().any(|p| p == path) {
-        return;
+    global().remember(path);
+}
+
+/// Undoes the last `n` turns: their files as they were before the first of them. `None` when
+/// no turn is kept.
+pub fn rewind(n: usize) -> Option<Rewound> {
+    global().rewind(n)
+}
+
+/// How many turns can be undone.
+pub fn turns_kept() -> usize {
+    global().turns.len()
+}
+
+impl Checkpoints {
+    pub fn begin_turn(&mut self, messages: usize) {
+        self.turns.push(Turn {
+            messages,
+            ..Turn::default()
+        });
+        let excess = self.turns.len().saturating_sub(KEEP_TURNS);
+        self.turns.drain(..excess);
     }
-    match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > MAX_FILE => turn.skipped.push(path.to_path_buf()),
-        Ok(_) => match std::fs::read(path) {
-            Ok(bytes) => turn.files.push((path.to_path_buf(), Some(bytes))),
-            Err(_) => turn.skipped.push(path.to_path_buf()),
-        },
-        Err(_) => turn.files.push((path.to_path_buf(), None)),
+
+    pub fn remember(&mut self, path: &Path) {
+        let Some(turn) = self.turns.last_mut() else {
+            return;
+        };
+        if turn.files.iter().any(|(p, _)| p == path) || turn.skipped.iter().any(|p| p == path) {
+            return;
+        }
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.len() > MAX_FILE => turn.skipped.push(path.to_path_buf()),
+            Ok(_) => match std::fs::read(path) {
+                Ok(bytes) => turn.files.push((path.to_path_buf(), Some(bytes))),
+                Err(_) => turn.skipped.push(path.to_path_buf()),
+            },
+            Err(_) => turn.files.push((path.to_path_buf(), None)),
+        }
     }
 }
 
@@ -61,45 +97,44 @@ pub struct Rewound {
     pub failed: Vec<PathBuf>,
 }
 
-/// Undoes the last `n` turns: their files as they were before the first of them. `None` when
-/// no turn is kept.
-pub fn rewind(n: usize) -> Option<Rewound> {
-    let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-    if turns.is_empty() {
-        return None;
-    }
-    let n = n.clamp(1, turns.len());
-    let from = turns.len() - n;
-    let undone: Vec<Turn> = turns.drain(from..).collect();
-    let mut out = Rewound { turns: n, messages: undone.first().map_or(0, |t| t.messages), ..Rewound::default() };
-    // From the latest turn back to the oldest: what each file was before the oldest turn wins.
-    let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-    for turn in undone.iter().rev() {
-        for (path, content) in &turn.files {
-            before.retain(|(p, _)| p != path);
-            before.push((path.clone(), content.clone()));
+impl Checkpoints {
+    pub fn rewind(&mut self, n: usize) -> Option<Rewound> {
+        let turns = &mut self.turns;
+        if turns.is_empty() {
+            return None;
         }
-        out.failed.extend(turn.skipped.iter().cloned());
-    }
-    for (path, content) in before {
-        match content {
-            Some(bytes) => match std::fs::write(&path, bytes) {
-                Ok(()) => out.restored.push(path),
-                Err(_) => out.failed.push(path),
-            },
-            None => match std::fs::remove_file(&path) {
-                Ok(()) => out.removed.push(path),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => out.failed.push(path),
-            },
+        let n = n.clamp(1, turns.len());
+        let from = turns.len() - n;
+        let undone: Vec<Turn> = turns.drain(from..).collect();
+        let mut out = Rewound {
+            turns: n,
+            messages: undone.first().map_or(0, |t| t.messages),
+            ..Rewound::default()
+        };
+        // From the latest turn back to the oldest: what each file was before the oldest turn wins.
+        let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+        for turn in undone.iter().rev() {
+            for (path, content) in &turn.files {
+                before.retain(|(p, _)| p != path);
+                before.push((path.clone(), content.clone()));
+            }
+            out.failed.extend(turn.skipped.iter().cloned());
         }
+        for (path, content) in before {
+            match content {
+                Some(bytes) => match std::fs::write(&path, bytes) {
+                    Ok(()) => out.restored.push(path),
+                    Err(_) => out.failed.push(path),
+                },
+                None => match std::fs::remove_file(&path) {
+                    Ok(()) => out.removed.push(path),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => out.failed.push(path),
+                },
+            }
+        }
+        Some(out)
     }
-    Some(out)
-}
-
-/// How many turns can be undone.
-pub fn turns_kept() -> usize {
-    TURNS.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
 #[cfg(test)]
@@ -108,33 +143,37 @@ mod tests {
 
     #[test]
     fn undoing_turns_puts_files_back_as_they_were_and_says_where_the_conversation_stood() {
-        TURNS.lock().unwrap().clear();
+        let mut c = Checkpoints::default();
         let dir = tempfile::tempdir().unwrap();
         let kept = dir.path().join("main.rs");
         let created = dir.path().join("new.rs");
         std::fs::write(&kept, "v1").unwrap();
 
-        begin_turn(4);
-        remember(&kept);
+        c.begin_turn(4);
+        c.remember(&kept);
         std::fs::write(&kept, "v2").unwrap();
-        remember(&kept);
+        c.remember(&kept);
         std::fs::write(&kept, "v3").unwrap();
 
-        begin_turn(9);
-        remember(&kept);
+        c.begin_turn(9);
+        c.remember(&kept);
         std::fs::write(&kept, "v4").unwrap();
-        remember(&created);
+        c.remember(&created);
         std::fs::write(&created, "new").unwrap();
-        assert_eq!(turns_kept(), 2);
+        assert_eq!(c.turns.len(), 2);
 
-        let one = rewind(1).unwrap();
+        let one = c.rewind(1).unwrap();
         assert_eq!((one.turns, one.messages), (1, 9));
-        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "v3", "back to before the last turn");
+        assert_eq!(
+            std::fs::read_to_string(&kept).unwrap(),
+            "v3",
+            "back to before the last turn"
+        );
         assert!(!created.exists(), "a file the turn created goes");
 
-        let other = rewind(5).unwrap();
+        let other = c.rewind(5).unwrap();
         assert_eq!((other.turns, other.messages), (1, 4), "only what is kept");
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "v1");
-        assert!(rewind(1).is_none());
+        assert!(c.rewind(1).is_none());
     }
 }
