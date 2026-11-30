@@ -311,6 +311,7 @@ impl Inner {
         let alert = match event {
             Event::Approval { tool, summary, .. } => Alert::Approval { tool: tool.clone(), summary: summary.clone() },
             Event::Question { question, .. } => Alert::Question { question: question.clone() },
+            Event::Heads { title, text, .. } => Alert::Heads { title: title.clone(), text: text.clone() },
             Event::TurnEnded { error, .. } => Alert::TurnEnded {
                 title: before.status.title.clone().unwrap_or_default(),
                 error: error.clone(),

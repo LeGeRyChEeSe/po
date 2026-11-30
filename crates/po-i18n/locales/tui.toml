@@ -1297,3 +1297,23 @@ en = "{label} stopped"
 [tui.approval.background]
 fr = "En arrière-plan, détaché de Po : la commande continuera après le tour et la session (↓ pour la suivre ou l'arrêter)."
 en = "In the background, detached from Po: the command keeps running after the turn and the session (↓ to follow or stop it)."
+
+[tui.hold.started]
+fr = "⏸ Pause du moteur local : {reason}. Strata est arrêté le temps de ce travail et reviendra tout seul (F4 pour reprendre la main)."
+en = "⏸ Local engine paused: {reason}. Strata is stopped while this work runs and comes back by itself (F4 to take the hand back)."
+
+[tui.hold.ended]
+fr = "▶ Pause du moteur terminée au bout de {minutes} min : Strata est revenu."
+en = "▶ Engine pause over after {minutes} min: Strata is back."
+
+[tui.jobs.started]
+fr = "▶ Script lancé en arrière-plan : {label} ({id}) - ↓ pour le suivre."
+en = "▶ Job started in the background: {label} ({id}) - ↓ to follow it."
+
+[tui.jobs.ended_heads]
+fr = "■ Script {state} : {label}."
+en = "■ Job {state}: {label}."
+
+[tui.labs.engine_held]
+fr = "Po Labs ne peut pas démarrer : le moteur local est en pause ({reason}). Il pourra se lancer dès le retour de Strata."
+en = "Po Labs cannot start: the local engine is paused ({reason}). It may start once Strata is back."

@@ -780,6 +780,7 @@ class AppState(private val app: PoApp) : Listener {
             is Alert.Approval -> app.getString(R.string.alert_approval) to "${alert.tool} - ${alert.summary}"
             is Alert.Question -> app.getString(R.string.alert_question) to alert.question
             is Alert.TurnEnded -> (alert.title.ifBlank { app.getString(R.string.alert_turn_ended) }) to (alert.error ?: alert.last)
+            is Alert.Heads -> alert.title to alert.text
         }
         val intent = Intent(app, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK

@@ -267,6 +267,10 @@ pub struct App {
     pub model_hold: Option<ModelHold>,
     /// A touch or the phone asked for the hand back: done by the loop, which has the host.
     pub take_back_wanted: bool,
+    /// When the pause and the jobs were last looked at (every two seconds), and the jobs as they
+    /// stood then (id, still running): a start or an end is told once.
+    pub watch_at: std::time::Instant,
+    pub jobs_known: Option<Vec<(String, bool)>>,
     /// No job ran at the last look: the status needs no refresh for them (one last one goes
     /// out when the last job ends).
     pub jobs_quiet: bool,
@@ -615,6 +619,8 @@ impl App {
             labs_failed: None,
             model_hold: None,
             take_back_wanted: false,
+            watch_at: std::time::Instant::now(),
+            jobs_known: None,
             jobs_quiet: true,
             restart_noted: false,
             labs_save: false,
@@ -1328,14 +1334,20 @@ impl App {
                     .push(Line::new(LineKind::Error, po_i18n::t!("tui.model.disabled", model = model, reason = reason)));
             }
             AgentEvent::Notice(text) => self.note(text),
-            AgentEvent::ModelHeld { model, reason } => {
-                self.note(po_i18n::t!("agent.notice.model_held", model = model, reason = reason));
-                self.model_hold = Some(ModelHold { reason, since: std::time::Instant::now(), take_back: None });
+            // The pause is followed by itself (see `watch_engine_and_jobs`); the turn adds that it
+            // waits, and the return when it saw it first.
+            // The banner says it, the line above the input too: no note, or the pause read twice
+            // (reported).
+            AgentEvent::ModelHeld { reason, .. } => {
+                if self.model_hold.is_none() {
+                    self.model_hold = Some(ModelHold { reason, since: std::time::Instant::now(), take_back: None });
+                }
                 publish_status(self);
             }
             AgentEvent::ModelBack { model, minutes } => {
-                self.note(po_i18n::t!("agent.notice.model_back", model = model, minutes = minutes));
-                self.model_hold = None;
+                if self.model_hold.take().is_some() {
+                    heads(self, po_i18n::t!("agent.notice.model_back", model = model, minutes = minutes));
+                }
                 publish_status(self);
             }
             AgentEvent::Context { used, window, breakdown } => {
@@ -1742,6 +1754,12 @@ pub trait Host {
     /// End of a turn: the host saves the conversation, so an abrupt stop does not lose it.
     fn after_turn(&mut self, _agent: &Agent) {}
 
+    /// The pause a script put on the local engine, if one is in force: its reason, how many
+    /// seconds ago it began, and whether the hand back was asked.
+    fn engine_hold(&self) -> Option<(String, u64, bool)> {
+        None
+    }
+
     /// During a pause a script put on the local engine (`po hold`), the user wants the hand
     /// back: the script is asked to stop its work and give the engine back. What to tell them.
     fn take_back(&mut self) -> String {
@@ -2055,6 +2073,8 @@ impl App {
             || self.labs_front
             || self.labs_activity.is_some()
             || self.status.busy
+            // The engine paused by a script: nothing to propose, nothing to start by itself.
+            || self.model_hold.is_some()
             || self.labs_revising
             || self.labs_elsewhere.is_some()
         {
@@ -2119,6 +2139,61 @@ fn take_back<H: Host + ?Sized>(app: &mut App, host: &mut H) {
     publish_status(app);
 }
 
+/// Every two seconds, what happens beside the turn: a pause a script put on the local engine,
+/// and the jobs running in the background. A start or an end is said once in the conversation
+/// and sent to the phone as a notification; the pause line stays while the pause does, whether a
+/// turn waits for the engine or not (a generation started by a script used to go unseen).
+fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
+    if app.watch_at.elapsed() < Duration::from_secs(2) {
+        return;
+    }
+    app.watch_at = std::time::Instant::now();
+    let mut changed = false;
+    match (host.engine_hold(), app.model_hold.is_some()) {
+        (Some((reason, secs, take_back)), false) => {
+            let since = std::time::Instant::now().checked_sub(Duration::from_secs(secs)).unwrap_or_else(std::time::Instant::now);
+            notify(&po_i18n::t!("tui.hold.started", reason = reason));
+            app.model_hold = Some(ModelHold { reason, since, take_back: take_back.then(std::time::Instant::now) });
+            changed = true;
+        }
+        (None, true) => {
+            let minutes = app.model_hold.take().map_or(0, |h| h.since.elapsed().as_secs().div_ceil(60));
+            heads(app, po_i18n::t!("tui.hold.ended", minutes = minutes));
+            changed = true;
+        }
+        _ => {}
+    }
+    let now: Vec<(String, bool, String, String)> = po_tools::jobs::list()
+        .into_iter()
+        .map(|(job, state)| (job.id.clone(), state.running(), job.label.clone(), job_state_label(state)))
+        .collect();
+    if let Some(known) = app.jobs_known.take() {
+        for (id, running, label, state) in &now {
+            match known.iter().find(|(k, _)| k == id) {
+                None if *running => heads(app, po_i18n::t!("tui.jobs.started", label = label, id = id)),
+                Some((_, true)) if !running => heads(app, po_i18n::t!("tui.jobs.ended_heads", label = label, state = state)),
+                _ => continue,
+            }
+            changed = true;
+        }
+    }
+    app.jobs_known = Some(now.into_iter().map(|(id, running, ..)| (id, running)).collect());
+    if changed {
+        publish_status(app);
+    }
+}
+
+/// Said in the conversation and sent to the phone as a notification.
+fn heads(app: &mut App, text: String) {
+    app.note(text.clone());
+    control::mirror().push(po_wire::Event::Heads { title: "Po".to_owned(), text, log: true });
+}
+
+/// A notification on the phone only: the screen already shows it (the pause's banner and line).
+fn notify(text: &str) {
+    control::mirror().push(po_wire::Event::Heads { title: "Po".to_owned(), text: text.to_owned(), log: false });
+}
+
 /// How a job stands, in the user's words.
 fn job_state_label(state: po_tools::jobs::State) -> String {
     match state {
@@ -2132,7 +2207,7 @@ fn job_state_label(state: po_tools::jobs::State) -> String {
 
 /// The jobs running detached, the running ones first: each opens its own menu.
 fn jobs_menu() -> menu::Menu {
-    let jobs = po_tools::jobs::list();
+    let jobs: Vec<_> = po_tools::jobs::list().into_iter().filter(|(_, state)| state.running()).collect();
     let items: Vec<menu::Item> = jobs
         .iter()
         .map(|(job, state)| {
@@ -2161,7 +2236,7 @@ $ {}
 
 /// ↓ in an empty input: the jobs, as Claude Code shows its shells - nothing when there is none.
 fn open_jobs(app: &mut App) {
-    if po_tools::jobs::list().is_empty() {
+    if po_tools::jobs::running() == 0 {
         app.toast(po_i18n::t!("tui.jobs.none"));
     } else {
         app.menu = Some(jobs_menu());
@@ -3847,8 +3922,10 @@ fn jobs_state() -> Vec<po_wire::JobRec> {
 }
 
 fn read_jobs() -> Vec<po_wire::JobRec> {
+    // The running ones only: an ended job is told once, then leaves the list (asked).
     po_tools::jobs::list()
         .into_iter()
+        .filter(|(_, state)| state.running())
         .take(12)
         .map(|(job, state)| po_wire::JobRec {
             id: job.id.clone(),
@@ -4585,6 +4662,13 @@ async fn event_loop(
                 backend.draw(&app, terminal)?;
                 continue;
             }
+            // The local engine is paused by a script: Po Labs would only wait for it. Not started
+            // now, by hand or by itself; it may be again once the engine is back.
+            if let Some(hold) = app.model_hold.as_ref().filter(|_| labs_run.is_none()) {
+                app.toast(po_i18n::t!("tui.labs.engine_held", reason = hold.reason));
+                backend.draw(&app, terminal)?;
+                continue;
+            }
             let mut force = false;
             if let Some(other) = app.labs_elsewhere.clone().filter(|_| labs_run.is_none()) {
                 let again = app.labs_takeover_at.take().is_some_and(|at| at.elapsed() < Duration::from_secs(5));
@@ -4934,6 +5018,7 @@ async fn event_loop(
                 if follow_local_model(&mut app, agent) {
                     backend.draw(&app, terminal)?;
                 }
+                watch_engine_and_jobs(&mut app, host);
                 // A job running in the background: the phone sees its last lines move, and its
                 // end, without waiting for something else to happen in the session.
                 if jobs_seen.elapsed() >= Duration::from_secs(5) {
@@ -5514,11 +5599,8 @@ async fn run_turn(
 
     app.last_interrupted = interrupted;
     stop_running_tools(app);
-    // No turn waits for the engine any more: the pause line goes (the next call says it again).
-    let held = app.model_hold.take().is_some();
-    if held {
-        publish_status(app);
-    }
+    // The pause line stays while the pause does: it is followed by itself, turn or not.
+    let held = app.model_hold.is_some();
     if interrupted {
         // Background subagents stop with the agent; those of the turn keep what they did. Not
         // during a pause a script put on the engine: what runs in the background may be that
@@ -5652,6 +5734,7 @@ async fn drive_turn(
                 app.frame = app.frame.wrapping_add(1);
                 app.expire_press();
                 watchdog::beat();
+                watch_engine_and_jobs(app, host);
                 publish_status(app);
                 app.labs_notebook();
                 // A long turn of Po Labs keeps its lease: otherwise another session would see it
@@ -6841,6 +6924,22 @@ mod tests {
         assert!(!hold.may_force(), "the script has its minute");
         hold.take_back = std::time::Instant::now().checked_sub(TAKE_BACK_PATIENCE);
         assert!(hold.may_force());
+    }
+
+    /// The engine paused by a script: Po Labs proposes nothing and starts nothing by itself,
+    /// however long the session rests; back once the engine is.
+    #[test]
+    fn po_labs_waits_for_the_engine_a_script_paused() {
+        let mut app = App::new();
+        app.labs = true;
+        let mut book = labs::Notebook::default();
+        book.add("Show videos inline", "improvement", false);
+        app.labs_book = book;
+        assert_eq!(app.labs_proposal(), Some(LabsAsk::Requests(1)));
+        app.model_hold = Some(ModelHold { reason: "video".into(), since: std::time::Instant::now(), take_back: None });
+        assert_eq!(app.labs_proposal(), None, "nothing proposed during the pause");
+        app.model_hold = None;
+        assert_eq!(app.labs_proposal(), Some(LabsAsk::Requests(1)));
     }
 
     /// The Po Labs notebook in the big card scrolls with the wheel, within what it holds.

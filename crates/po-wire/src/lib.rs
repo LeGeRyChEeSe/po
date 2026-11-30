@@ -67,6 +67,17 @@ pub enum Event {
     Asked { question: String, answer: String },
     Delegated { agent: String, model: String, task: String, background: bool },
     Notice { text: String },
+    /// Something the user should hear of even away from the screen (the local engine paused by a
+    /// script, a job started in the background): a note in the conversation, a notification on
+    /// the phone.
+    Heads {
+        title: String,
+        text: String,
+        /// Also a note in the conversation; `false` when something else on screen already shows
+        /// it (the pause's banner): a notification only.
+        #[serde(default = "yes")]
+        log: bool,
+    },
     Error { text: String },
     /// A tool waits for the user's go-ahead; answerable from any end.
     Approval { id: u64, tool: String, summary: String },
@@ -411,6 +422,10 @@ pub struct LabsContribution {
 
 fn default_parallel_limit() -> u32 {
     1
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// One task goal and its last known state, for display.
@@ -799,6 +814,8 @@ impl Conversation {
                 background: *background,
             }),
             Event::Notice { text } => self.push(Item::Notice { text: text.clone(), warn: false }),
+            Event::Heads { text, log: true, .. } => self.push(Item::Notice { text: text.clone(), warn: true }),
+            Event::Heads { log: false, .. } => {}
             Event::Error { text } => self.push(Item::Notice { text: text.clone(), warn: true }),
             Event::Approval { id, tool, summary } => {
                 self.approval = Some(PendingApproval { id: *id, tool: tool.clone(), summary: summary.clone() })

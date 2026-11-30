@@ -37,6 +37,8 @@ pub enum Alert {
     Approval { tool: String, summary: String },
     Question { question: String },
     TurnEnded { title: String, error: Option<String>, last: String },
+    /// Something to hear of: the engine paused by a script, a job started or ended.
+    Heads { title: String, text: String },
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

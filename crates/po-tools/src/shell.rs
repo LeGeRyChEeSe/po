@@ -147,7 +147,9 @@ impl Tool for BashTool {
                  the command starts detached from Po and the call returns at once: it keeps running \
                  after this turn, this session and even a crash of Po - for servers, watchdogs and \
                  long jobs that must not stop with you; its output goes to a log, read or stopped \
-                 with `jobs`, and you are told when it ends.",
+                 with `jobs`, and you are told when it ends. When such a job pauses the local engine \
+                 (`po hold`, as a video generation does), end your turn right after starting it: \
+                 the engine stops under you mid-step, and you are told what happened once it is back.",
                 detected_shell().description
             ),
             json!({
@@ -198,7 +200,7 @@ impl Tool for BashTool {
                         format!(
                             "Started in the background as job {} (pid {}), detached from Po: it keeps running after this turn, \
                              this session or a crash of Po. Its output goes to {log}. Use `jobs` to read it or stop it; the \
-                             end of the job is reported to you.",
+                             end of the job is reported to you. If it pauses the local engine (`po hold`), end your turn now.",
                             job.id, job.pid
                         ),
                     )

@@ -4551,8 +4551,11 @@ impl Agent {
         sink: &mut (impl FnMut(AgentEvent) + Send),
     ) -> Result<po_core::CompletionResponse, AgentError> {
         let mut current = model.clone();
-        // When a pause of the local engine began, as this call saw it.
+        // When a pause of the local engine began, as this call saw it, why, and whether the
+        // model was told of its end.
         let mut held: Option<std::time::Instant> = None;
+        let mut held_reason = String::new();
+        let mut told_back = false;
 
         for _ in 0..MAX_MODEL_SWITCHES {
             let mut wait = RETRY_BACKOFF;
@@ -4560,6 +4563,15 @@ impl Agent {
             let mut attempt = 0;
             while attempt < MAX_ATTEMPTS {
                 attempt += 1;
+                // Back from a pause: the model is told what happened meanwhile before its request
+                // goes again - it was cut in the middle of its step and would go on as if no time
+                // had passed (seen: "the pause is set, I keep watching", written after it).
+                if !told_back && held.is_some() && self.hold_on(&current).is_none() {
+                    told_back = true;
+                    let since = held.map_or(std::time::Duration::ZERO, |at| at.elapsed());
+                    let note = self.back_from_hold_note(&current, &held_reason, since);
+                    self.push_turn_note(&note);
+                }
                 match self.call(&current, sink).await {
                     Ok(response) => {
                         if let Some(since) = held {
@@ -4573,12 +4585,8 @@ impl Agent {
                         let reason = self.hold_on(&current).unwrap_or_default();
                         if held.is_none() {
                             held = Some(std::time::Instant::now());
+                            held_reason = reason.clone();
                             sink(AgentEvent::ModelHeld { model: current.display_name.clone(), reason: reason.clone() });
-                            self.push_turn_note(&format!(
-                                "[Po: the local engine of {} was stopped on purpose by a script ({reason}) and will be started again by it - \
-                                 nothing to do about it, do not restart it yourself. This request went again once it was back.]",
-                                current.display_name
-                            ));
                         }
                         self.wait_out_hold(&current).await;
                         attempt = 0;
@@ -4639,6 +4647,35 @@ impl Agent {
     fn hold_on(&self, model: &ModelSpec) -> Option<String> {
         let po_core::Origin::Local { endpoint, .. } = &model.origin else { return None };
         self.senses.as_ref()?.model_hold(endpoint)
+    }
+
+    /// What the model reads when its engine comes back from a pause a script put on it: how long
+    /// it lasted, why, the jobs of this project that started or ended meanwhile, and that what it
+    /// knew before may be outdated.
+    fn back_from_hold_note(&self, model: &ModelSpec, reason: &str, lasted: std::time::Duration) -> String {
+        let minutes = lasted.as_secs().div_ceil(60);
+        let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs().saturating_sub(lasted.as_secs());
+        let root = self.ctx.workspace.root().display().to_string();
+        let jobs: Vec<String> = po_tools::jobs::list()
+            .into_iter()
+            .filter(|(job, _)| same_dir(&job.cwd, &root) && (job.started >= began || job.ended.is_some_and(|e| e >= began)))
+            .map(|(job, state)| {
+                let how = match state {
+                    po_tools::jobs::State::Running => "still running".to_owned(),
+                    po_tools::jobs::State::Ended(Some(code)) => format!("ended, code {code}"),
+                    po_tools::jobs::State::Ended(None) => "ended".to_owned(),
+                    po_tools::jobs::State::Stopped => "stopped".to_owned(),
+                };
+                format!("job {} ({}): {how}", job.id, job.label)
+            })
+            .collect();
+        let jobs = if jobs.is_empty() { String::new() } else { format!(" Meanwhile: {}.", jobs.join("; ")) };
+        format!(
+            "[Po: your request was cut: the local engine of {} was stopped by a script ({reason}) for about {minutes} min, \
+             and is back now.{jobs} What you knew before the pause may be outdated - check where things stand (the jobs' \
+             output, the files they wrote) before going on, rather than resuming as if no time had passed.]",
+            model.display_name
+        )
     }
 
     /// Waits while the engine of `model` is paused, looking every few seconds; after a while it
@@ -6125,8 +6162,8 @@ mod tests {
         assert_eq!(held, 1, "said once");
         assert!(h.events.iter().any(|e| matches!(e, AgentEvent::ModelBack { .. })), "and that it is back");
         assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::ModelDisabled { .. })), "the model is not set aside");
-        let told = h.agent.session.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("stopped on purpose by a script (ComfyUI video)")));
-        assert!(told, "the model knows why its request went again");
+        let told = h.agent.session.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("stopped by a script (ComfyUI video)") && text.contains("is back now") && text.contains("outdated")));
+        assert!(told, "back, the model is told what happened and that it may be outdated");
     }
 
     #[tokio::test]

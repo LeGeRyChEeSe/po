@@ -1834,6 +1834,10 @@ impl po_tui::Host for PoHost {
         let _ = save_session(&a.store, agent, &a.workspace, a.mode, &mut id);
     }
 
+    fn engine_hold(&self) -> Option<(String, u64, bool)> {
+        po_local::hold::active().map(|h| (h.reason.clone(), h.elapsed_secs(), h.take_back))
+    }
+
     fn take_back(&mut self) -> String {
         if po_local::hold::request_take_back() {
             po_i18n::t!("chat.hold.take_back_asked").to_owned()
