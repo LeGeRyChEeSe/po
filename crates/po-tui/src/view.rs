@@ -835,6 +835,14 @@ fn conversation_widget<'a>(
     {
         let top = index.saturating_sub(offset as usize);
         transcript.set_scroll(total.saturating_sub(height).saturating_sub(top));
+    } else if transcript.scroll() > 0
+        && let Some((origin, within)) = transcript.reading_anchor()
+        && let Some(first) = laid.origins.iter().position(|o| *o == origin)
+    {
+        // Reading higher up: the row at the top of the view stays there, whatever comes, grows or
+        // goes below it - the screen used to jump at each change of the live bottom (2026-11-30).
+        let top = first + within;
+        transcript.set_scroll(total.saturating_sub(height).saturating_sub(top));
     }
     let scroll = transcript.scroll();
     let max =
@@ -842,6 +850,12 @@ fn conversation_widget<'a>(
     let scroll = scroll.min(total.saturating_sub(height));
     let end = total - scroll;
     let start = end.saturating_sub(height);
+    // Remembered for the next frame: the block at the top of the view, and its rows above it.
+    transcript.set_reading_anchor((scroll > 0 && start < laid.origins.len()).then(|| {
+        let origin = laid.origins[start];
+        let first = laid.origins.iter().position(|o| *o == origin).unwrap_or(start);
+        (origin, start - first)
+    }));
     (Paragraph::new(laid.rows[start..end].to_vec()), max, laid.keys[start..end].to_vec())
 }
 

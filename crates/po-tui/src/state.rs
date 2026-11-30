@@ -218,6 +218,9 @@ pub struct Transcript {
     dropped: usize,
     /// Scroll offset from the bottom. Zero means "stuck to the last message".
     scroll: std::cell::Cell<usize>,
+    /// While the user reads higher up: the block at the top of the view and how many of its rows
+    /// are above the view - kept there whatever changes below (see `view::conversation_widget`).
+    reading: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 impl Transcript {
@@ -226,6 +229,16 @@ impl Transcript {
         self.lines.clear();
         self.dropped = 0;
         self.scroll.set(0);
+        self.reading.set(None);
+    }
+
+    /// What the top of the view showed at the last frame, while reading higher up.
+    pub fn reading_anchor(&self) -> Option<(usize, usize)> {
+        self.reading.get()
+    }
+
+    pub fn set_reading_anchor(&self, anchor: Option<(usize, usize)>) {
+        self.reading.set(anchor);
     }
 
     /// Adds a line. A text containing line breaks is split: rendering assumes a `Line` takes one
@@ -349,16 +362,20 @@ impl Transcript {
 
     /// Scrolls up by `amount` lines, without going past the start.
     pub fn scroll_up(&mut self, amount: usize, viewport: usize) {
+        self.reading.set(None);
         let max = self.lines.len().saturating_sub(viewport);
         self.scroll.set((self.scroll.get() + amount).min(max));
     }
 
     pub fn scroll_down(&mut self, amount: usize) {
+        self.reading.set(None);
         self.scroll.set(self.scroll.get().saturating_sub(amount));
     }
 
     /// Scroll counted in screen rows, bounded by what the view measured.
     pub fn scroll_rows(&mut self, delta: isize, max: usize) {
+        // The user moves: the place to hold still is read again from where they stop.
+        self.reading.set(None);
         let current = self.scroll.get();
         self.scroll.set(if delta < 0 { current.saturating_sub(delta.unsigned_abs()) } else { (current + delta as usize).min(max) });
     }
@@ -369,6 +386,7 @@ impl Transcript {
     }
 
     pub fn scroll_to_bottom(&mut self) {
+        self.reading.set(None);
         self.scroll.set(0);
     }
 

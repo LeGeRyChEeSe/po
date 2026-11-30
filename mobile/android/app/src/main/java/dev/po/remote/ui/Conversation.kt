@@ -214,14 +214,10 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     var hasScrolledToBottomOnLoad by remember(screen.key) { mutableStateOf(false) }
 
     val isDragged by list.interactionSource.collectIsDraggedAsState()
-    val isAtBottom by remember {
-        derivedStateOf {
-            val total = list.layoutInfo.totalItemsCount
-            if (total <= 1) return@derivedStateOf true
-            val lastVisible = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= total - 1
-        }
-    }
+    // At the very end, not merely with the last item in view: a long last block read halfway is
+    // not the bottom - counted as such, each new word or line brought the reader back down, and
+    // the screen jumped under the finger (2026-11-30).
+    val isAtBottom by remember { derivedStateOf { !list.canScrollForward } }
 
     // Scroll to bottom on initial screen load / session re-entry
     LaunchedEffect(screen.key, state.loading) {
@@ -327,7 +323,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.profiles)) },
                                 leadingIcon = { Icon(PoIcons.Brain, null) },
-                                onClick = { overflow = false; state.command("/profil") }
+                                onClick = { overflow = false; state.command("/profile") }
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.model_settings)) },
@@ -337,7 +333,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.local_models)) },
                                 leadingIcon = { Icon(PoIcons.Hardware, null) },
-                                onClick = { overflow = false; state.command("/configurer") }
+                                onClick = { overflow = false; state.command("/setup") }
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.close_session)) },
@@ -386,6 +382,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
         bottomBar = {
             Column(Modifier.navigationBarsPadding().imePadding()) {
                 if (!state.closed || readOnly) {
+                    if (state.running) ActivityLine(state)
                     state.status?.hold?.let { HoldBanner(state, it) }
                     ContextWarningBanner(state)
                     SetAside(state)
@@ -499,28 +496,9 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                             }
                         }
                     }
-                    // Working, with nothing being written yet (the model thinks, a tool runs): said
-                    // discreetly at the end, where the answer will come. A model still loading on
-                    // the PC says what it is doing at the same place - it is waited for before the
-                    // turn even starts, so `running` alone would miss it.
-                    // At the low level, the live line of activity already says it.
-                    if (state.rows.isNotEmpty() && state.rows.lastOrNull()?.streaming != true && (loading != null || state.running)
-                        && !(loading == null && (blocks.lastOrNull() as? DisplayItem.LowWork)?.live == true)) {
-                        item {
-                            if (loading != null) {
-                                ModelLoading(
-                                    loading,
-                                    loadingSeconds,
-                                    onCancel = {
-                                        state.unloadModel()
-                                    },
-                                    onOpenModels = { state.openModelSheet() }
-                                )
-                            } else {
-                                Working(state.status?.paused == true)
-                            }
-                        }
-                    }
+                    // What Po does is said by the line above the input (`ActivityLine`), always at the
+                    // same place: a "working" item here came and went at the end of the list, and
+                    // the screen jumped with it. A model loading has its banner at the top.
                     item { Spacer(Modifier.height(8.dp)) }
                 }
             }
@@ -814,65 +792,32 @@ private fun Loading(screen: Screen.Conversation, link: LinkState?, status: Statu
     }
 }
 
+/** What Po does now, on one line that never moves: above the input, for the whole turn. The
+ *  conversation itself stays still - no line in it lights up and goes out as the turn advances. */
 @Composable
-private fun Working(paused: Boolean) {
-    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun ActivityLine(state: AppState) {
+    val paused = state.status?.paused == true
+    val last = state.rows.lastOrNull()
+    val text = when {
+        paused -> stringResource(R.string.pausing)
+        last == null -> stringResource(R.string.working)
+        last.kind == ItemKind.THINKING && last.streaming -> stringResource(R.string.low_thinking)
+        last.kind == ItemKind.TOOL && last.status == ToolStatus.RUNNING -> nowDoing(last)
+        last.kind == ItemKind.ASSISTANT && last.streaming -> stringResource(R.string.low_writing)
+        last.kind == ItemKind.DELEGATION -> stringResource(R.string.low_agent, last.title.substringBefore(" · "))
+        else -> stringResource(R.string.working)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (paused) Icon(PoIcons.Pause, null, Modifier.size(14.dp), tint = LocalPo.current.warn)
         else WorkingDots(PoColors.Amber)
         Spacer(Modifier.width(10.dp))
-        Text(stringResource(if (paused) R.string.pausing else R.string.working), style = MaterialTheme.typography.bodyMedium, color = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else PoColors.Amber)
-    }
-}
-
-/** A model is loading on the PC: what it is doing, and for how long. */
-@Composable
-private fun ModelLoading(
-    loading: LoadingRec,
-    seconds: Int,
-    onCancel: () -> Unit,
-    onOpenModels: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.4f)),
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)
-    ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = PoColors.Amber)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    listOfNotNull(
-                        loading.model.takeIf { it.isNotBlank() },
-                        loading.stage.takeIf { it.isNotBlank() },
-                        if (seconds > 0) stringResource(R.string.loading_seconds, seconds) else null,
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LocalPo.current.warn,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            IconButton(
-                onClick = onOpenModels,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(PoIcons.Tune, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(
-                onClick = onCancel,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(Icons.Default.Close, stringResource(R.string.cancel), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-            }
-        }
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else PoColors.Amber,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -2085,16 +2030,15 @@ private fun WorkLine(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val error = MaterialTheme.colorScheme.error
     // A failed call is common (a grep that finds nothing): counted in red, the line stays calm.
-    val color = if (running) PoColors.Amber else muted
+    // Running, it only leans (italic): the live mark is the activity line above the input, the
+    // one line that moves - an amber line here went from block to block (2026-11-30).
+    val color = muted
     val strong = MaterialTheme.colorScheme.onSurface
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (running) {
-            WorkingDots(PoColors.Amber)
-            Spacer(Modifier.width(8.dp))
-        } else if (icon != null) {
+        if (icon != null) {
             icon()
             Spacer(Modifier.width(8.dp))
         }
@@ -2110,6 +2054,7 @@ private fun WorkLine(
             },
             style = MaterialTheme.typography.bodyMedium,
             color = color,
+            fontStyle = if (running) FontStyle.Italic else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),

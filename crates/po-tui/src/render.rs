@@ -290,7 +290,6 @@ struct Glyphs {
     agent: &'static str,
     meta: &'static str,
     rule: &'static str,
-    spinner: &'static [&'static str],
     boxed: bool,
 }
 
@@ -307,7 +306,6 @@ impl Glyphs {
                 agent: "◆",
                 meta: "·",
                 rule: "─",
-                spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
                 boxed: true,
             }
         } else {
@@ -321,7 +319,6 @@ impl Glyphs {
                 agent: "*",
                 meta: "-",
                 rule: "-",
-                spinner: &["|", "/", "-", "\\"],
                 boxed: false,
             }
         }
@@ -375,9 +372,6 @@ fn hue(h: f32) -> (u8, u8, u8) {
     (lift(r), lift(g), lift(b))
 }
 
-/// Rows of a reasoning block in progress shown live.
-const LIVE_THINKING_ROWS: usize = 4;
-
 /// Screen rows of the last blocks, enough to fill `wanted` rows, and whether the start of the
 /// conversation was reached. Laying out a whole long session at every frame would be costly for
 /// lines nobody sees.
@@ -386,6 +380,9 @@ pub struct Rows {
     pub rows: Vec<TuiLine<'static>>,
     /// Key of the block (absolute position of its first line) when it expands.
     pub keys: Vec<Option<usize>>,
+    /// The block of each row (absolute position of its first line), foldable or not: what the
+    /// view holds still while the user reads higher up.
+    pub origins: Vec<usize>,
     pub reached_start: bool,
 }
 
@@ -407,7 +404,7 @@ pub fn tail_rows_keyed(
 ) -> Rows {
     let all = blocks_for(lines, opts.verbosity, opts.live);
     let glyphs = Glyphs::for_level(opts.unicode);
-    let mut chunks: Vec<(Vec<TuiLine<'static>>, Option<usize>)> = Vec::new();
+    let mut chunks: Vec<(Vec<TuiLine<'static>>, Option<usize>, usize)> = Vec::new();
     let mut count = 0;
     let mut index = all.len();
     while index > 0 && count < wanted {
@@ -441,20 +438,22 @@ pub fn tail_rows_keyed(
             rows.insert(0, TuiLine::from(""));
         }
         count += rows.len();
-        chunks.push((rows, key));
+        chunks.push((rows, key, offset + part.start));
     }
     // The first chunk shown never starts with a separator.
     if index == 0
-        && let Some((first, _)) = chunks.last_mut()
+        && let Some((first, _, _)) = chunks.last_mut()
         && first.first().is_some_and(|r| r.spans.is_empty())
     {
         first.remove(0);
     }
-    let mut out = Rows { rows: Vec::with_capacity(count), keys: Vec::with_capacity(count), reached_start: index == 0 };
-    for (chunk, key) in chunks.into_iter().rev() {
+    let mut out =
+        Rows { rows: Vec::with_capacity(count), keys: Vec::with_capacity(count), origins: Vec::with_capacity(count), reached_start: index == 0 };
+    for (chunk, key, origin) in chunks.into_iter().rev() {
         for (i, row) in chunk.into_iter().enumerate() {
             // The empty separator line belongs to no block.
             out.keys.push(if i == 0 && row.spans.is_empty() { None } else { key });
+            out.origins.push(origin);
             out.rows.push(row);
         }
     }
@@ -524,11 +523,10 @@ fn render_block(
                 .find(|l| l.kind == LineKind::ThinkingSummary)
                 .map(|l| l.text.clone())
                 .unwrap_or_else(|| po_i18n::t!("view.thinking.header").to_owned());
-            // A reasoning block still being written: its header has no duration. The criterion does
-            // not depend on the language: a closed header always carries "· duration · tokens".
-            let thinking_now = opts.live && is_last && !header.contains(" · ");
+            // Its header alone, live or not: a reasoning that unrolled at the bottom then folded
+            // made the whole screen jump (2026-11-30). Opened (a touch, Ctrl+O), it shows, live too.
             rows.push(TuiLine::from(vec![Span::styled(g.thought, dim), Span::styled(header, dim)]));
-            if opts.expanded || thinking_now {
+            if opts.expanded {
                 // Streamed, the reasoning is made of lines; received in one piece, or kept folded
                 // while it flows (`/thinking` off), it is stored in the header - shown only when
                 // expanded, live included: folded, nothing of it shows.
@@ -542,12 +540,6 @@ fn render_block(
                 let mut body = Vec::new();
                 for text in streamed.chain(folded).collect::<Vec<_>>() {
                     push_wrapped(&mut body, vec![Span::styled(text, style)], Span::styled(g.thought, dim), width);
-                }
-                // Live, only its last lines: a long reasoning used to push everything else off the
-                // screen, approval request included (observed). Once finished, it folds under its
-                // header; Ctrl+O or a touch expands it entirely.
-                if !opts.expanded && body.len() > LIVE_THINKING_ROWS {
-                    body.drain(..body.len() - LIVE_THINKING_ROWS);
                 }
                 rows.extend(body);
             }
@@ -686,101 +678,18 @@ fn render_low(
     if opts.expanded || (!running && !has_work) {
         return render_steps(block, opts, colors, g, is_last);
     }
-    if !running {
-        // A turn cut short (interrupted, failed) has no answer: its work stays readable, folded.
-        return if answered { Vec::new() } else { render_work(block, opts, colors, g, false) };
+    // Running: nothing here. What Po does is said by the status bar above the input, always at
+    // the same place - a live line here moved, and the screen with it (2026-11-30).
+    if running {
+        return Vec::new();
     }
-    let Some(last) = block.last() else { return Vec::new() };
-    let width = opts.width.max(8) as usize;
-    let dim = colors.style(Color::DarkGray, true);
-    let tail = |kind: LineKind| {
-        block.iter().rev().take_while(|l| l.kind == kind).find(|l| !l.text.trim().is_empty()).map(|l| l.text.trim().to_owned())
-    };
-    let (label, detail) = match last.kind {
-        // Only that it thinks: the low level says what the model does, not its reasoning (even
-        // when `/thinking` shows it at the other levels).
-        LineKind::Thinking | LineKind::ThinkingSummary => (po_i18n::t!("view.low.thinking").to_owned(), None),
-        LineKind::ToolRunning => (now_doing(&last.text), None),
-        LineKind::Assistant => (po_i18n::t!("view.low.writing").to_owned(), tail(LineKind::Assistant)),
-        LineKind::Delegation => (
-            po_i18n::t!("view.low.agent", name = last.text.split(" · ").next().unwrap_or(&last.text)),
-            last.progress.clone(),
-        ),
-        _ => (po_i18n::t!("view.low.analysing").to_owned(), None),
-    };
-    let tools = block
-        .iter()
-        .filter(|l| matches!(l.kind, LineKind::Tool | LineKind::ToolRunning | LineKind::ToolError))
-        .filter(|l| !l.text.starts_with("task "))
-        .count();
-    let count = match tools {
-        0 => String::new(),
-        1 => format!(" · {}", po_i18n::t!("view.tools.count_one", n = tools)),
-        n => format!(" · {}", po_i18n::t!("view.tools.count_many", n = n)),
-    };
-    let icon = format!("  {} ", g.spinner[opts.frame % g.spinner.len()]);
-    let fixed = display_width(&icon, opts.unicode) + display_width(&label, opts.unicode) + display_width(&count, opts.unicode);
-    let mut row = vec![
-        Span::styled(icon, colors.style(Color::Cyan, false)),
-        Span::styled(label, colors.style(Color::Gray, false)),
-    ];
-    // What is being written or thought, by its end: the words coming out now.
-    if let Some(detail) = detail {
-        let room = width.saturating_sub(fixed + 3);
-        if room >= 8 {
-            row.push(Span::styled(" : ", dim));
-            row.push(Span::styled(tail_fit(&detail, room, g), dim.add_modifier(Modifier::ITALIC)));
-        }
-    }
-    row.push(Span::styled(count, dim));
-    vec![TuiLine::from(truncate_spans(row, width, g))]
+    // A turn cut short (interrupted, failed) has no answer: its work stays readable, folded.
+    if answered { Vec::new() } else { render_work(block, opts, colors, g, false) }
 }
 
-/// A running call in words, in the present: "Exécute cargo test", "Lit src/a.rs".
-fn now_doing(text: &str) -> String {
-    let (name, target) = text.split_once(' ').unwrap_or((text, ""));
-    let target = target.trim_start().strip_prefix("$ ").unwrap_or(target.trim_start());
-    let verb = match act(name) {
-        Act::Ran => po_i18n::t!("view.now.ran").to_owned(),
-        Act::Read => po_i18n::t!("view.now.read").to_owned(),
-        Act::Searched => po_i18n::t!("view.now.searched").to_owned(),
-        Act::Listed => po_i18n::t!("view.now.listed").to_owned(),
-        Act::Edited => po_i18n::t!("view.now.edited").to_owned(),
-        Act::Wrote => po_i18n::t!("view.now.wrote").to_owned(),
-        Act::Other => po_i18n::t!("view.now.other", name = name),
-    };
-    if target.is_empty() { verb } else { format!("{verb} {target}") }
-}
-
-/// The end of a text in `room` columns, after "…" when its start is cut.
-fn tail_fit(text: &str, room: usize, g: &Glyphs) -> String {
-    // Markdown being written reads badly raw on one line: its markers go.
-    let text: String = text
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c| matches!(c, '*' | '`' | '|' | '#')))
-        .filter(|w| !w.is_empty() && *w != "-")
-        .collect::<Vec<_>>()
-        .join(" ");
-    if display_width(&text, UnicodeLevel::Full) <= room {
-        return text;
-    }
-    let ellipsis = if g.boxed { "…" } else { "~" };
-    let mut kept: Vec<char> = Vec::new();
-    let mut left = room.saturating_sub(1);
-    for c in text.chars().rev() {
-        let cw = display_width(c.encode_utf8(&mut [0; 4]), UnicodeLevel::Full);
-        if cw > left {
-            break;
-        }
-        kept.push(c);
-        left -= cw;
-    }
-    kept.reverse();
-    format!("{ellipsis}{}", kept.into_iter().collect::<String>())
-}
-
-/// The work of a turn at the `medium` level: one line that counts it, then - while it runs -
-/// what is happening now. Expanded, the steps are shown as at the `high` level.
+/// The work of a turn at the `medium` level: one line that counts it, the same live or done
+/// (what happens now is said by the status bar). Expanded, the steps are shown as at the `high`
+/// level.
 fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_last: bool) -> Vec<TuiLine<'static>> {
     if opts.expanded {
         return render_steps(block, opts, colors, g, is_last);
@@ -797,7 +706,6 @@ fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_
     let thoughts = block.iter().filter(|l| l.kind == LineKind::ThinkingSummary).count();
     let agents = block.iter().filter(|l| l.kind == LineKind::Delegation).count();
     let total: f64 = block.iter().filter_map(|l| l.secs).sum();
-    let running = opts.live && is_last;
 
     let mut parts = Vec::new();
     if thoughts > 0 {
@@ -818,10 +726,11 @@ fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_
             po_i18n::t!("view.work.agents_one", n = agents)
         });
     }
-    let icon = if running { g.spinner[opts.frame % g.spinner.len()] } else { g.folded };
+    // The same line live or done, its counts growing in place: what happens now is said by the
+    // status bar, the one line that moves.
     let label = if parts.is_empty() { po_i18n::t!("view.work.label").to_owned() } else { parts.join(", ") };
     let mut header = vec![
-        Span::styled(format!("  {icon} "), if running { colors.style(Color::Cyan, false) } else { dim }),
+        Span::styled(format!("  {} ", g.folded), dim),
         Span::styled(label, colors.style(Color::Gray, false)),
     ];
     if failures > 0 {
@@ -842,30 +751,7 @@ fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_
         .fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
     header.extend(diff_counts(added, removed, colors, g));
     let width = opts.width.max(8) as usize;
-    let mut rows = vec![TuiLine::from(truncate_spans(header, width, g))];
-
-    // While it runs, the step in progress, on one line: a turn that only showed a counter would
-    // look stuck.
-    if running && let Some(last) = block.last() {
-        let now = match last.kind {
-            LineKind::Thinking | LineKind::ThinkingSummary => block
-                .iter()
-                .rev()
-                .find(|l| l.kind == LineKind::ThinkingSummary)
-                .map(|l| l.text.clone())
-                .unwrap_or_else(|| po_i18n::t!("view.thinking.header").to_owned()),
-            LineKind::Delegation => last.progress.clone().unwrap_or_else(|| last.text.clone()),
-            _ => last.text.clone(),
-        };
-        // A step that says nothing more than the line above ("Réflexion" then "Réflexion…")
-        // only stacks the bottom of the screen.
-        let said = now.trim_end_matches(['…', '.']).trim();
-        if !said.is_empty() && said != po_i18n::t!("view.desc.thinking") {
-            let row = vec![Span::raw("    "), Span::styled(now, dim.add_modifier(Modifier::ITALIC))];
-            rows.push(TuiLine::from(truncate_spans(row, width, g)));
-        }
-    }
-    rows
+    vec![TuiLine::from(truncate_spans(header, width, g))]
 }
 
 /// What a tool call did, by its name (the first word of its line).
@@ -988,11 +874,10 @@ fn render_tools(
     width: usize,
 ) {
     let dim = colors.style(Color::DarkGray, true);
-    let running = block.iter().any(|l| l.kind == LineKind::ToolRunning);
     let calls = block.iter().filter(|l| l.kind != LineKind::Delegation).count();
     let failures = block.iter().filter(|l| l.kind == LineKind::ToolError).count();
     let total: f64 = block.iter().filter_map(|l| l.secs).sum();
-    let unfold = opts.expanded || running || block.len() == 1;
+    let unfold = opts.expanded || block.len() == 1;
 
     if block.len() > 1 {
         let mut header = vec![
@@ -1024,7 +909,7 @@ fn render_tools(
     let indent = if block.len() > 1 { "    " } else { "  " };
     for line in block {
         let (icon, icon_style) = match line.kind {
-            LineKind::ToolRunning => (g.spinner[opts.frame % g.spinner.len()], colors.style(Color::Cyan, false)),
+            LineKind::ToolRunning => (if g.boxed { "…" } else { "." }, dim),
             LineKind::ToolError => (g.fail, colors.style(Color::Red, false)),
             LineKind::Delegation => (g.agent, colors.style(Color::Magenta, false)),
             _ => (g.ok, colors.style(Color::Green, false)),
@@ -1651,11 +1536,15 @@ mod tests {
         let rows = rendered_at(&a_busy_turn(), Verbosity::Medium, true, false);
         assert!(rows.iter().any(|r| r.contains("a.rs")) && rows.iter().any(|r| r.contains("Thought")), "{rows:#?}");
 
+        // Live, the work line stays as it will be once done: what runs now is said by the status
+        // bar, not by a row that comes and goes at the bottom.
         let mut running = a_busy_turn();
         running.pop();
         running.push(Line::new(LineKind::ToolRunning, "bash cargo build"));
         let rows = rendered_at(&running, Verbosity::Medium, false, true);
-        assert!(rows.iter().any(|r| r.contains("bash cargo build")), "{rows:#?}");
+        assert!(!rows.iter().any(|r| r.contains("bash cargo build")), "{rows:#?}");
+        let work: Vec<&String> = rows.iter().filter(|r| r.contains('▸')).collect();
+        assert_eq!(work.len(), 1, "{rows:#?}");
     }
 
     #[test]
@@ -1730,33 +1619,24 @@ mod tests {
     }
 
     #[test]
-    fn low_shows_one_line_of_what_the_model_does_now() {
+    fn low_shows_nothing_of_the_work_while_it_runs() {
         let mut lines = a_chatty_turn();
         lines.truncate(6);
         let at = |lines: &[Line]| -> Vec<String> {
             let rows = rendered_at(lines, Verbosity::Low, false, true);
             rows.into_iter().filter(|r| !r.is_empty() && !r.contains("fix the map") && !r.contains("Vous") && !r.contains("You")).collect()
         };
-        // Writing between two tools: one line, what is being written by its end.
-        let rows = at(&lines);
-        assert_eq!(rows.len(), 1, "{rows:#?}");
-        // Checked mostly without the words: another test may switch the language meanwhile.
-        assert!(rows[0].contains("final check") && rows[0].contains(" 2 "), "{rows:#?}");
-        // A tool running: what it does, in the present.
+        // Writing, a tool running, thinking: the status bar says it, the conversation stays still.
+        assert!(at(&lines).is_empty(), "{:#?}", at(&lines));
         lines.push(Line::new(LineKind::ToolRunning, "bash npm run build"));
-        let rows = at(&lines);
-        assert_eq!(rows.len(), 1, "{rows:#?}");
-        assert!(rows[0].contains(" npm run build"), "{rows:#?}");
-        // Back from the tool: the model reads what came back.
+        assert!(at(&lines).is_empty(), "{:#?}", at(&lines));
         lines.pop();
-        lines.push(Line::new(LineKind::Tool, "bash npm run build").with_secs(3.0));
-        let rows = at(&lines);
-        assert!(rows.len() == 1 && rows[0].contains("Analys"), "{rows:#?}");
-        // Thinking, streamed: only that it thinks, never the reasoning itself.
         lines.push(Line::new(LineKind::ThinkingSummary, "Réflexion…"));
         lines.push(Line::new(LineKind::Thinking, "the build passed, now the tests"));
-        let rows = at(&lines);
-        assert!(rows.len() == 1 && !rows[0].contains("now the tests") && rows[0].contains(" 3 "), "{rows:#?}");
+        assert!(at(&lines).is_empty(), "{:#?}", at(&lines));
+        // Opened, the steps show, live too.
+        let open = rendered_at(&lines, Verbosity::Low, true, true);
+        assert!(open.iter().any(|r| r.contains("Réflexion") || r.contains("Thought")), "{open:#?}");
     }
 
     #[test]
@@ -1971,8 +1851,10 @@ mod tests {
         lines.extend((0..20).map(|i| Line::new(LineKind::Thinking, format!("thought {i}"))));
         let opts = Options { width: 60, unicode: UnicodeLevel::Full, expanded: false, live: true, frame: 0, verbosity: Verbosity::High };
         let (rows, _) = tail_rows(&lines, &opts, &Palette::new(ColorDepth::None), usize::MAX);
-        assert_eq!(rows.len(), 1 + LIVE_THINKING_ROWS, "live: only the last rows");
-        assert!(text_of(rows.last().unwrap()).contains("thought 19"));
+        assert_eq!(rows.len(), 1, "live: its header alone, the screen stays still");
+        let open = Options { expanded: true, ..opts };
+        let (rows, _) = tail_rows(&lines, &open, &Palette::new(ColorDepth::None), usize::MAX);
+        assert!(rows.len() > 20 && text_of(rows.last().unwrap()).contains("thought 19"), "opened, live too");
         // Once the header is closed (duration known), it folds, approval request or not.
         lines[0] = Line::new(LineKind::ThinkingSummary, "Réflexion · 11 s · ~434 tokens");
         let (rows, _) = tail_rows(&lines, &opts, &Palette::new(ColorDepth::None), usize::MAX);
