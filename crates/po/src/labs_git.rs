@@ -17,6 +17,9 @@ use gix::object::tree::EntryKind;
 const BRANCH: &str = "refs/heads/labs";
 /// The commit of the user's checkout the workspace was copied from, and its tree.
 const UPSTREAM: &str = "po-upstream";
+/// Po's source moved on and Po Labs' changes could not be carried over: the source's commit, then
+/// the files in conflict, one per line.
+const BEHIND: &str = "po-behind";
 
 /// Where the workspace lives: next to the notebook.
 pub fn workspace_dir() -> Option<PathBuf> {
@@ -141,9 +144,59 @@ fn copy_tree(source: &gix::Repository, repo: &gix::Repository, tree: ObjectId) -
     Ok(editor.write()?.detach())
 }
 
-/// Makes the workspace ready from the user's checkout of Po at `source`: created on first use;
-/// brought up to the checkout's last commit as long as it holds no change of its own. Returns
-/// its folder.
+/// Three-way merge of two trees made from `base`: `Err(files)` on a conflict, the files both
+/// changed differently.
+fn merge(repo: &gix::Repository, base: ObjectId, ours: ObjectId, theirs: ObjectId) -> Result<std::result::Result<ObjectId, Vec<String>>> {
+    if ours == base {
+        return Ok(Ok(theirs));
+    }
+    if theirs == base || theirs == ours {
+        return Ok(Ok(ours));
+    }
+    let labels = gix::merge::blob::builtin_driver::text::Labels { ancestor: None, current: None, other: None };
+    let mut outcome = repo.merge_trees(base, ours, theirs, labels, repo.tree_merge_options()?)?;
+    if outcome.has_unresolved_conflicts(gix::merge::tree::TreatAsUnresolved::default()) {
+        let (b, o, t) = (files(repo, base)?, files(repo, ours)?, files(repo, theirs)?);
+        let mut both: Vec<String> = o
+            .keys()
+            .chain(t.keys())
+            .filter(|p| o.get(*p) != b.get(*p) && t.get(*p) != b.get(*p) && o.get(*p) != t.get(*p))
+            .cloned()
+            .collect();
+        both.sort();
+        both.dedup();
+        return Ok(Err(both));
+    }
+    Ok(Ok(outcome.tree.write()?.detach()))
+}
+
+/// Why the workspace is not on the last commit of Po's source at `source`: `None` when it is.
+pub fn behind(dir: &Path, source: &Path) -> Option<String> {
+    let head = gix::open(source).ok()?.head_commit().ok()?.id.to_string();
+    let repo = open(dir).ok()?;
+    let on = upstream(&repo).map(|(commit, _)| commit).unwrap_or_default();
+    if on == head {
+        return None;
+    }
+    let conflicts = std::fs::read_to_string(repo.git_dir().join(BEHIND))
+        .ok()
+        .map(|text| text.lines().skip(1).collect::<Vec<_>>().join(", "))
+        .unwrap_or_default();
+    let short = |c: &str| c.get(..7).unwrap_or(c).to_owned();
+    Some(if conflicts.is_empty() {
+        format!("the workspace is on Po {} while Po's source is at {}", short(&on), short(&head))
+    } else {
+        format!(
+            "the workspace is on Po {} while Po's source is at {}, and these files changed on both sides: {conflicts}",
+            short(&on),
+            short(&head)
+        )
+    })
+}
+
+/// Makes the workspace ready from the user's checkout of Po at `source`: created on first use,
+/// then brought up to the checkout's last commit each time, what Po Labs did meanwhile carried
+/// over (see below). Returns its folder.
 pub fn prepare(source: &Path, dir: &Path) -> Result<PathBuf> {
     let checkout = gix::open(source).with_context(|| format!("{} is not a git repository", source.display()))?;
     let head = checkout.head_commit().context("Po's checkout has no commit")?;
@@ -162,21 +215,35 @@ pub fn prepare(source: &Path, dir: &Path) -> Result<PathBuf> {
     let repo = open(dir)?;
     let current = branch_head(&repo)?;
     let current_tree = tree_of(&repo, current)?;
-    match upstream(&repo) {
-        // Up to date, or changes of its own to keep: nothing to bring.
-        Some((commit, _)) if commit == head_id => {}
-        Some((_, tree)) if tree != current_tree => {}
-        _ => {
-            let known = files(&repo, current_tree)?;
-            // Edits not committed yet (a session interrupted midway) stay where they are.
-            if snapshot(&repo, &known)? == current_tree {
-                let tree = copy_tree(&checkout, &repo, head_tree)?;
-                if tree != current_tree {
-                    commit_on_branch(&repo, &format!("Po {head_id}"), tree, vec![current])?;
-                    rewrite(&repo, dir, &known, &files(&repo, tree)?)?;
-                }
-                set_upstream(&repo, &head_id, tree)?;
+    let (base_commit, base_tree) = upstream(&repo).unwrap_or_else(|| (String::new(), current_tree));
+    if base_commit == head_id {
+        let _ = std::fs::remove_file(repo.git_dir().join(BEHIND));
+        return Ok(dir.to_owned());
+    }
+    // Po's source moved on. What Po Labs did meanwhile - kept (committed) or in progress (in the
+    // work tree only) - is carried over onto it by three-way merges. A workspace that stayed on its
+    // old copy as soon as it held a change of its own built a Po 34 commits older than the one in
+    // use, and its change on trial undid them all (2026-11-30). On a conflict nothing moves, and
+    // the conflict is noted for `behind`.
+    let known = files(&repo, current_tree)?;
+    let work_tree = snapshot(&repo, &known)?;
+    let source_tree = copy_tree(&checkout, &repo, head_tree)?;
+    let merged = match merge(&repo, base_tree, current_tree, source_tree)? {
+        Ok(committed) => merge(&repo, current_tree, work_tree, committed)?.map(|work| (committed, work)),
+        Err(conflicts) => Err(conflicts),
+    };
+    match merged {
+        Ok((committed, work)) => {
+            if committed != current_tree {
+                commit_on_branch(&repo, &format!("Po {head_id}"), committed, vec![current])?;
             }
+            rewrite(&repo, dir, &files(&repo, work_tree)?, &files(&repo, work)?)?;
+            set_upstream(&repo, &head_id, source_tree)?;
+            let _ = std::fs::remove_file(repo.git_dir().join(BEHIND));
+        }
+        Err(conflicts) => {
+            std::fs::write(repo.git_dir().join(BEHIND), format!("{head_id}\n{}\n", conflicts.join("\n")))?;
+            tracing::warn!("Po Labs workspace behind Po's source: conflicts in {}", conflicts.join(", "));
         }
     }
     Ok(dir.to_owned())
@@ -428,8 +495,39 @@ line IV
         let _ = base;
     }
 
+    /// Commits the work tree of the checkout as it is.
+    fn commit_source(source: &Path, message: &str) {
+        let repo = gix::open(source).unwrap();
+        let tree = snapshot(&repo, &Files::new()).unwrap();
+        commit_on_branch(&repo, message, tree, vec![branch_head(&repo).unwrap()]).unwrap();
+    }
+
     #[test]
-    fn the_workspace_follows_the_checkout_until_it_holds_changes_of_its_own() {
+    fn the_changes_of_po_labs_are_carried_over_when_the_source_moves_on() {
+        let source = checkout();
+        std::fs::write(source.path().join("src").join("model.rs"), "one\n").unwrap();
+        commit_source(source.path(), "model");
+        let ws = tempfile::tempdir().unwrap();
+        let dir = ws.path().join("workspace");
+        prepare(source.path(), &dir).unwrap();
+        // Po Labs keeps a change, and has another one in progress.
+        std::fs::write(dir.join("src").join("view.rs"), "orange\n").unwrap();
+        commit(&dir, "orange").unwrap();
+        std::fs::write(dir.join("src").join("gif.rs"), "frames\n").unwrap();
+        // The source moves on elsewhere.
+        std::fs::write(source.path().join("src").join("model.rs"), "two\n").unwrap();
+        commit_source(source.path(), "two");
+        prepare(source.path(), &dir).unwrap();
+        let read = |name: &str| std::fs::read_to_string(dir.join("src").join(name)).unwrap();
+        assert_eq!(read("model.rs"), "two\n", "the source's change is taken");
+        assert_eq!(read("view.rs"), "orange\n", "the kept change stays");
+        assert_eq!(read("gif.rs"), "frames\n", "the change in progress stays");
+        assert_eq!(pending(&dir).unwrap(), vec!["src/gif.rs".to_owned()], "still in progress, not committed");
+        assert!(behind(&dir, source.path()).is_none());
+    }
+
+    #[test]
+    fn the_workspace_follows_the_checkout_and_stops_only_on_a_conflict() {
         let source = checkout();
         let ws = tempfile::tempdir().unwrap();
         let dir = ws.path().join("workspace");
@@ -449,5 +547,8 @@ line IV
         commit_on_branch(&repo, "red", tree, vec![branch_head(&repo).unwrap()]).unwrap();
         prepare(source.path(), &dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("src").join("view.rs")).unwrap(), "orange\n");
+        // Both changed the same line: nothing moves, and why is said - a build of it is refused.
+        let why = behind(&dir, source.path()).expect("behind");
+        assert!(why.contains("src/view.rs"), "{why}");
     }
 }

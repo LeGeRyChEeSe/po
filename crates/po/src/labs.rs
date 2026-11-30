@@ -722,6 +722,23 @@ impl Tool for ApplyTool {
         let summary = input["summary"].as_str().unwrap_or("").trim().to_owned();
         let ids: Vec<u32> = input["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as u32).collect()).unwrap_or_default();
         let visible = po_tui::labs::Visible::parse(input["visible"].as_str().unwrap_or(""));
+        // Brought up to Po's source first; a workspace still behind it would build a Po older than
+        // the one in use, undoing everything since (2026-11-30): refused, nothing built.
+        if self.log
+            && let Some(source) = source_root()
+        {
+            let _ = crate::labs_git::prepare(&source, &self.source);
+            if let Some(why) = crate::labs_git::behind(&self.source, &source) {
+                return ToolOutcome::error(
+                    id,
+                    format!(
+                        "Nothing was built or installed: {why}. Installing this build would undo Po's changes since. \
+                         Carry your change onto Po's current source by hand (the conflicting files), then call po_apply again."
+                    ),
+                )
+                .with_display(t!("labs.apply.failed"));
+            }
+        }
         let pending = crate::labs_git::pending(&self.source).unwrap_or_default();
         if crate::labs_git::catalog_only(&pending) {
             return self.apply_extensions(id, &summary, &ids, visible);
