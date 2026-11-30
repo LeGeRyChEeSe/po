@@ -87,6 +87,7 @@ Divers
   /goals                  objectifs de la tâche et leur état (validé ou non)
   /cost                   dépense de la session
   /quit                   termine la session
+  /exit                   termine la session, comme /quit
 """
 en = """
 Session
@@ -172,6 +173,7 @@ Misc
   /goals                  task goals and their state (met or not)
   /cost                   spending of the session
   /quit                   end the session
+  /exit                   end the session, as /quit does
 """
 
 [cmd.fullscreen_only]

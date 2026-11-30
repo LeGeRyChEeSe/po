@@ -6857,7 +6857,7 @@ mod tests {
 
     #[test]
     fn every_command_works_during_a_turn_only_those_replacing_the_conversation_stop_it() {
-        for command in ["/new", "/clear", "/resume 3", "/quit", "/nouveau", "/quitter"] {
+        for command in ["/new", "/clear", "/resume 3", "/quit", "/exit", "/nouveau", "/quitter"] {
             assert!(stops_the_turn(command), "{command}");
         }
         for command in ["/engines", "/engines strata start", "/local", "/server load", "/compact", "/moteurs", "!git status", "/model qwen"] {

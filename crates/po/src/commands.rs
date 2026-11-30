@@ -2255,7 +2255,8 @@ mod tests {
         use po_i18n::Lang;
         let commands = [
             "/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills",
-            "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/voice", "/criteria", "/server", "/engines",
+            "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/exit", "/voice", "/criteria", "/server",
+            "/engines",
         ];
         let names = |lang| po_tui::complete::commands_from_help(po_i18n::text_in("cmd.help.text", lang).unwrap());
         let (fr, en) = (names(Lang::Fr), names(Lang::En));
