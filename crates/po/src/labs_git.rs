@@ -116,7 +116,17 @@ fn snapshot(repo: &gix::Repository, known: &Files) -> Result<ObjectId> {
             continue;
         }
         let path = entry.rela_path.to_str_lossy().into_owned();
-        let blob = repo.write_blob(std::fs::read(dir.join(&path))?)?.detach();
+        let mut bytes = std::fs::read(dir.join(&path))?;
+        // A file the repository holds with LF ends, found with CRLF ones (rewritten by `git` under
+        // `text=auto`, or by an editor): its ends are not a change. Counted as one, every line
+        // differed and the merges with Po's source conflicted (2026-12-01).
+        if bytes.windows(2).any(|w| w == b"\r\n")
+            && let Some((known_blob, _)) = known.get(&path)
+            && repo.find_blob(*known_blob).is_ok_and(|b| !b.data.contains(&b'\r'))
+        {
+            bytes = lf_ends(&bytes);
+        }
+        let blob = repo.write_blob(bytes)?.detach();
         let kind = known.get(&path).map_or(EntryKind::Blob, |(_, kind)| *kind);
         editor.upsert(path.as_str(), kind, blob)?;
     }
@@ -247,6 +257,21 @@ pub fn prepare(source: &Path, dir: &Path) -> Result<PathBuf> {
         }
     }
     Ok(dir.to_owned())
+}
+
+/// `bytes` with each CRLF turned into LF.
+fn lf_ends(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
 }
 
 /// Makes a repository of a folder as it is.
@@ -542,6 +567,23 @@ line IV
         assert_eq!(read("gif.rs"), "frames\n", "the change in progress stays");
         assert_eq!(pending(&dir).unwrap(), vec!["src/gif.rs".to_owned()], "still in progress, not committed");
         assert!(behind(&dir, source.path()).is_none());
+    }
+
+    #[test]
+    fn line_ends_rewritten_are_not_a_change_and_a_change_keeps_the_repositorys_ends() {
+        let source = checkout();
+        let ws = tempfile::tempdir().unwrap();
+        let dir = ws.path().join("workspace");
+        prepare(source.path(), &dir).unwrap();
+        let file = dir.join("src").join("view.rs");
+        std::fs::write(&file, "green\r\n").unwrap();
+        assert!(pending(&dir).unwrap().is_empty(), "only the ends changed");
+        std::fs::write(&file, "green\r\nblue\r\n").unwrap();
+        commit(&dir, "blue").unwrap();
+        let repo = open(&dir).unwrap();
+        let tree = files(&repo, tree_of(&repo, branch_head(&repo).unwrap()).unwrap()).unwrap();
+        let blob = repo.find_blob(tree["src/view.rs"].0).unwrap();
+        assert_eq!(blob.data.as_slice(), b"green\nblue\n", "recorded with the repository's ends");
     }
 
     #[test]
