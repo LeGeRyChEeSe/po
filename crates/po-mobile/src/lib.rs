@@ -557,6 +557,15 @@ impl PoCore {
         }
     }
 
+    /// Tries the change of Po Labs on trial in a session of its own, on its build; its key.
+    pub fn labs_test(&self, pc: String) -> Result<String, CoreError> {
+        match self.call(&pc, Request::LabsTest, 90)? {
+            Reply::Session { key } => Ok(key),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// Opens a saved session again (or finds it open); its key.
     pub fn resume_session(&self, pc: String, saved: String) -> Result<String, CoreError> {
         match self.call(&pc, Request::Resume { saved }, 90)? {

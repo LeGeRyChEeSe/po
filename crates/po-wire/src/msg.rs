@@ -164,6 +164,9 @@ pub enum Request {
     },
     /// Opens a saved session again (or finds it already open).
     Resume { saved: String },
+    /// Tries the change of Po Labs on trial: a session without a terminal, on the change's build,
+    /// in a folder of its own; its key. The user's Po is not touched.
+    LabsTest,
     /// Ends a session opened without a terminal.
     Close { session: String },
     /// A file for the session's folder (a photo, a document): base64, at most [`MAX_UPLOAD`]

@@ -330,6 +330,7 @@
     <string name="loaded_none">No local model loaded</string>
     <string name="loaded_session">this session</string>
     <string name="labs_trial">Change on trial</string>
+    <string name="labs_test">Try it apart</string>
     <string name="labs_keep">Keep it</string>
     <string name="labs_undo">Undo it</string>
     <string name="labs_adjust">Adjust</string>

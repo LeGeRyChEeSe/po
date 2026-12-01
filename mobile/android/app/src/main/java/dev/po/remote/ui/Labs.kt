@@ -128,6 +128,11 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                     if (adjusting) {
                         Composer(stringResource(R.string.labs_adjust_hint)) { act("adjust", text = it); adjusting = false }
                     } else {
+                        // Tried apart, in a session of its own on the change's build: the user's Po
+                        // is not touched until kept.
+                        state.open?.first?.let { pc ->
+                            Button(onClick = { onClose(); state.labsTest(pc) }) { Text(stringResource(R.string.labs_test)) }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { act("keep") }) { Text(stringResource(R.string.labs_keep)) }
                             OutlinedButton(onClick = { act("undo") }) { Text(stringResource(R.string.labs_undo)) }

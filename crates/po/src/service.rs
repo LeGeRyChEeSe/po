@@ -283,8 +283,15 @@ pub fn start_from(program: &Path) -> Result<(), String> {
 }
 
 fn spawn_program(program: &Path, args: &[&str], dir: Option<&Path>, log: &str) -> Result<u32, String> {
+    spawn_program_with(program, args, dir, log, &[])
+}
+
+fn spawn_program_with(program: &Path, args: &[&str], dir: Option<&Path>, log: &str, envs: &[(&str, &str)]) -> Result<u32, String> {
     let mut command = std::process::Command::new(program);
     command.args(args).stdin(std::process::Stdio::null());
+    for (key, value) in envs {
+        command.env(key, value);
+    }
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -760,6 +767,27 @@ impl Service {
         Err(t!("service.open_timeout").to_owned())
     }
 
+    /// The change of Po Labs on trial, tried from the phone: its build runs without a terminal in
+    /// the change's own folder, told which change (it knows how to try it), and starts at once.
+    async fn labs_test(&self) -> Result<String, String> {
+        let trial = po_tui::labs::Notebook::load().trial.ok_or_else(|| t!("labs.test.none").to_owned())?;
+        let binary = trial.binary.clone().filter(|b| Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
+        let sandbox = Path::new(&binary).parent().map(|d| d.join("sandbox")).ok_or("no folder")?;
+        std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
+        let pid = spawn_program_with(Path::new(&binary), &["--headless"], Some(&sandbox), "labs-test.log", &[(po_tui::labs::TEST_MARK, &trial.head)])?;
+        for _ in 0..120 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if live_sessions().iter().any(|l| l.pid == pid) {
+                let key = format!("live:{pid}");
+                if let Some(live) = self.find(&key).await {
+                    let _ = self.post(&live, "input", json!({"kind": "prompt", "text": t!("labs.test.start")})).await;
+                }
+                return Ok(key);
+            }
+        }
+        Err(t!("service.open_timeout").to_owned())
+    }
+
     /// Writes a file from the phone into the session's folder, under `.po/uploads`; the mention
     /// that attaches it to a message.
     async fn upload(&self, session: &str, name: &str, data: &str) -> Result<String, String> {
@@ -930,6 +958,10 @@ impl Backend for Service {
                     }
                     Reply::Session { key }
                 }
+                Err(message) => Reply::Error { message },
+            },
+            Request::LabsTest => match self.labs_test().await {
+                Ok(key) => Reply::Session { key },
                 Err(message) => Reply::Error { message },
             },
             Request::Resume { saved } => {

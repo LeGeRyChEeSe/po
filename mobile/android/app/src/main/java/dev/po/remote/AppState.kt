@@ -445,6 +445,26 @@ class AppState(private val app: PoApp) : Listener {
      * A new session: its screen opens at once, loading while the PC starts it, and everything can
      * be done there before any message (a setting, a command).
      */
+    /**
+     * Tries the change of Po Labs on trial: the PC opens a session on the change's build, in a
+     * folder of its own, which starts the test at once; its screen opens here.
+     */
+    fun labsTest(pc: String) {
+        closeConversation()
+        val pending = OPENING + "Po Labs"
+        resetConversation(pc, pending)
+        go(Screen.Conversation(pc, pending))
+        work(null, { app.core.labsTest(pc) }, failed = {
+            if (open == pc to pending) back()
+        }) { key ->
+            if (open != pc to pending) return@work
+            val at = stack.indexOfLast { it is Screen.Conversation && it.key == pending }
+            if (at >= 0) stack[at] = Screen.Conversation(pc, key)
+            open = pc to key
+            follow(pc, key)
+        }
+    }
+
     fun newSession(pc: String, project: String) {
         closeConversation()
         val pending = OPENING + project

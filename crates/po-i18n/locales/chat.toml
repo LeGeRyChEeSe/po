@@ -835,3 +835,7 @@ en = "Start testing this change."
 [labs.apply.set_apart]
 fr = "Po Labs : changement prêt à tester à part - {summary}"
 en = "Po Labs: change ready to try apart - {summary}"
+
+[labs.test.none]
+fr = "Aucun changement de Po Labs à l'essai."
+en = "No change of Po Labs on trial."

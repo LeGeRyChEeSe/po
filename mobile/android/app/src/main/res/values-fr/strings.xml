@@ -330,6 +330,7 @@
     <string name="loaded_none">Aucun modèle local chargé</string>
     <string name="loaded_session">cette session</string>
     <string name="labs_trial">Changement à l\'essai</string>
+    <string name="labs_test">Tester à part</string>
     <string name="labs_keep">Le garder</string>
     <string name="labs_undo">L\'annuler</string>
     <string name="labs_adjust">Ajuster</string>
