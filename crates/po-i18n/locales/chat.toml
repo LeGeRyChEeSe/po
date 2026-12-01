@@ -803,3 +803,19 @@ en = "{model} is ready on port {port}."
 [chat.background.handed_out_failed]
 fr = "Le chargement confié hors du script n'a pas abouti : po load dans un terminal dira pourquoi."
 en = "The load handed outside the script did not succeed: po load in a terminal will say why."
+
+[guardian.ram_floor]
+fr = "Gardien : plus que {free} Go de RAM libre pendant la génération - ComfyUI arrêté d'office pour éviter le gel du PC. {how}"
+en = "Guardian: only {free} GB of RAM left during the generation - ComfyUI stopped to keep the PC from freezing. {how}"
+
+[guardian.stopped]
+fr = "La pause reste posée : le script qui l'a posée la lève, sinon F4 (Reprendre la main)."
+en = "The pause stays: the script that set it lifts it, else F4 (Take back)."
+
+[guardian.stop_failed]
+fr = "L'arrêt n'a pas abouti ({err}) : arrêtez ComfyUI à la main."
+en = "Stopping it failed ({err}): stop ComfyUI by hand."
+
+[guardian.forgotten]
+fr = "Gardien : le moteur est en pause depuis {minutes} min, mais ComfyUI ne tourne plus et les cartes sont vides depuis 5 min. Si la génération est finie, F4 (Reprendre la main) relance le moteur."
+en = "Guardian: the engine has been paused for {minutes} min, but ComfyUI is gone and the cards empty for 5 min. If the generation is over, F4 (Take back) starts the engine again."

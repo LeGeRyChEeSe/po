@@ -264,6 +264,8 @@ pub struct App {
     pub labs_failed: Option<String>,
     /// The local engine is stopped on purpose by a script (`po hold`) and the turn waits for it:
     /// shown above the input with a button to take the hand back.
+    /// When the guardian last looked (see `Host::guard`).
+    guard_at: std::time::Instant,
     pub model_hold: Option<ModelHold>,
     /// A touch or the phone asked for the hand back: done by the loop, which has the host.
     pub take_back_wanted: bool,
@@ -625,6 +627,7 @@ impl App {
             model_hold: None,
             take_back_wanted: false,
             watch_at: std::time::Instant::now(),
+            guard_at: std::time::Instant::now(),
             jobs_known: None,
             jobs_quiet: true,
             restart_noted: false,
@@ -1767,6 +1770,12 @@ pub trait Host {
         None
     }
 
+    /// During such a pause, every few seconds: the guardian's watch (memory, ComfyUI, a pause
+    /// nothing lifts). Returns what to tell the user.
+    fn guard(&mut self, _held_secs: u64) -> Vec<String> {
+        Vec::new()
+    }
+
     /// During a pause a script put on the local engine (`po hold`), the user wants the hand
     /// back: the script is asked to stop its work and give the engine back. What to tell them.
     fn take_back(&mut self) -> String {
@@ -2169,6 +2178,15 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
             changed = true;
         }
         _ => {}
+    }
+    // The guardian keeps watch while the engine is paused: what the model cannot see then.
+    if let Some(held) = app.model_hold.as_ref().map(|h| h.since.elapsed().as_secs())
+        && app.guard_at.elapsed() >= Duration::from_secs(15)
+    {
+        app.guard_at = std::time::Instant::now();
+        for text in host.guard(held) {
+            heads(app, text);
+        }
     }
     let jobs = po_tools::jobs::list();
     if let Some(known) = app.jobs_known.take() {

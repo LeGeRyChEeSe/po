@@ -18,6 +18,7 @@ mod engines_ops;
 mod engines_ui;
 mod friction;
 mod github;
+mod guardian;
 mod headless;
 mod instructions;
 mod kv;

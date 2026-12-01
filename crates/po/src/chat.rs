@@ -1054,6 +1054,7 @@ pub async fn run(
             friction_notes,
             discovered: Arc::default(),
             profile_checked: false,
+            guardian: crate::guardian::Guardian::default(),
             local,
             extras,
             autosave: Autosave { store: SessionStore::default_location(), workspace: workspace_path.clone(), mode, id: session_id.clone() },
@@ -1660,6 +1661,8 @@ struct PoHost {
     discovered: Arc<std::sync::Mutex<Option<Vec<ResolvedModel>>>>,
     /// The session's model was checked against its profile's start settings (once a session).
     profile_checked: bool,
+    /// Keeps watch while a script holds the engine.
+    guardian: crate::guardian::Guardian,
 }
 
 /// What it takes to open the Po Labs session: the same models, approvals and questions as the
@@ -1838,6 +1841,10 @@ impl po_tui::Host for PoHost {
         let a = &mut self.autosave;
         let mut id = a.id.clone();
         let _ = save_session(&a.store, agent, &a.workspace, a.mode, &mut id);
+    }
+
+    fn guard(&mut self, held_secs: u64) -> Vec<String> {
+        self.guardian.tick(held_secs)
     }
 
     fn engine_hold(&self) -> Option<(String, u64, bool)> {
