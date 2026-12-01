@@ -218,13 +218,6 @@
     <string name="effort_low">Faible</string>
     <string name="effort_medium">Moyen</string>
     <string name="effort_high">Élevé</string>
-    <string name="mode_sheet_title">Mode de travail</string>
-    <string name="mode_plan_tag">Lecture seule</string>
-    <string name="mode_plan_desc">"Explore le code et propose un plan d'action sans modifier les fichiers. Idéal pour l'analyse et la préparation."</string>
-    <string name="mode_build_tag">Recommandé</string>
-    <string name="mode_build_desc">"Le mode le plus efficace au quotidien. Modifie les fichiers, exécute les outils et demande confirmation pour les actions sensibles."</string>
-    <string name="mode_bypass_tag">Autonome</string>
-    <string name="mode_bypass_desc">"Exécution autonome continue sans demander de confirmation intermédiaire. Idéal pour les workflows automatisés."</string>
     <string name="mode_active">Actif</string>
     <string name="language_title">Langue de l\'application</string>
     <string name="language_hint">S\'applique à l\'interface mobile et aux éléments de Po indépendamment de la session PC.</string>
@@ -316,10 +309,7 @@
     <string name="ram_amount">%1$.1f Go RAM</string>
     <string name="models_available">Modèles disponibles</string>
     <string name="mode_auto">Auto</string>
-    <string name="mode_auto_tag">Lent · ~3× plus long</string>
-    <string name="mode_auto_desc">Po se fixe des objectifs vérifiables et relance le travail jusqu’à ce qu’ils passent. Mesuré : pas plus juste que Builder, environ 3 fois plus long et 2 à 10 fois plus de tokens. À réserver à une tâche longue laissée sans surveillance, dont le résultat se vérifie (tests, commande). Les actions sensibles demandent votre accord.</string>
     <string name="mode_auto_bypass">Auto · bypass</string>
-    <string name="mode_auto_bypass_desc">Comme auto, au même coût, sans aucune demande d’autorisation pour toute la session. Pour une tâche longue sans surveillance, dans un projet que vous pouvez restaurer.</string>
     <string name="update_available">Po %1$s est disponible</string>
     <string name="update_install">Mettre à jour</string>
     <string name="update_later">Plus tard</string>
@@ -397,7 +387,7 @@
     <string name="labs_status_refused">annulée</string>
     <string name="labs_status_dropped">retirée</string>
     <string name="labs_watching">Tu suis Po Labs en direct. Il travaille dans sa propre copie de Po : la tienne n\'est pas touchée tant que tu n\'as pas gardé le changement.</string>
-    <string name="labs_no_holder">Aucune session Po ne tient Po Labs en ce moment : ouvre-en une dans un terminal pour qu\'il travaille. Tu peux quand même ordonner les idées et tester les essais mis de côté.</string>
+    <string name="labs_no_holder">Po Labs ne tourne pas encore sur ce PC. Tu peux quand même ordonner les idées et tester les essais mis de côté.</string>
     <string name="labs_home_counts">%1$d idées en file · %2$d à tester plus tard</string>
     <string name="menu">Menu</string>
     <string name="cp_for_you">À toi</string>

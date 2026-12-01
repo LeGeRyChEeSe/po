@@ -277,6 +277,58 @@ mod tests {
         }
     }
 
+    /// Turns that read as written by a model (Wikipedia's "Signs of AI writing", as the humanizer
+    /// skill lists them; see docs/style.md): none in what Po shows, in the terminal or on the phone.
+    #[test]
+    fn no_text_reads_as_written_by_a_model() {
+        const WORDS: &[&str] = &[
+            "delve", "crucial", "seamless", "seamlessly", "leverage", "showcase", "testament", "tapestry", "vibrant", "pivotal",
+            "meticulous", "meticulously", "effortless", "effortlessly", "game-changer", "game changer",
+        ];
+        const PHRASES: &[&str] = &[
+            "not just", "not only", "not merely", "great question", "i hope this helps", "let's dive", "here's what you need",
+            "n'hésitez pas", "plongeons", "il est important de noter", "il est essentiel de", "incontournable", "sans effort",
+            "en toute simplicité", "révolutionnaire", "excellente question", "voici ce que vous devez savoir", "non seulement",
+            "pas seulement", "idéal pour", "ideal for", "le plus efficace", "the most efficient",
+        ];
+        let lower_words = |text: &str| text.to_lowercase();
+        let mut found = Vec::new();
+        let mut check = |place: String, text: &str| {
+            let low = lower_words(text).replace('\u{2019}', "'");
+            if text.contains(['\u{2014}', '\u{2013}']) {
+                found.push(format!("{place}: a long dash (use a comma, a colon, parentheses or \" - \")"));
+            }
+            for word in WORDS {
+                if low.split(|c: char| !c.is_alphanumeric() && c != '-').any(|w| w == *word) {
+                    found.push(format!("{place}: \"{word}\""));
+                }
+            }
+            for phrase in PHRASES {
+                if low.contains(phrase) {
+                    found.push(format!("{place}: \"{phrase}\""));
+                }
+            }
+        };
+        for (name, text) in CATALOGS {
+            let table = text.parse::<toml::Table>().unwrap();
+            let mut keys = Catalog::new();
+            flatten(&table, String::new(), &mut keys);
+            for (key, [fr, en]) in keys {
+                check(format!("{name}: {key} (fr)"), fr);
+                check(format!("{name}: {key} (en)"), en);
+            }
+        }
+        // The phone's texts, when the app is in the same tree.
+        let res = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mobile/android/app/src/main/res");
+        for folder in ["values", "values-fr"] {
+            let Ok(xml) = std::fs::read_to_string(res.join(folder).join("strings.xml")) else { continue };
+            for line in xml.lines().filter(|l| l.contains("<string ")) {
+                check(format!("{folder}/strings.xml: {}", line.trim()), line);
+            }
+        }
+        assert!(found.is_empty(), "{} text(s) to write again:\n{}", found.len(), found.join("\n"));
+    }
+
     #[test]
     fn no_key_is_defined_twice() {
         let mut seen: HashMap<String, &str> = HashMap::new();

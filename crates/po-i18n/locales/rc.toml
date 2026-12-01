@@ -573,8 +573,8 @@ fr = "Rien n'a été entendu."
 en = "Nothing was heard."
 
 [service.labs_no_holder]
-fr = "Aucune session Po n'est ouverte avec Po Labs sur ce PC : ouvrez-en une (terminal ou depuis l'app) pour qu'il travaille."
-en = "No Po session holds Po Labs on this PC: open one (in a terminal or from the app) so that it can work."
+fr = "Po Labs ne tourne pas sur ce PC : il démarre avec le service Po quand Po Labs est activé (/labs)."
+en = "Po Labs is not running on this PC: it starts with the Po service when Po Labs is on (/labs)."
 
 [service.labs_old_holder]
 fr = "Po Labs travaille dans une session ouverte : il continue là-bas."

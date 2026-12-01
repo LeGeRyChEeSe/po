@@ -218,13 +218,6 @@
     <string name="effort_low">Low</string>
     <string name="effort_medium">Medium</string>
     <string name="effort_high">High</string>
-    <string name="mode_sheet_title">Work mode</string>
-    <string name="mode_plan_tag">Read-only</string>
-    <string name="mode_plan_desc">Explores code and proposes a detailed plan without modifying files. Best for analysis and planning.</string>
-    <string name="mode_build_tag">Recommended</string>
-    <string name="mode_build_desc">The most efficient mode day to day. Edits files, runs commands, and asks confirmation for sensitive actions.</string>
-    <string name="mode_bypass_tag">Autonomous</string>
-    <string name="mode_bypass_desc">Continuous autonomous execution without intermediate confirmation prompts. Best for trusted flows.</string>
     <string name="mode_active">Active</string>
     <string name="language_title">App language</string>
     <string name="language_hint">Applies to the mobile interface and Po elements independently of the PC session.</string>
@@ -316,10 +309,7 @@
     <string name="ram_amount">%1$.1f GB RAM</string>
     <string name="models_available">Available models</string>
     <string name="mode_auto">Auto</string>
-    <string name="mode_auto_tag">Slow · ~3× longer</string>
-    <string name="mode_auto_desc">Po sets itself verifiable goals and keeps working until they pass. Measured: no more accurate than Builder, about 3 times slower and 2 to 10 times more tokens. Keep it for a long task left unattended whose result can be checked (tests, a command). Sensitive actions ask for your approval.</string>
     <string name="mode_auto_bypass">Auto · bypass</string>
-    <string name="mode_auto_bypass_desc">Like auto, at the same cost, without any approval request for the whole session. For a long unattended task, in a project you can restore.</string>
     <string name="update_available">Po %1$s is available</string>
     <string name="update_install">Update</string>
     <string name="update_later">Later</string>
@@ -397,7 +387,7 @@
     <string name="labs_status_refused">undone</string>
     <string name="labs_status_dropped">withdrawn</string>
     <string name="labs_watching">You are watching Po Labs at work, live. It works in its own copy of Po: yours is not touched until you keep the change.</string>
-    <string name="labs_no_holder">No Po session holds Po Labs right now: open one in a terminal for it to work. You can still order the ideas and test the changes set aside.</string>
+    <string name="labs_no_holder">Po Labs is not running on this PC yet. You can still order the ideas and test the changes set aside.</string>
     <string name="labs_home_counts">%1$d ideas in line · %2$d to test later</string>
     <string name="menu">Menu</string>
     <string name="cp_for_you">For you</string>
