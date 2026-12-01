@@ -491,3 +491,19 @@ en = "Applied at once: try a few. The phone has its own themes."
 [menu.rigor]
 fr = "Méthode d'un tour"
 en = "A turn's method"
+
+[menu.labs.parked]
+fr = "Essais mis de côté"
+en = "Trials set aside"
+
+[menu.labs.parked_test]
+fr = "Tester (dans une fenêtre à part)"
+en = "Test (in a window of its own)"
+
+[menu.labs.parked_resume]
+fr = "Reprendre l'essai maintenant"
+en = "Put it back on trial now"
+
+[menu.labs.parked_drop]
+fr = "Abandonner ce changement"
+en = "Throw this change away"

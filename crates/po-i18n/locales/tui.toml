@@ -1369,3 +1369,75 @@ en = "Test"
 [tui.labs.test_opened]
 fr = "essai ouvert dans une fenêtre à part : ton Po n'est pas touché"
 en = "change opened in a window of its own: your Po is not touched"
+
+[tui.labs.key_park]
+fr = "p"
+en = "l"
+
+[tui.labs.parking]
+fr = "Mise de côté de « {summary} »…"
+en = "Setting “{summary}” aside…"
+
+[tui.labs.parked]
+fr = "Essai mis de côté, avec sa version prête à tester quand vous voulez (/labs parked). Po Labs passe à la demande suivante."
+en = "Trial set aside, its build ready to test whenever you like (/labs parked). Po Labs moves on to the next request."
+
+[tui.labs.park_failed]
+fr = "Impossible de mettre l'essai de côté : {err}"
+en = "Could not set the trial aside: {err}"
+
+[tui.labs.park_unavailable]
+fr = "Ce changement a déjà été installé : il ne peut pas attendre, gardez-le ou annulez-le"
+en = "This change was already installed: it cannot wait, keep it or undo it"
+
+[tui.labs.unparking]
+fr = "Reprise de « {summary} »…"
+en = "Taking “{summary}” up again…"
+
+[tui.labs.unparked]
+fr = "« {summary} » est de nouveau à l'essai"
+en = "“{summary}” is on trial again"
+
+[tui.labs.unpark_busy]
+fr = "Un autre changement est déjà à l'essai : donnez d'abord votre avis dessus"
+en = "Another change is already on trial: give your verdict on it first"
+
+[tui.labs.unpark_failed]
+fr = "Impossible de reprendre l'essai (il reste de côté) : {err}"
+en = "Could not take the trial up again (it stays aside): {err}"
+
+[tui.labs.parked_dropped]
+fr = "Essai abandonné : {summary}"
+en = "Trial thrown away: {summary}"
+
+[tui.labs.parked_gone]
+fr = "Cet essai n'est plus de côté"
+en = "This trial is no longer set aside"
+
+[tui.labs.first]
+fr = "La demande #{id} passe en premier"
+en = "Request #{id} comes next"
+
+[tui.labs.held]
+fr = "La demande #{id} est en attente : Po Labs la laisse de côté"
+en = "Request #{id} is on hold: Po Labs leaves it aside"
+
+[tui.labs.unheld]
+fr = "La demande #{id} reprend sa place"
+en = "Request #{id} is back in line"
+
+[tui.labs.moved]
+fr = "Ordre des demandes changé"
+en = "Order of the requests changed"
+
+[tui.labs.no_such_request]
+fr = "Pas de demande ouverte #{id}"
+en = "No open request #{id}"
+
+[tui.labs.on_hold]
+fr = "en attente"
+en = "on hold"
+
+[tui.labs.parked_count]
+fr = "{n} essai(s) mis de côté, à tester quand vous voulez : /labs parked"
+en = "{n} trial(s) set aside, to test whenever you like: /labs parked"

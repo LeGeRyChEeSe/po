@@ -658,8 +658,62 @@ impl Service {
     }
 
     async fn find(&self, key: &str) -> Option<Live> {
+        // Po Labs' own session, served by the session holding it under `/labs`.
+        if let Some(pid) = key.strip_prefix("labs:") {
+            let pid: u32 = pid.parse().ok()?;
+            return live_sessions().into_iter().find(|l| l.pid == pid).map(|l| Live { url: format!("{}/labs", l.url), ..l });
+        }
         let pid: u32 = key.strip_prefix("live:")?.parse().ok()?;
         live_sessions().into_iter().find(|l| l.pid == pid)
+    }
+
+    /// Po Labs on this PC: as the session holding it publishes it, else from its notebook.
+    async fn labs_overview(&self) -> po_wire::LabsOverview {
+        let mut overview = po_wire::LabsOverview { enabled: crate::labs::enabled(), ..Default::default() };
+        for (live, info) in self.live().await {
+            let published = &info["status"]["labs_state"];
+            let Ok(state) = serde_json::from_value::<po_wire::LabsState>(published.clone()) else { continue };
+            if published.is_null() || state.state == "elsewhere" {
+                continue;
+            }
+            overview.holder = Some(format!("live:{}", live.pid));
+            overview.project = Some(folder_name(&live.workspace));
+            if matches!(state.state.as_str(), "working" | "front" | "paused" | "busy") {
+                overview.live = Some(format!("labs:{}", live.pid));
+            }
+            overview.state = state;
+            return overview;
+        }
+        overview.state = po_tui::labs_notebook_state(&po_tui::labs::Notebook::load());
+        overview.state.state = if overview.enabled { "idle" } else { "off" }.to_owned();
+        overview
+    }
+
+    /// An action from Po Labs' screen: the notebook's order at once (every Po reads it again
+    /// within a second), the rest by the session holding Po Labs, as its own buttons would.
+    async fn labs_act(&self, action: &str, id: Option<u32>, text: Option<String>) -> Result<String, String> {
+        if let Some(done) = po_tui::labs_order(action, id, text.as_deref()) {
+            return done;
+        }
+        let text = text.filter(|t| !t.trim().is_empty());
+        match (action, id, text.as_deref()) {
+            ("add", _, Some(summary)) => {
+                po_tui::labs::Notebook::modify(|b| b.add(summary, "idea", false)).map_err(|e| e.to_string())?;
+                return Ok(t!("tui.labs.request_added").to_owned());
+            }
+            ("drop", Some(id), _) => {
+                po_tui::labs::Notebook::modify(|b| b.set_status(id, po_tui::labs::Status::Dropped)).map_err(|e| e.to_string())?;
+                return Ok(t!("tui.labs.request_dropped").to_owned());
+            }
+            _ => {}
+        }
+        let overview = self.labs_overview().await;
+        let holder = overview.holder.ok_or_else(|| t!("service.labs_no_holder").to_owned())?;
+        let live = self.find(&holder).await.ok_or_else(|| t!("service.session_gone").to_owned())?;
+        let input = po_wire::Input::Labs { action: action.to_owned(), id, text };
+        let answer = self.post(&live, "input", serde_json::to_value(&input).unwrap_or_default()).await?;
+        let said = answer["text"].as_str().unwrap_or_default().to_owned();
+        if answer["error"].as_bool().unwrap_or(false) { Err(said) } else { Ok(said) }
     }
 
     async fn projects(&self) -> Vec<ProjectInfo> {
@@ -769,8 +823,13 @@ impl Service {
 
     /// The change of Po Labs on trial, tried from the phone: its build runs without a terminal in
     /// the change's own folder, told which change (it knows how to try it), and starts at once.
-    async fn labs_test(&self) -> Result<String, String> {
-        let trial = po_tui::labs::Notebook::load().trial.ok_or_else(|| t!("labs.test.none").to_owned())?;
+    async fn labs_test(&self, head: Option<&str>) -> Result<String, String> {
+        let book = po_tui::labs::Notebook::load();
+        let trial = match head {
+            Some(head) => book.parked(head).cloned(),
+            None => book.trial,
+        }
+        .ok_or_else(|| t!("labs.test.none").to_owned())?;
         let binary = trial.binary.clone().filter(|b| Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
         let sandbox = Path::new(&binary).parent().map(|d| d.join("sandbox")).ok_or("no folder")?;
         std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
@@ -976,8 +1035,13 @@ impl Backend for Service {
                 }
                 Err(message) => Reply::Error { message },
             },
-            Request::LabsTest => match self.labs_test().await {
+            Request::LabsTest { head } => match self.labs_test(head.as_deref()).await {
                 Ok(key) => Reply::Session { key },
+                Err(message) => Reply::Error { message },
+            },
+            Request::Labs => Reply::Labs { labs: Box::new(self.labs_overview().await) },
+            Request::LabsAct { action, id, text } => match self.labs_act(&action, id, text).await {
+                Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },
             Request::Resume { saved } => {

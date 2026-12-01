@@ -189,3 +189,23 @@ en = "Connected to GitHub as {login}: sending…"
 [labs.github_conflict]
 fr = "Rien n'a été envoyé : ces fichiers ont changé dans Po depuis votre modification ({files}). Mettez Po à jour, puis refaites la modification avec Po Labs."
 en = "Nothing was sent: these files changed in Po since your change ({files}). Update Po, then make the change again with Po Labs."
+
+[labs.order_usage]
+fr = "Usage : /labs first|hold|unhold <n°> ou /labs move <n°> <place>"
+en = "Usage: /labs first|hold|unhold <no.> or /labs move <no.> <place>"
+
+[labs.parked_title]
+fr = "Essais mis de côté"
+en = "Trials set aside"
+
+[labs.parked_none]
+fr = "Aucun : « Plus tard » sur un essai le met de côté avec sa version prête à tester."
+en = "None: “Later” on a trial sets it aside with its build ready to test."
+
+[labs.parked_hint]
+fr = "/labs parked test|resume|drop <identifiant> - ou /labs parked pour choisir"
+en = "/labs parked test|resume|drop <id> - or /labs parked to choose"
+
+[labs.parked_asked]
+fr = "C'est noté : Po s'en occupe dès qu'il est libre."
+en = "Noted: Po does it as soon as it is free."

@@ -304,6 +304,24 @@ pub struct HoldRec {
     pub may_force: bool,
 }
 
+/// Po Labs on a PC, for its own screen (see `po_wire::LabsOverview`).
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct LabsOverviewRec {
+    pub enabled: bool,
+    pub state: LabsRec,
+    /// The open session holding Po Labs.
+    pub holder: Option<String>,
+    pub project: Option<String>,
+    /// Po Labs' own session to follow live (`labs:<pid>`).
+    pub live: Option<String>,
+}
+
+impl From<&po_wire::LabsOverview> for LabsOverviewRec {
+    fn from(o: &po_wire::LabsOverview) -> Self {
+        Self { enabled: o.enabled, state: LabsRec::from(&o.state), holder: o.holder.clone(), project: o.project.clone(), live: o.live.clone() }
+    }
+}
+
 /// Po Labs as the terminal shows it (see `po_wire::LabsState`).
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
 pub struct LabsRec {
@@ -314,7 +332,16 @@ pub struct LabsRec {
     /// "requests", "adjust", "verdict", "draft", "share"; `None`: nothing proposed.
     pub ask: Option<String>,
     pub elsewhere: Option<String>,
+    /// Still to do, in the user's order.
     pub requests: Vec<LabsRequestRec>,
+    /// Already worked on, newest first.
+    pub history: Vec<LabsRequestRec>,
+    /// The request worked on now.
+    pub current: Option<u32>,
+    /// The Po Labs session working on it (saved session id).
+    pub session: Option<String>,
+    /// Changes whose test was put off.
+    pub parked: Vec<LabsParkedRec>,
     pub trial: Option<LabsTrialRec>,
     pub review: Vec<LabsContributionRec>,
     pub done: u32,
@@ -329,6 +356,19 @@ pub struct LabsRequestRec {
     pub kind: String,
     pub core: bool,
     pub date: String,
+    /// "pending", "held", "trial", "later", "done", "dropped", "refused".
+    pub status: String,
+    /// Sessions that worked on it, oldest first.
+    pub sessions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct LabsParkedRec {
+    pub head: String,
+    pub ids: Vec<u32>,
+    pub summary: String,
+    pub date: String,
+    pub test_plan: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -337,6 +377,9 @@ pub struct LabsTrialRec {
     pub summary: String,
     pub awaiting_verdict: bool,
     pub revisions: Vec<String>,
+    pub test_plan: String,
+    /// It can wait to be tried later.
+    pub can_wait: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -348,6 +391,20 @@ pub struct LabsContributionRec {
     pub core: bool,
 }
 
+impl From<&po_wire::LabsRequest> for LabsRequestRec {
+    fn from(r: &po_wire::LabsRequest) -> Self {
+        Self {
+            id: r.id,
+            summary: r.summary.clone(),
+            kind: r.kind.clone(),
+            core: r.core,
+            date: r.date.clone(),
+            status: r.status.clone(),
+            sessions: r.sessions.clone(),
+        }
+    }
+}
+
 impl From<&po_wire::LabsState> for LabsRec {
     fn from(l: &po_wire::LabsState) -> Self {
         Self {
@@ -356,16 +413,28 @@ impl From<&po_wire::LabsState> for LabsRec {
             activity: l.activity.clone(),
             ask: l.ask.clone(),
             elsewhere: l.elsewhere.clone(),
-            requests: l
-                .requests
+            requests: l.requests.iter().map(LabsRequestRec::from).collect(),
+            history: l.history.iter().map(LabsRequestRec::from).collect(),
+            current: l.current,
+            session: l.session.clone(),
+            parked: l
+                .parked
                 .iter()
-                .map(|r| LabsRequestRec { id: r.id, summary: r.summary.clone(), kind: r.kind.clone(), core: r.core, date: r.date.clone() })
+                .map(|p| LabsParkedRec {
+                    head: p.head.clone(),
+                    ids: p.ids.clone(),
+                    summary: p.summary.clone(),
+                    date: p.date.clone(),
+                    test_plan: p.test_plan.clone(),
+                })
                 .collect(),
             trial: l.trial.as_ref().map(|t| LabsTrialRec {
                 ids: t.ids.clone(),
                 summary: t.summary.clone(),
                 awaiting_verdict: t.awaiting_verdict,
                 revisions: t.revisions.clone(),
+                test_plan: t.test_plan.clone(),
+                can_wait: t.can_wait,
             }),
             review: l
                 .review

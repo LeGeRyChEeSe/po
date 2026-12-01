@@ -1697,7 +1697,7 @@ impl LabsFactory {
         }
         let mut system = system_prompt(&source, &serving_description(&self.resolved), false);
         system.push_str("\n\n");
-        system.push_str(&crate::labs::implementation_guide(&source, &book.trial_text(), &book.pending_text()));
+        system.push_str(&crate::labs::implementation_guide(&source, &book.trial_text(), &book.current_text()));
         let ctx = ToolContext::new(Workspace::new(&source));
         // Its requests say who asks: working alongside, they show in the user's session.
         let approver: Arc<dyn Approver> = Arc::new(LabsApprover(self.approver.clone()));
@@ -1743,7 +1743,8 @@ impl LabsFactory {
             None => {
                 let id = po_agent::store::generate_id();
                 agent.session_key = Some(id.clone());
-                let _ = po_tui::labs::Notebook::modify(|book| book.session = Some(id));
+                // Kept with the request it works on: its history, to follow and read again.
+                let _ = po_tui::labs::Notebook::modify(|book| book.attach_session(&id));
             }
         }
         Some(agent)
@@ -1934,6 +1935,20 @@ impl po_tui::Host for PoHost {
     fn labs_undo(&mut self, trial: &po_tui::labs::Trial) -> po_tui::LabsWork<()> {
         let trial = trial.clone();
         Box::pin(async move { crate::labs::undo_trial(&trial).await })
+    }
+
+    fn labs_park(&mut self, trial: &po_tui::labs::Trial) -> po_tui::LabsWork<()> {
+        let trial = trial.clone();
+        Box::pin(async move { crate::labs::park_trial(&trial).await })
+    }
+
+    fn labs_unpark(&mut self, trial: &po_tui::labs::Trial) -> po_tui::LabsWork<(String, String, Option<String>)> {
+        let trial = trial.clone();
+        Box::pin(async move { crate::labs::unpark_trial(&trial).await })
+    }
+
+    fn labs_drop_parked(&mut self, trial: &po_tui::labs::Trial) {
+        crate::labs::drop_parked(trial);
     }
 
     fn contribution_job(&mut self, kept: &po_tui::labs::Kept, remark: Option<&str>) -> Option<po_tui::labs::ContributionJob> {

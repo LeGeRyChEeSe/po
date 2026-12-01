@@ -259,10 +259,10 @@ pub fn implementation_guide(source: &std::path::Path, trial: &str, pending: &str
     format!(
         "## Po Labs session\n\
          You are Po Labs: a session of Po dedicated to changing Po's own source code, which is your workspace \
-         ({root}), a copy of Po's source kept in git. The user asked for the changes below while using Po. Work \
-         like a pupil with homework: one change at a time, handed in before the next. Pick the request that matters \
-         most (a bug before an idea), or a few that touch the same thing, and implement it from start to finish \
-         without asking for confirmation, like a developer applying feedback:\n\
+         ({root}), a copy of Po's source kept in git. The user asked for the change below while using Po. This \
+         session is dedicated to that one request: the user chose the order of their requests, and each one gets a \
+         session of its own, which they can follow live and read again later. Implement it from start to finish \
+         without asking for confirmation, like a developer applying feedback, and touch nothing else:\n\
          1. Find the place with the map below; to locate a symbol, use `grep`. Read only the file you need. \
          Changes in this workspace need no approval.\n\
          2. Keep the change minimal, in the style of the surrounding code. A text shown to the user goes through \
@@ -271,7 +271,7 @@ pub fn implementation_guide(source: &std::path::Path, trial: &str, pending: &str
          see it at work. It builds Po, installs it, records the change and restarts Po on the new build when your \
          turn ends. If it returns compiler errors, fix them and call it again.\n\
          4. End with one or two sentences: what changed. Then stop: the user tries the change and says whether to \
-         keep it, undo it or adjust it; the other requests wait until then.\n\
+         keep it, undo it, adjust it or try it later; the next request gets a session of its own.\n\
          When a skill (instructions the model follows when relevant), a subagent or a status line is enough for \
          what the user wants, make it an extension of Po's community catalog rather than changing Po's code: a \
          folder catalog/<name>/ (lowercase letters, digits, dashes) with an extension.toml (title, description in \
@@ -283,7 +283,7 @@ pub fn implementation_guide(source: &std::path::Path, trial: &str, pending: &str
          When you are asked to adjust the change on trial, change it as asked and call po_apply again.\n\
          If the user pauses you, stop after the current tool: you will resume where you left off.\n\n\
          Change on trial:\n{trial}\n\n\
-         Pending requests:\n{pending}\n\n{map}",
+         Your request:\n{pending}\n\n{map}",
         root = source.display(),
         map = include_str!("labs_map.md")
     )
@@ -659,6 +659,64 @@ pub async fn undo_trial(trial: &po_tui::labs::Trial) -> Result<(), String> {
     po_tui::labs::mark_installed(&format!("undo {}", trial.head));
     po_tui::request_restart();
     Ok(())
+}
+
+/// Sets the change on trial aside, to be tried later: it leaves the workspace (taken out like an
+/// undo, its commits kept in the history, so the next request starts without it) and its build
+/// stays in its folder, to be tried whenever the user likes.
+pub async fn park_trial(trial: &po_tui::labs::Trial) -> Result<(), String> {
+    let source = workspace().ok_or_else(|| t!("tui.labs.no_source").to_owned())?;
+    if !trial.base.is_empty() && trial.base != trial.head {
+        crate::labs_git::revert(&source, &trial.base, &trial.head).map_err(|e| e.to_string())?;
+    }
+    sync_extensions(&source);
+    Ok(())
+}
+
+/// Takes a change set aside up again: replayed on the workspace as it is now. Its build is kept
+/// when the code did not move in between, else it is built again (and the change stays aside if
+/// that fails). Gives its new base, head and build.
+pub async fn unpark_trial(trial: &po_tui::labs::Trial) -> Result<(String, String, Option<String>), String> {
+    let source = workspace().ok_or_else(|| t!("tui.labs.no_source").to_owned())?;
+    let onto = crate::labs_git::head(&source).map_err(|e| e.to_string())?;
+    let head = crate::labs_git::replay(&source, &trial.base, &trial.head, &onto, &trial.summary).map_err(|e| e.to_string())?;
+    crate::labs_git::restore(&source, &head).map_err(|e| e.to_string())?;
+    sync_extensions(&source);
+    let moved = !crate::labs_git::changed_files(&source, &trial.base, &onto).unwrap_or_default().is_empty();
+    let changed = crate::labs_git::changed_files(&source, &onto, &head).unwrap_or_default();
+    let old_dir = trial_dir(&trial.head);
+    let new_dir = trial_dir(&head).ok_or("no folder for Po Labs")?;
+    // The same code as when it was built: its build is still right, under its new name.
+    if !moved || crate::labs_git::catalog_only(&changed) {
+        let Some(binary) = trial.binary.as_deref().map(PathBuf::from) else { return Ok((onto, head, None)) };
+        if let Some(old) = old_dir.filter(|d| *d != new_dir && d.is_dir())
+            && std::fs::rename(&old, &new_dir).is_ok()
+        {
+            let moved_binary = new_dir.join(binary.file_name().unwrap_or_default());
+            return Ok((onto, head, Some(moved_binary.display().to_string())));
+        }
+        return Ok((onto, head, Some(binary.display().to_string())));
+    }
+    let tool = ApplyTool::for_workspace(source.clone());
+    if let Err(errors) = tool.build().await {
+        // Nothing changes: the workspace goes back, the change stays aside.
+        let _ = crate::labs_git::restore(&source, &onto);
+        sync_extensions(&source);
+        return Err(errors);
+    }
+    let binary = new_dir.join(tool.artifact.file_name().unwrap_or_default());
+    std::fs::create_dir_all(&new_dir).and_then(|_| std::fs::copy(&tool.artifact, &binary).map(|_| ())).map_err(|e| e.to_string())?;
+    if let Some(old) = old_dir.filter(|d| *d != new_dir) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    Ok((onto, head, Some(binary.display().to_string())))
+}
+
+/// Throws away a change set aside: its build goes; the workspace no longer has it.
+pub fn drop_parked(trial: &po_tui::labs::Trial) {
+    if let Some(dir) = trial_dir(&trial.head) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Removes the binaries set aside by Po Labs' installs (`po.old-…`), except the one the change on
@@ -1182,7 +1240,7 @@ mod tests {
     #[test]
     fn the_labs_session_gets_the_steps_the_requests_and_the_map() {
         let guide = implementation_guide(std::path::Path::new("/src/po"), "(no change on trial)", "#1 [improvement] make tool calls orange");
-        for needed in ["/src/po", "po_apply", "#1 [improvement] make tool calls orange", "render_tools", "po_i18n::t!", "pause", "one change at a time", "(no change on trial)"] {
+        for needed in ["/src/po", "po_apply", "#1 [improvement] make tool calls orange", "render_tools", "po_i18n::t!", "pause", "dedicated to that one request", "session of its own", "(no change on trial)"] {
             assert!(guide.contains(needed), "{needed} missing");
         }
     }

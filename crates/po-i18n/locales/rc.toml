@@ -563,3 +563,7 @@ en = "The recording received is not a WAV sound."
 [service.voice_nothing]
 fr = "Rien n'a été entendu."
 en = "Nothing was heard."
+
+[service.labs_no_holder]
+fr = "Aucune session Po n'est ouverte avec Po Labs sur ce PC : ouvrez-en une (terminal ou depuis l'app) pour qu'il travaille."
+en = "No Po session holds Po Labs on this PC: open one (in a terminal or from the app) so that it can work."

@@ -374,8 +374,17 @@ pub struct LabsState {
     pub ask: Option<String>,
     /// The project of the session that holds it, when `state` is "elsewhere".
     pub elsewhere: Option<String>,
-    /// The requests still to do, oldest first.
+    /// The requests still to do (waiting or on hold), in the order the user wants them done.
     pub requests: Vec<LabsRequest>,
+    /// The requests already worked on (on trial, to try later, kept, undone, withdrawn), newest
+    /// first: each with the sessions that worked on it, to read again.
+    pub history: Vec<LabsRequest>,
+    /// The request Po Labs works on now, if any.
+    pub current: Option<u32>,
+    /// The Po Labs session working on it (a saved session's id), to follow it.
+    pub session: Option<String>,
+    /// The changes whose test the user put off, oldest first.
+    pub parked: Vec<LabsParked>,
     /// The change on trial, if any.
     pub trial: Option<LabsTrial>,
     /// The contributions written and waiting for the user's review.
@@ -396,6 +405,23 @@ pub struct LabsRequest {
     /// It touches Po's core rather than extending it.
     pub core: bool,
     pub date: String,
+    /// "pending", "held", "trial", "later", "done", "dropped" or "refused".
+    pub status: String,
+    /// The Po Labs sessions that worked on it, oldest first (saved sessions' ids).
+    pub sessions: Vec<String>,
+}
+
+/// A change whose test the user put off: built, out of Po Labs' workspace for now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabsParked {
+    /// Its last commit: the name every action on it uses.
+    pub head: String,
+    pub ids: Vec<u32>,
+    pub summary: String,
+    pub date: String,
+    /// How to try it, written by Po Labs.
+    pub test_plan: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,6 +433,10 @@ pub struct LabsTrial {
     pub awaiting_verdict: bool,
     /// What the user asked to adjust, not taken up yet.
     pub revisions: Vec<String>,
+    /// How to try it, written by Po Labs.
+    pub test_plan: String,
+    /// Built apart, so it can wait to be tried ("later").
+    pub can_wait: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

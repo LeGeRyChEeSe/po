@@ -266,9 +266,41 @@ fn labs(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                 items.push(Item::run(t!("menu.labs.go"), format!("{cmd} start")));
             }
             items.push(Item::show(t!("menu.labs.state"), cmd));
+            let parked = po_tui::labs::Notebook::load().parked.len();
+            if parked > 0 {
+                items.push(Item::run(t!("menu.labs.parked"), format!("{cmd} parked")).detail(parked.to_string()));
+            }
             items.push(Item::run(t!("menu.labs.timer"), format!("{cmd} timer")).detail(timer_label(po_tui::labs::idle_minutes())));
             items.push(Item::run(t!("menu.labs.contributions"), "/contributions"));
             Some(Menu::new("Po Labs", items))
+        }
+        // The changes set aside: one line each, then what to do with the one chosen.
+        Some("parked" | "plus-tard") => {
+            let book = po_tui::labs::Notebook::load();
+            match rest {
+                [] => {
+                    if book.parked.is_empty() {
+                        return None;
+                    }
+                    let items = book
+                        .parked
+                        .iter()
+                        .map(|t| Item::run(t.summary.clone(), format!("{cmd} parked {}", t.head.get(..12).unwrap_or(&t.head))).detail(t.date.clone()))
+                        .collect();
+                    Some(Menu::new(t!("menu.labs.parked"), items))
+                }
+                [head] => {
+                    let trial = book.parked(head)?;
+                    let short = trial.head.get(..12).unwrap_or(&trial.head);
+                    let items = vec![
+                        Item::run(t!("menu.labs.parked_test"), format!("{cmd} parked test {short}")),
+                        Item::run(t!("menu.labs.parked_resume"), format!("{cmd} parked resume {short}")),
+                        Item::run(t!("menu.labs.parked_drop"), format!("{cmd} parked drop {short}")),
+                    ];
+                    Some(Menu::new(trial.summary.clone(), items).note(trial.test_plan.clone()))
+                }
+                _ => None,
+            }
         }
         Some("minuteur" | "timer") if rest.is_empty() => {
             let now = po_tui::labs::idle_minutes();

@@ -29,22 +29,32 @@ Nothing is sent anywhere.
 ## Trying a change
 
 When Po is idle, a discreet proposal offers to implement what was recorded (`Ctrl+Y`). Po Labs
-works like a pupil with homework: **one change at a time**, the most important first.
+works like a pupil with homework: **one request at a time, in your order, each in a session of
+its own**.
 
+- **You set the order.** Requests are done top to bottom: `/labs first <n>` puts one next,
+  `/labs move <n> <place>` moves it, `/labs hold <n>` sets it aside (Po Labs skips it) and
+  `/labs unhold <n>` puts it back in line. On the phone, the same from the Po Labs sheet.
+- **One session per request.** Po Labs opens a fresh session for the request it takes, and tells
+  the model to implement that one only. The session stays attached to the request: you can follow
+  it **live** from the phone while it works, and read it again once it is done.
 - It works in **its own copy of Po's source**, a git repository in `po/labs/workspace` (handled
   in Rust with gitoxide: no `git` program is needed, and none of your git hooks run). Your own
   checkout of Po is never touched.
-- It builds Po, installs it, records the change as a commit of that copy, and restarts your
-  session on the new version. If the new version does not start, Po goes back to the previous one.
-- The change is then **on trial**. Po asks what you think only once you could see it at work:
-  a text at once, how tool calls look after a few calls, the rest after your next message.
+- It builds the change **apart**, records it as a commit of that copy, and puts it **on trial**:
+  your own Po is not touched until you keep it. Po asks what you think only once you could see it
+  at work.
 - Tap the Po Labs card (or `Ctrl+Y`) to see it, then:
-  - **Keep** (`o` in French, `y` in English): its requests are done;
-  - **Undo** (`n`): the copy and the installed Po go back exactly to before it, and Po restarts;
-  - **Adjust** (`m` / `e`): say what to change; Po Labs takes it up and you try it again.
-- The next request waits until you have answered. Po never blocks you: your session goes on as
-  usual meanwhile, and whatever you say about Po is sorted — a remark on the change on trial, an
-  update of a request already noted, or a new one.
+  - **Test** (`t`): a window (or, from the phone, a session) of its own runs the change's build;
+  - **Keep** (`o` in French, `y` in English): it is installed, and its request is done;
+  - **Undo** (`n`): the copy goes back exactly to before it;
+  - **Adjust** (`m` / `e`): say what to change; Po Labs takes it up and you try it again;
+  - **Later** (`p` / `l`): the change is set aside with its build, and Po Labs goes on with the
+    next request. `/labs parked` lists the changes set aside: test one whenever you like, put it
+    back on trial (it is replayed on the current code, and rebuilt if the code moved), or throw it
+    away.
+- Po never blocks you: your session goes on as usual meanwhile, and whatever you say about Po is
+  sorted — a remark on the change on trial, an update of a request already noted, or a new one.
 
 ## Contributions
 

@@ -28,8 +28,13 @@ use serde::{Deserialize, Serialize};
 pub enum Status {
     #[default]
     Pending,
+    /// Put on hold by the user: Po Labs leaves it until it is taken off hold.
+    Held,
     /// Implemented, and on trial: the user has not said yet whether to keep it.
     Trial,
+    /// Implemented and built, its test put off by the user: the change is out of the workspace and
+    /// its build is kept, to be tried and taken up later ([`Notebook::parked`]).
+    Later,
     /// Implemented and kept by the user.
     Done,
     /// Withdrawn by the user.
@@ -193,10 +198,26 @@ pub struct Item {
     pub status: Status,
     #[serde(default)]
     pub date: String,
+    /// The Po Labs sessions that worked on it, oldest first: its history, to read again.
+    #[serde(default)]
+    pub sessions: Vec<String>,
+}
+
+impl Item {
+    /// Still to be done: waiting in line, or on hold.
+    pub fn open(&self) -> bool {
+        matches!(self.status, Status::Pending | Status::Held)
+    }
+
+    /// The request as the model reads it.
+    pub fn line(&self) -> String {
+        format!("#{} [{}{}] {}", self.id, if self.kind.is_empty() { "idea" } else { &self.kind }, if self.core { ", core" } else { "" }, self.summary)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Notebook {
+    /// The requests, in the order the user wants them done.
     #[serde(default)]
     pub items: Vec<Item>,
     /// Bumped at every change: a proposal set aside reappears only when the notebook changed.
@@ -212,6 +233,9 @@ pub struct Notebook {
     /// The changes kept, oldest first.
     #[serde(default)]
     pub kept: Vec<Kept>,
+    /// The changes whose test the user put off, oldest first: built, out of the workspace.
+    #[serde(default)]
+    pub parked: Vec<Trial>,
 }
 
 /// This Po is the window where a change of Po Labs is tried: Po Labs itself stays off in it.
@@ -296,9 +320,122 @@ impl Notebook {
             core,
             status: Status::Pending,
             date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+            sessions: Vec::new(),
         });
         self.revision += 1;
         id
+    }
+
+    /// The request Po Labs works on: the one on trial, else the first one waiting in the user's
+    /// order. Po Labs implements the requests one by one, each in a session of its own.
+    pub fn current(&self) -> Option<&Item> {
+        if let Some(trial) = &self.trial {
+            return trial.ids.iter().find_map(|id| self.items.iter().find(|i| i.id == *id));
+        }
+        self.pending().into_iter().next()
+    }
+
+    /// Moves the open request `id` to place `to` among the open requests (0 = next to be done);
+    /// false when there is no such request.
+    pub fn move_item(&mut self, id: u32, to: usize) -> bool {
+        let Some(from) = self.items.iter().position(|i| i.id == id && i.open()) else { return false };
+        let item = self.items.remove(from);
+        let open: Vec<usize> = self.items.iter().enumerate().filter(|(_, i)| i.open()).map(|(n, _)| n).collect();
+        let at = match open.get(to) {
+            Some(&at) => at,
+            None => open.last().map_or(self.items.len(), |last| last + 1),
+        };
+        self.items.insert(at, item);
+        self.revision += 1;
+        true
+    }
+
+    /// The user wants request `id` done next: first in line, and off hold.
+    pub fn prioritize(&mut self, id: u32) -> bool {
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id && i.open()) else { return false };
+        item.status = Status::Pending;
+        self.move_item(id, 0)
+    }
+
+    /// Puts the open request `id` on hold (Po Labs leaves it), or back in line.
+    pub fn hold(&mut self, id: u32, on: bool) -> bool {
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id && i.open()) else { return false };
+        item.status = if on { Status::Held } else { Status::Pending };
+        self.revision += 1;
+        true
+    }
+
+    /// Po Labs opened session `key` for the request it works on: kept with the request, so that
+    /// its work can be read again, live or once done.
+    pub fn attach_session(&mut self, key: &str) {
+        self.session = Some(key.to_owned());
+        let current = self.current().map(|i| i.id);
+        if let Some(item) = current.and_then(|id| self.items.iter_mut().find(|i| i.id == id))
+            && !item.sessions.iter().any(|s| s == key)
+        {
+            item.sessions.push(key.to_owned());
+        }
+        self.revision += 1;
+    }
+
+    /// The user puts off the test of the change on trial: it leaves the line - its requests
+    /// marked "later", its build kept - and Po Labs goes on with the next request. Only a change
+    /// built apart can wait (an older one was installed at once). The host takes the change out of
+    /// the workspace.
+    pub fn park_trial(&mut self) -> Option<Trial> {
+        let trial = self.trial.take_if(|t| t.contribution.is_none() && t.binary.is_some())?;
+        for item in self.items.iter_mut().filter(|i| trial.ids.contains(&i.id)) {
+            item.status = Status::Later;
+        }
+        self.parked.push(trial.clone());
+        self.session = None;
+        self.revision += 1;
+        Some(trial)
+    }
+
+    /// The change put off whose last commit is `head` (or starts with it, from 7 characters).
+    pub fn parked(&self, head: &str) -> Option<&Trial> {
+        self.parked_index(head).map(|at| &self.parked[at])
+    }
+
+    fn parked_index(&self, head: &str) -> Option<usize> {
+        let head = head.trim();
+        if head.len() < 7 {
+            return None;
+        }
+        self.parked.iter().position(|t| t.head == head || t.head.starts_with(head))
+    }
+
+    /// A change put off comes back on trial, where it now stands in the workspace (`base` to
+    /// `new_head`, built as `binary`); false when another change is on trial or it is not parked.
+    pub fn unpark(&mut self, head: &str, base: &str, new_head: &str, binary: Option<String>) -> bool {
+        if self.trial.is_some() {
+            return false;
+        }
+        let Some(at) = self.parked_index(head) else { return false };
+        let mut trial = self.parked.remove(at);
+        trial.base = base.to_owned();
+        trial.head = new_head.to_owned();
+        trial.binary = binary;
+        trial.announced = String::new();
+        trial.revisions.clear();
+        for item in self.items.iter_mut().filter(|i| trial.ids.contains(&i.id)) {
+            item.status = Status::Trial;
+        }
+        self.trial = Some(trial);
+        self.revision += 1;
+        true
+    }
+
+    /// A change put off is thrown away: its requests are marked refused.
+    pub fn drop_parked(&mut self, head: &str) -> Option<Trial> {
+        let at = self.parked_index(head)?;
+        let trial = self.parked.remove(at);
+        for item in self.items.iter_mut().filter(|i| trial.ids.contains(&i.id)) {
+            item.status = Status::Refused;
+        }
+        self.revision += 1;
+        Some(trial)
     }
 
     /// Rewrites a pending request; false if there is none with this id.
@@ -335,7 +472,7 @@ impl Notebook {
             ids.extend(trial.ids.iter().copied());
         }
         if ids.is_empty() {
-            ids.extend(self.pending().first().map(|i| i.id));
+            ids.extend(self.current().map(|i| i.id));
         }
         ids.sort_unstable();
         ids.dedup();
@@ -545,13 +682,12 @@ impl Notebook {
         if pending.is_empty() {
             return "(no pending request)".into();
         }
-        pending
-            .iter()
-            .map(|i| {
-                format!("#{} [{}{}] {}", i.id, if i.kind.is_empty() { "idea" } else { &i.kind }, if i.core { ", core" } else { "" }, i.summary)
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        pending.iter().map(|i| i.line()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The request Po Labs works on, as the model reads it.
+    pub fn current_text(&self) -> String {
+        self.current().map_or_else(|| "(no pending request)".into(), Item::line)
     }
 }
 
@@ -662,10 +798,12 @@ pub enum Verdict {
     Keep,
     Undo,
     Revise,
+    /// Tried later: the change waits aside, built, and Po Labs goes on with the next request.
+    Later,
 }
 
 impl Verdict {
-    pub const ALL: [Verdict; 4] = [Verdict::Test, Verdict::Keep, Verdict::Undo, Verdict::Revise];
+    pub const ALL: [Verdict; 5] = [Verdict::Test, Verdict::Keep, Verdict::Undo, Verdict::Revise, Verdict::Later];
 
     /// Its key on the card, in the interface language (o/n/m in French, y/n/e in English): a
     /// plain letter, only taken while the card is open and the input empty.
@@ -675,6 +813,7 @@ impl Verdict {
             Verdict::Keep => po_i18n::t!("tui.labs.key_keep"),
             Verdict::Undo => po_i18n::t!("tui.labs.key_undo"),
             Verdict::Revise => po_i18n::t!("tui.labs.key_revise"),
+            Verdict::Later => po_i18n::t!("tui.labs.key_park"),
         };
         key.chars().next().unwrap_or('?')
     }
@@ -689,6 +828,7 @@ impl Verdict {
             Verdict::Keep => po_i18n::t!("tui.labs.keep"),
             Verdict::Undo => po_i18n::t!("tui.labs.undo"),
             Verdict::Revise => po_i18n::t!("tui.labs.revise"),
+            Verdict::Later => po_i18n::t!("tui.labs.later"),
         }
     }
 }
@@ -937,6 +1077,78 @@ pub fn idle_minutes() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_are_done_in_the_users_order_one_at_a_time() {
+        let mut book = Notebook::default();
+        let a = book.add("first", "idea", false);
+        let b = book.add("second", "bug", false);
+        let c = book.add("third", "idea", false);
+        assert_eq!(book.current().map(|i| i.id), Some(a));
+        assert!(book.move_item(c, 0));
+        assert_eq!(book.current().map(|i| i.id), Some(c));
+        assert!(book.hold(c, true));
+        assert_eq!(book.current().map(|i| i.id), Some(a), "a request on hold is skipped");
+        assert!(book.prioritize(b));
+        assert_eq!(book.current().map(|i| i.id), Some(b));
+        assert!(book.prioritize(c), "first in line takes it off hold");
+        assert_eq!(book.items.iter().find(|i| i.id == c).map(|i| i.status), Some(Status::Pending));
+        assert!(book.move_item(c, 9), "past the end: last");
+        assert_eq!(book.items.iter().rfind(|i| i.open()).map(|i| i.id), Some(c));
+        assert!(!book.move_item(99, 0));
+        assert!(book.current_text().starts_with(&format!("#{b} ")));
+    }
+
+    #[test]
+    fn a_session_stays_with_the_request_it_worked_on() {
+        let mut book = Notebook::default();
+        book.add("first", "idea", false);
+        book.attach_session("s1");
+        book.attach_session("s1");
+        assert_eq!(book.items[0].sessions, vec!["s1".to_owned()]);
+        assert_eq!(book.session.as_deref(), Some("s1"));
+    }
+
+    #[test]
+    fn a_trial_put_off_waits_aside_and_comes_back() {
+        let mut book = Notebook::default();
+        let a = book.add("first", "idea", false);
+        let b = book.add("second", "idea", false);
+        book.start_trial(&[a], "did it", "base1", "head1234567", Visible::AtOnce, None);
+        assert!(book.park_trial().is_none(), "a change installed at once cannot wait");
+        if let Some(trial) = book.trial.as_mut() {
+            trial.binary = Some("trials/head12/po.exe".into());
+        }
+        let parked = book.park_trial().expect("parked");
+        assert_eq!(parked.head, "head1234567");
+        assert!(book.trial.is_none());
+        assert_eq!(book.items[0].status, Status::Later);
+        assert_eq!(book.current().map(|i| i.id), Some(b), "Po Labs goes on with the next request");
+        assert!(book.parked("head123").is_some(), "found by the start of its head");
+        assert!(book.parked("head").is_none(), "too short to be sure");
+        assert!(book.unpark("head1234567", "base2", "head2", Some("trials/head2/po.exe".into())));
+        let trial = book.trial.as_ref().expect("on trial again");
+        assert_eq!((trial.base.as_str(), trial.head.as_str()), ("base2", "head2"));
+        assert_eq!(book.items[0].status, Status::Trial);
+        assert!(book.parked.is_empty());
+    }
+
+    #[test]
+    fn a_trial_put_off_can_be_thrown_away_and_another_waits_for_the_one_on_trial() {
+        let mut book = Notebook::default();
+        let a = book.add("first", "idea", false);
+        let b = book.add("second", "idea", false);
+        book.start_trial(&[a], "one", "b1", "h1aaaaaaa", Visible::AtOnce, None);
+        if let Some(trial) = book.trial.as_mut() {
+            trial.binary = Some("x".into());
+        }
+        book.park_trial();
+        book.start_trial(&[b], "two", "b2", "h2bbbbbbb", Visible::AtOnce, None);
+        assert!(!book.unpark("h1aaaaaaa", "b3", "h3", None), "one change on trial at a time");
+        let dropped = book.drop_parked("h1aaaaaaa").expect("dropped");
+        assert_eq!(dropped.summary, "one");
+        assert_eq!(book.items[0].status, Status::Refused);
+    }
 
     #[test]
     fn requests_are_added_rewritten_withdrawn_and_completed() {

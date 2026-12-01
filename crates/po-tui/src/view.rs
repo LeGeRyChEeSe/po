@@ -1212,6 +1212,10 @@ fn labs_notebook(
             let mut row: Vec<Span> = vec![Span::raw("  ")];
             let mut x = 2usize;
             for verdict in crate::labs::Verdict::ALL {
+                // Only a change built apart can wait to be tried (an older one was installed).
+                if verdict == crate::labs::Verdict::Later && trial.binary.is_none() {
+                    continue;
+                }
                 let label = format!("[{} {}]", verdict.key(), verdict.label());
                 let w = label.chars().count();
                 if x + w > width && x > 2 {
@@ -1224,6 +1228,7 @@ fn labs_notebook(
                     crate::labs::Verdict::Keep => colors.style(Color::Green, false).add_modifier(Modifier::BOLD),
                     crate::labs::Verdict::Undo => colors.style(Color::Red, false),
                     crate::labs::Verdict::Revise => colors.style(Color::Cyan, false),
+                    crate::labs::Verdict::Later => colors.style(Color::Blue, false),
                 };
                 buttons.push((lines.len(), x, w, verdict));
                 row.push(Span::styled(label, style));
@@ -1240,14 +1245,18 @@ fn labs_notebook(
         lines.push(TuiLine::from(""));
         lines.push(TuiLine::from(Span::styled(po_i18n::t!("tui.labs.waiting_title"), dim.add_modifier(Modifier::BOLD))));
     }
-    let pending = app.labs_book.pending();
-    if pending.is_empty() {
+    // The open requests in the order they will be done; one on hold stays in its place, dimmed.
+    let open: Vec<&crate::labs::Item> = app.labs_book.items.iter().filter(|i| i.open()).collect();
+    if open.is_empty() {
         lines.push(TuiLine::from(Span::styled(po_i18n::t!("tui.labs.empty"), dim)));
     }
-    for item in pending {
+    for item in open {
         let mut tag = if item.kind.is_empty() { "idea".to_owned() } else { item.kind.clone() };
         if item.core {
             tag.push_str(" · core");
+        }
+        if item.status == crate::labs::Status::Held {
+            tag.push_str(&format!(" · {}", po_i18n::t!("tui.labs.on_hold")));
         }
         lines.push(TuiLine::from(vec![
             Span::styled(format!("#{} ", item.id), colors.style(Color::Yellow, false).add_modifier(Modifier::BOLD)),
@@ -1259,6 +1268,9 @@ fn labs_notebook(
             lines.push(TuiLine::from(row));
         }
         lines.push(TuiLine::from(""));
+    }
+    if !app.labs_book.parked.is_empty() {
+        lines.push(TuiLine::from(Span::styled(po_i18n::t!("tui.labs.parked_count", n = app.labs_book.parked.len()), colors.style(Color::Blue, false))));
     }
     let hint = if app.labs_book.awaiting_verdict() {
         po_i18n::t!("tui.labs.verdict_hint").to_owned()

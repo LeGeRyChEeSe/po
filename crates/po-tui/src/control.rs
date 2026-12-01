@@ -206,9 +206,15 @@ async fn serve_data(
     match (method, route) {
         ("GET", "/events") => {
             let since = param("since").and_then(|v| v.parse().ok()).unwrap_or(0);
-            follow(stream, param("epoch").filter(|e| !e.is_empty()), since).await
+            follow(stream, mirror(), param("epoch").filter(|e| !e.is_empty()), since).await
         }
         ("GET", "/info") => respond(&mut stream, 200, &mirror().info().to_string()).await,
+        // Po Labs' session, when this session holds Po Labs: followed like a session of its own.
+        ("GET", "/labs/events") => {
+            let since = param("since").and_then(|v| v.parse().ok()).unwrap_or(0);
+            follow(stream, labs_mirror(), param("epoch").filter(|e| !e.is_empty()), since).await
+        }
+        ("GET", "/labs/info") => respond(&mut stream, 200, &labs_mirror().info().to_string()).await,
         ("GET", "/commands") => {
             let (text, error) = ask(requests, Action::Commands).await;
             respond(&mut stream, if error { 503 } else { 200 }, &text).await
@@ -255,9 +261,9 @@ async fn serve_data(
 /// Follows the session: what was missed (or the whole conversation), then each event as it
 /// comes, one JSON per line, until the client leaves. A line every few seconds (a ping) tells a
 /// dead client from a quiet session.
-async fn follow(mut stream: TcpStream, epoch: Option<String>, since: u64) -> std::io::Result<()> {
+async fn follow(mut stream: TcpStream, mirror: &'static Mirror, epoch: Option<String>, since: u64) -> std::io::Result<()> {
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await?;
-    let (current, catchup, mut live) = mirror().subscribe(epoch.as_deref(), since);
+    let (current, catchup, mut live) = mirror.subscribe(epoch.as_deref(), since);
     let mut last = since;
     let mut out = String::new();
     match catchup {
@@ -444,15 +450,26 @@ struct MirrorState {
 }
 
 static MIRROR: std::sync::OnceLock<Mirror> = std::sync::OnceLock::new();
+static LABS_MIRROR: std::sync::OnceLock<Mirror> = std::sync::OnceLock::new();
 
 /// This process's mirror.
 pub fn mirror() -> &'static Mirror {
-    MIRROR.get_or_init(|| {
+    MIRROR.get_or_init(|| new_mirror(""))
+}
+
+/// The mirror of Po Labs' session, when this session holds Po Labs: the phone follows Po Labs at
+/// work through it, live, in front or alongside.
+pub fn labs_mirror() -> &'static Mirror {
+    LABS_MIRROR.get_or_init(|| new_mirror("labs-"))
+}
+
+fn new_mirror(tag: &str) -> Mirror {
+    {
         // A run's name: numbers restart with a new process, and must not be taken for the old ones.
         use std::hash::{BuildHasher, Hasher};
         let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
         hasher.write_u32(std::process::id());
-        let epoch = format!("{:x}-{:x}", std::process::id(), hasher.finish());
+        let epoch = format!("{tag}{:x}-{:x}", std::process::id(), hasher.finish());
         Mirror {
             state: std::sync::Mutex::new(MirrorState {
                 journal: po_wire::Journal::new(epoch, po_wire::Journal::CAPACITY),
@@ -470,7 +487,7 @@ pub fn mirror() -> &'static Mirror {
             // Enough room for a burst of fragments while a follower is busy writing.
             live: tokio::sync::broadcast::channel(8192).0,
         }
-    })
+    }
 }
 
 /// The conversation's rows from a saved history: what a resumed session shows.

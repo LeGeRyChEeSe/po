@@ -115,6 +115,50 @@ fn labs(agent: &mut Agent, argument: Option<&str>, rest: &str, reply: &mut Reply
             po_tui::request_labs(false);
             return;
         }
+        // The order of the requests, done at once: next, on hold, back in line, to a place.
+        Some(word @ ("first" | "premier" | "hold" | "attente" | "unhold" | "reprendre" | "move" | "deplacer")) => {
+            let action = match word {
+                "first" | "premier" => "first",
+                "hold" | "attente" => "hold",
+                "unhold" | "reprendre" => "unhold",
+                _ => "move",
+            };
+            let mut words = rest.split_whitespace();
+            let id = words.next().and_then(|w| w.trim_start_matches('#').parse::<u32>().ok());
+            // Places are counted from 1 on the screen.
+            let to = words.next().and_then(|w| w.parse::<usize>().ok()).map(|n| n.saturating_sub(1).to_string());
+            match po_tui::labs_order(action, id, to.as_deref()) {
+                Some(Ok(said)) => reply.accent(said),
+                Some(Err(err)) => reply.warn(err),
+                None => reply.warn(t!("labs.order_usage")),
+            }
+            return;
+        }
+        // The changes whose test was put off: listed, or tried, taken up, thrown away.
+        Some("parked" | "plus-tard") => {
+            let mut words = rest.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some(action @ ("test" | "resume" | "drop")), Some(head)) => {
+                    po_tui::request_parked(&format!("parked_{action}"), head);
+                    reply.accent(t!("labs.parked_asked"));
+                }
+                _ => {
+                    let book = po_tui::labs::Notebook::load();
+                    reply.section(t!("labs.parked_title"));
+                    if book.parked.is_empty() {
+                        reply.dim(t!("labs.parked_none"));
+                    }
+                    for trial in &book.parked {
+                        let ids: Vec<String> = trial.ids.iter().map(|id| format!("#{id}")).collect();
+                        reply.item(trial.head.get(..12).unwrap_or(&trial.head), format!("{} {}", ids.join(" "), trial.summary));
+                    }
+                    if !book.parked.is_empty() {
+                        reply.dim(t!("labs.parked_hint"));
+                    }
+                }
+            }
+            return;
+        }
         Some("minuteur" | "timer") => {
             let value = rest.trim().parse::<u64>().ok();
             match value {

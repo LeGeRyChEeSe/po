@@ -226,6 +226,9 @@ pub struct App {
     pub labs_revising: bool,
     /// A verdict given on the card, carried out at the next free moment.
     pub labs_verdict: Option<labs::Verdict>,
+    /// An action on a change set aside (`parked_test`, `parked_resume`, `parked_drop`) and the
+    /// `head` it is known by, carried out where the host is at hand.
+    pub labs_parked_action: Option<(String, String)>,
     /// The user's session, as Po Labs' holder: the lease follows it across a restart.
     pub labs_key: String,
     /// This session holds Po Labs.
@@ -526,6 +529,18 @@ fn take_labs_request() -> u8 {
     LABS_REQUEST.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// An action on a change of Po Labs set aside, asked by a command (`/labs parked test <head>`):
+/// carried out where the host is at hand, at the next free moment.
+static PARKED_REQUEST: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+pub fn request_parked(action: &str, head: &str) {
+    *PARKED_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some((action.to_owned(), head.to_owned()));
+}
+
+fn take_parked_request() -> Option<(String, String)> {
+    PARKED_REQUEST.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 pub fn request_pause() {
     PAUSE_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -606,6 +621,7 @@ impl App {
             labs_verdict_later: None,
             labs_revising: false,
             labs_verdict: None,
+            labs_parked_action: None,
             labs_key: String::new(),
             labs_held: false,
             labs_elsewhere: None,
@@ -1177,6 +1193,10 @@ impl App {
     /// Turns an agent event into displayable lines.
     pub fn absorb(&mut self, event: AgentEvent) {
         control::mirror().agent(&event);
+        // Po Labs in front: its session is followed on its own too.
+        if self.labs_front {
+            control::labs_mirror().agent(&event);
+        }
         match event {
             AgentEvent::ModelSelected { model, class, reason } => {
                 self.status.model = model.clone();
@@ -1852,6 +1872,21 @@ pub trait Host {
         labs_unavailable("tui.labs.no_source")
     }
 
+    /// Sets the change on trial aside, to be tried later: it leaves Po Labs' workspace (its
+    /// commits stay in the history) and its build is kept.
+    fn labs_park(&mut self, _trial: &labs::Trial) -> LabsWork<()> {
+        labs_unavailable("tui.labs.no_source")
+    }
+
+    /// Takes a change set aside up again: replayed on the workspace as it is now, built again if
+    /// the code moved since. Gives its new base, head and build.
+    fn labs_unpark(&mut self, _trial: &labs::Trial) -> LabsWork<(String, String, Option<String>)> {
+        labs_unavailable("tui.labs.no_source")
+    }
+
+    /// Throws away a change set aside: its build goes (the workspace no longer has it).
+    fn labs_drop_parked(&mut self, _trial: &labs::Trial) {}
+
     /// The choices of command `line` when it needs one and has none: a menu to choose from.
     async fn command_menu(&mut self, _line: &str, _agent: &mut Agent) -> Option<menu::Menu> {
         None
@@ -2409,6 +2444,11 @@ pub enum LabsWorkDone {
     Edit(Result<bool, String>),
     EditDone(labs::Trial, bool, Result<(), String>),
     Undo(Result<(), String>),
+    /// The change on trial set aside, to be tried later.
+    Park(Result<(), String>),
+    /// A change set aside taken up again (the `head` it had): where it now stands - base, head
+    /// and build.
+    Unpark(String, Result<(String, String, Option<String>), String>),
 }
 
 /// Starts `work` in the background, `busy` saying what it is in Po Labs' card meanwhile.
@@ -2496,6 +2536,22 @@ fn labs_work_done(app: &mut App, done: LabsWorkDone) {
             labs_session_done(app);
             app.note(po_i18n::t!("tui.labs.undone"));
         }
+        LabsWorkDone::Park(Ok(())) => {
+            let _ = labs::Notebook::modify(|b| b.park_trial());
+            labs_session_done(app);
+            app.note(po_i18n::t!("tui.labs.parked"));
+        }
+        LabsWorkDone::Park(Err(err)) => app.error(po_i18n::t!("tui.labs.park_failed", err = err)),
+        LabsWorkDone::Unpark(head, Ok((base, new_head, binary))) => {
+            match labs::Notebook::modify(|b| b.unpark(&head, &base, &new_head, binary)) {
+                Ok((book, true)) => {
+                    let summary = book.trial.as_ref().map(|t| t.summary.clone()).unwrap_or_default();
+                    app.note(po_i18n::t!("tui.labs.unparked", summary = summary));
+                }
+                _ => app.error(po_i18n::t!("tui.labs.unpark_busy")),
+            }
+        }
+        LabsWorkDone::Unpark(_, Err(err)) => app.error(po_i18n::t!("tui.labs.unpark_failed", err = err)),
         LabsWorkDone::Share(_, Err(err)) | LabsWorkDone::Edit(Err(err)) => {
             app.toast(err.clone());
             app.error(err);
@@ -2608,12 +2664,30 @@ async fn labs_swap_in(
     unpark_agent(agent).await;
     app.labs_front = true;
     app.labs_notebook_open = false;
+    labs_mirror_start(app, agent);
     if agent.is_paused() {
         app.pending_resume = true;
     } else if !app.labs_book.awaiting_verdict() && (agent.session.messages.is_empty() || app.labs_book.has_work()) {
         // The notebook is in its instructions: one message starts the work.
         app.pending_submit = labs_prompt(&app.labs_book, agent);
     }
+}
+
+/// Po Labs starts working: its mirror takes its session as it stands (what it did so far) and its
+/// title - the request it works on - so that a phone following it sees all of it, then each step.
+fn labs_mirror_start(app: &App, labs: &Agent) {
+    let mirror = control::labs_mirror();
+    let title = match app.labs_book.current() {
+        Some(item) => format!("Po Labs · #{} {}", item.id, item.summary),
+        None => "Po Labs".to_owned(),
+    };
+    mirror.status(po_wire::Status {
+        title: Some(title),
+        model: labs.session_model().map(|m| m.display_name).unwrap_or_default(),
+        labs: true,
+        ..Default::default()
+    });
+    mirror.sync(labs.session_key.as_deref(), &labs.session.messages, &labs.session.archive);
 }
 
 /// What sets Po Labs to work: the change on trial to adjust, else the next request; `None` when it
@@ -2630,10 +2704,14 @@ fn labs_prompt(book: &labs::Notebook, labs: &Agent) -> Option<String> {
             remarks.join("\n")
         ));
     }
+    // One request per session, in the user's order: the session is that request's history.
+    let Some(item) = book.current() else {
+        return Some("Implement the next pending request of the notebook.".to_owned());
+    };
     Some(if labs.session.messages.is_empty() {
-        "Implement the most important pending request of the notebook.".to_owned()
+        format!("Implement this request of the notebook, and only this one:\n{}", item.line())
     } else {
-        format!("Requests wait in the notebook:\n{}\nTake the most important one.", book.pending_text())
+        format!("Go on with request #{} until it is applied:\n{}", item.id, item.line())
     })
 }
 
@@ -2659,10 +2737,73 @@ fn labs_verdict(app: &mut App, verdict: labs::Verdict) {
             app.labs_revising = true;
             app.toast(po_i18n::t!("tui.labs.revise_hint"));
         }
-        labs::Verdict::Undo | labs::Verdict::Test => {}
+        labs::Verdict::Undo | labs::Verdict::Test | labs::Verdict::Later => {}
     }
     app.labs_book = book;
     app.labs_book_at = Some(std::time::Instant::now());
+}
+
+/// An action on a change set aside: tried in a window of its own (its build), taken up again (back
+/// on trial, rebuilt if the code moved), or thrown away.
+fn labs_parked<H: Host + ?Sized>(app: &mut App, host: &mut H, action: &str, head: &str) {
+    let book = labs::Notebook::load();
+    let Some(trial) = book.parked(head).cloned() else {
+        app.toast(po_i18n::t!("tui.labs.parked_gone"));
+        return;
+    };
+    match action {
+        "parked_test" => match host.labs_test(&trial) {
+            Ok(said) => app.toast(said),
+            Err(err) => app.error(err),
+        },
+        "parked_resume" => {
+            if let Some(busy) = app.labs_busy.clone() {
+                app.toast(po_i18n::t!("tui.labs.busy", what = busy));
+            } else if book.trial.is_some() {
+                app.toast(po_i18n::t!("tui.labs.unpark_busy"));
+            } else {
+                let work = host.labs_unpark(&trial);
+                let head = head.to_owned();
+                labs_spawn(app, po_i18n::t!("tui.labs.unparking", summary = trial.summary), work, move |r| LabsWorkDone::Unpark(head, r));
+            }
+        }
+        "parked_drop" => {
+            host.labs_drop_parked(&trial);
+            if let Ok((book, Some(dropped))) = labs::Notebook::modify(|b| b.drop_parked(head)) {
+                app.labs_book = book;
+                app.labs_book_at = Some(std::time::Instant::now());
+                app.note(po_i18n::t!("tui.labs.parked_dropped", summary = dropped.summary));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A change of order or of hold in the notebook, asked by the phone or a command: done at once,
+/// even during a turn. `None` when `action` is not one of them.
+pub fn labs_order(action: &str, id: Option<u32>, text: Option<&str>) -> Option<Result<String, String>> {
+    use po_i18n::t;
+    let id = id?;
+    let changed = match action {
+        "first" => labs::Notebook::modify(|b| b.prioritize(id)),
+        "hold" => labs::Notebook::modify(|b| b.hold(id, true)),
+        "unhold" => labs::Notebook::modify(|b| b.hold(id, false)),
+        "move" => {
+            let to = text.and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
+            labs::Notebook::modify(|b| b.move_item(id, to))
+        }
+        _ => return None,
+    };
+    Some(match changed {
+        Ok((_, true)) => Ok(match action {
+            "first" => t!("tui.labs.first", id = id),
+            "hold" => t!("tui.labs.held", id = id),
+            "unhold" => t!("tui.labs.unheld", id = id),
+            _ => t!("tui.labs.moved").to_owned(),
+        }),
+        Ok((_, false)) => Err(t!("tui.labs.no_such_request", id = id)),
+        Err(err) => Err(err.to_string()),
+    })
 }
 
 /// Which session holds Po Labs, every two seconds: this one renews its lease while Po Labs is
@@ -2849,9 +2990,11 @@ fn labs_start_parallel(
     // Its subagents work inside its own card: their updates go nowhere.
     labs.set_subagent_monitor(mpsc::unbounded_channel().0);
     let prompt = labs_prompt(&app.labs_book, &labs);
+    labs_mirror_start(app, &labs);
+    control::labs_mirror().turn_started(prompt.as_deref());
     let task = match &app.labs_book.trial {
         Some(trial) => trial.summary.clone(),
-        None => app.labs_book.pending().first().map(|r| r.summary.clone()).unwrap_or_default(),
+        None => app.labs_book.current().map(|r| r.summary.clone()).unwrap_or_default(),
     };
     app.monitor.apply(po_agent::SubagentUpdate::Started {
         id: LABS_VIEW.into(),
@@ -2890,6 +3033,7 @@ fn labs_signal_inner(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSigna
     let id = || LABS_VIEW.to_owned();
     match signal {
         LabsSignal::Event(event) => {
+            control::labs_mirror().agent(&event);
             let streamed = run.as_ref().is_some_and(|r| r.streamed);
             let mut now_streamed = streamed;
             let update = match event {
@@ -2946,6 +3090,9 @@ fn labs_signal_inner(app: &mut App, run: &mut Option<LabsRun>, signal: LabsSigna
                 return;
             };
             let (back, result) = *done;
+            // Its own mirror: the turn's end, and the session as saved.
+            control::labs_mirror().turn_ended(back.is_paused(), result.as_ref().err().map(|e| e.to_string()), 0.0);
+            control::labs_mirror().sync(back.session_key.as_deref(), &back.session.messages, &back.session.archive);
             if back.is_paused() {
                 app.monitor.apply(U::Paused { id: id() });
                 app.toast(po_i18n::t!("tui.labs.paused_parallel", key = labs::shortcut("labs").label()));
@@ -4068,7 +4215,7 @@ fn labs_state(app: &App) -> Option<po_wire::LabsState> {
     };
     let task = app.labs_busy.clone().or_else(|| match &book.trial {
         Some(trial) if !trial.revisions.is_empty() || !book.awaiting_verdict() => Some(trial.summary.clone()),
-        _ if matches!(state, "working" | "front" | "paused") => book.pending().first().map(|r| r.summary.clone()),
+        _ if matches!(state, "working" | "front" | "paused") => book.current().map(|r| r.summary.clone()),
         _ => None,
     });
     let ask = app.labs_proposal().map(|ask| {
@@ -4087,16 +4234,37 @@ fn labs_state(app: &App) -> Option<po_wire::LabsState> {
         activity: app.labs_activity.clone(),
         ask,
         elsewhere: app.labs_elsewhere.as_ref().map(|l| l.project.clone()),
-        requests: book
-            .pending()
-            .into_iter()
-            .map(|r| po_wire::LabsRequest { id: r.id, summary: r.summary.clone(), kind: r.kind.clone(), core: r.core, date: r.date.clone() })
+        failed: app.labs_failed.clone().filter(|_| state == "idle"),
+        ..labs_notebook_state(book)
+    })
+}
+
+/// The notebook as the phone reads it: the requests in order, the history, the changes on trial
+/// and set aside, the contributions to review. What Po Labs is doing is the session's to say.
+pub fn labs_notebook_state(book: &labs::Notebook) -> po_wire::LabsState {
+    po_wire::LabsState {
+        requests: book.items.iter().filter(|r| r.open()).map(labs_request).collect(),
+        history: book.items.iter().rev().filter(|r| !r.open()).map(labs_request).collect(),
+        current: book.current().map(|r| r.id),
+        session: book.session.clone(),
+        parked: book
+            .parked
+            .iter()
+            .map(|t| po_wire::LabsParked {
+                head: t.head.clone(),
+                ids: t.ids.clone(),
+                summary: t.summary.clone(),
+                date: t.date.clone(),
+                test_plan: t.test_plan.clone(),
+            })
             .collect(),
         trial: book.trial.as_ref().map(|t| po_wire::LabsTrial {
             ids: t.ids.clone(),
             summary: t.summary.clone(),
             awaiting_verdict: book.awaiting_verdict(),
             revisions: t.revisions.clone(),
+            test_plan: t.test_plan.clone(),
+            can_wait: t.binary.is_some() && t.contribution.is_none(),
         }),
         review: book
             .to_review()
@@ -4113,8 +4281,30 @@ fn labs_state(app: &App) -> Option<po_wire::LabsState> {
             })
             .collect(),
         done: book.items.iter().filter(|i| i.status == labs::Status::Done).count() as u32,
-        failed: app.labs_failed.clone().filter(|_| state == "idle"),
-    })
+        ..Default::default()
+    }
+}
+
+/// A request of the notebook, for the phone.
+fn labs_request(r: &labs::Item) -> po_wire::LabsRequest {
+    let status = match r.status {
+        labs::Status::Pending => "pending",
+        labs::Status::Held => "held",
+        labs::Status::Trial => "trial",
+        labs::Status::Later => "later",
+        labs::Status::Done => "done",
+        labs::Status::Dropped => "dropped",
+        labs::Status::Refused => "refused",
+    };
+    po_wire::LabsRequest {
+        id: r.id,
+        summary: r.summary.clone(),
+        kind: r.kind.clone(),
+        core: r.core,
+        date: r.date.clone(),
+        status: status.to_owned(),
+        sessions: r.sessions.clone(),
+    }
 }
 
 /// An action on Po Labs from the phone, at rest: the same fields the terminal's buttons and keys
@@ -4169,6 +4359,22 @@ fn labs_remote(app: &mut App, main_paused: bool, run: &Option<LabsRun>, action: 
             app.labs_verdict = Some(labs::Verdict::Keep);
             t!("common.done").to_owned()
         }
+        ("park", _, _) => {
+            app.labs_verdict = Some(labs::Verdict::Later);
+            t!("common.done").to_owned()
+        }
+        ("parked_test" | "parked_resume" | "parked_drop", _, Some(head)) => {
+            app.labs_parked_action = Some((action.to_owned(), head.to_owned()));
+            t!("common.done").to_owned()
+        }
+        ("first" | "hold" | "unhold" | "move", _, _) => match labs_order(action, id, text) {
+            Some(Ok(said)) => {
+                book_changed = true;
+                said
+            }
+            Some(Err(err)) => return (err, true),
+            None => return (t!("tui.labs.remote_unknown", action = action), true),
+        },
         ("undo", _, _) => {
             app.labs_verdict = Some(labs::Verdict::Undo);
             t!("common.done").to_owned()
@@ -4253,6 +4459,11 @@ fn remote_answer(app: &mut App, input: &po_wire::Input) -> (String, bool) {
             let changed = match (action.as_str(), id, text) {
                 ("add", _, Some(text)) => labs::Notebook::modify(|b| b.add(text, "idea", false)).is_ok(),
                 ("drop", Some(id), _) => labs::Notebook::modify(|b| b.set_status(*id, labs::Status::Dropped)).is_ok(),
+                ("first" | "hold" | "unhold" | "move", _, _) => match labs_order(action, *id, text) {
+                    Some(Ok(_)) => true,
+                    Some(Err(err)) => return (err, true),
+                    None => false,
+                },
                 _ => return (po_i18n::t!("tui.labs.remote_after_turn").to_owned(), true),
             };
             if changed {
@@ -4906,6 +5117,15 @@ async fn event_loop(
             backend.draw(&app, terminal)?;
             continue;
         }
+        if let Some(asked) = take_parked_request() {
+            app.labs_parked_action = Some(asked);
+        }
+        if let Some((action, head)) = app.labs_parked_action.take() {
+            labs_parked(&mut app, host, &action, &head);
+            publish_status(&app);
+            backend.draw(&app, terminal)?;
+            continue;
+        }
         if let Some(verdict) = app.labs_verdict.take() {
             if let Some(busy) = app.labs_busy.clone() {
                 app.toast(po_i18n::t!("tui.labs.busy", what = busy));
@@ -4945,6 +5165,13 @@ async fn event_loop(
                     let work = host.labs_undo(&trial);
                     labs_spawn(&mut app, po_i18n::t!("tui.labs.undoing", summary = trial.summary), work, LabsWorkDone::Undo);
                 }
+                // Tried later: the change leaves the workspace, its build stays, the next request starts.
+                (labs::Verdict::Later, Some(trial)) if trial.binary.is_some() => {
+                    app.labs_notebook_open = false;
+                    let work = host.labs_park(&trial);
+                    labs_spawn(&mut app, po_i18n::t!("tui.labs.parking", summary = trial.summary), work, LabsWorkDone::Park);
+                }
+                (labs::Verdict::Later, Some(_)) => app.toast(po_i18n::t!("tui.labs.park_unavailable")),
                 (verdict, _) => {
                     labs_verdict(&mut app, verdict);
                     // With a slot to spare, its contribution is written at once; with one, when
@@ -5690,6 +5917,9 @@ async fn run_turn(
     app.status.busy = true;
     app.unpark_pending = false;
     control::mirror().turn_started(prompt);
+    if app.labs_front {
+        control::labs_mirror().turn_started(prompt);
+    }
     let turn_start = std::time::Instant::now();
     publish_status(app);
     app.progress = Some(Progress::new());
@@ -5799,6 +6029,9 @@ async fn run_turn(
         Some(Err(err)) if !interrupted => Some(err.to_string()),
         _ => None,
     };
+    if app.labs_front {
+        control::labs_mirror().turn_ended(interrupted, error.clone(), turn_start.elapsed().as_secs_f64());
+    }
     control::mirror().turn_ended(interrupted, error, turn_start.elapsed().as_secs_f64());
     app.progress = None;
     app.status.busy = false;

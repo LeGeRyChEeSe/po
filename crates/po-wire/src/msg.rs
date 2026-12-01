@@ -165,8 +165,26 @@ pub enum Request {
     /// Opens a saved session again (or finds it already open).
     Resume { saved: String },
     /// Tries the change of Po Labs on trial: a session without a terminal, on the change's build,
-    /// in a folder of its own; its key. The user's Po is not touched.
-    LabsTest,
+    /// in a folder of its own; its key. The user's Po is not touched. With `head`, the change of
+    /// that name set aside to be tried later.
+    LabsTest {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<String>,
+    },
+    /// Po Labs on this PC, whatever session is open: its notebook, what it does, and the sessions
+    /// to follow ([`LabsOverview`]).
+    Labs,
+    /// An action on Po Labs from its own screen: the order of the requests changes at once, the
+    /// rest goes to the session holding Po Labs, as [`Input::Labs`] (same actions), plus "first",
+    /// "hold", "unhold", "move" (`id`, `text` = place from 0), "park" (try the change later),
+    /// "parked_resume" / "parked_drop" (`text` = its head).
+    LabsAct {
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// Ends a session opened without a terminal.
     Close { session: String },
     /// A file for the session's folder (a photo, a document): base64, at most [`MAX_UPLOAD`]
@@ -263,8 +281,26 @@ pub enum Reply {
     Usage { usage: MachineUsage },
     /// The session opened (or found): its key, to follow it.
     Session { key: String },
+    Labs { labs: Box<LabsOverview> },
     Error { message: String },
     Pong { t: u64 },
+}
+
+/// Po Labs on a PC, for its own screen on the phone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabsOverview {
+    /// Po Labs is turned on (`/labs on`).
+    pub enabled: bool,
+    /// As the session holding it publishes it; read from the notebook when no session holds it
+    /// (`state` is then "idle", or "off").
+    pub state: crate::LabsState,
+    /// The open session holding Po Labs (its key), which carries the actions out.
+    pub holder: Option<String>,
+    /// That session's project.
+    pub project: Option<String>,
+    /// Po Labs' own session, to follow live while it works (`labs:<pid>`).
+    pub live: Option<String>,
 }
 
 /// First frame of a feed stream, from the phone.

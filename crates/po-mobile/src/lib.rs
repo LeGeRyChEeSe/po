@@ -557,9 +557,36 @@ impl PoCore {
         }
     }
 
+    /// Po Labs on the PC, for its own screen: notebook, state, sessions to follow.
+    pub fn labs(&self, pc: String) -> Result<LabsOverviewRec, CoreError> {
+        match self.call(&pc, Request::Labs, 15)? {
+            Reply::Labs { labs } => Ok(LabsOverviewRec::from(&*labs)),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// An action on Po Labs from its screen (see `po_wire::Request::LabsAct`); what the PC said.
+    pub fn labs_act(&self, pc: String, action: String, id: Option<u32>, text: Option<String>) -> Result<String, CoreError> {
+        match self.call(&pc, Request::LabsAct { action, id, text }, 30)? {
+            Reply::Done { text } => Ok(text),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Tries a change of Po Labs set aside (by its `head`) in a session of its own; its key.
+    pub fn labs_test_parked(&self, pc: String, head: String) -> Result<String, CoreError> {
+        match self.call(&pc, Request::LabsTest { head: Some(head) }, 90)? {
+            Reply::Session { key } => Ok(key),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// Tries the change of Po Labs on trial in a session of its own, on its build; its key.
     pub fn labs_test(&self, pc: String) -> Result<String, CoreError> {
-        match self.call(&pc, Request::LabsTest, 90)? {
+        match self.call(&pc, Request::LabsTest { head: None }, 90)? {
             Reply::Session { key } => Ok(key),
             Reply::Error { message } => Err(CoreError::Pc { reason: message }),
             other => Err(CoreError::Pc { reason: format!("{other:?}") }),
