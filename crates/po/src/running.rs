@@ -78,6 +78,11 @@ async fn json(client: &reqwest::Client, url: String) -> Option<serde_json::Value
 async fn loaded_on(client: &reqwest::Client, endpoint: &Endpoint) -> Vec<LoadedModel> {
     let root = endpoint.base.trim_end_matches("/v1").to_owned();
     let port = endpoint.port;
+    // Nothing listens: said once, in a few hundred milliseconds at most, instead of the four
+    // questions below each waiting for Windows to refuse.
+    if !listening(&root).await {
+        return Vec::new();
+    }
     let model = |id: &str, engine: &str, unloadable: bool| LoadedModel { id: shown_name(id), engine: engine.to_owned(), port, unloadable };
     // Strata says itself whether its model is loaded (its model list names it even unloaded).
     if let Some(status) = json(client, format!("{root}/v1/status")).await
@@ -109,6 +114,15 @@ async fn loaded_on(client: &reqwest::Client, endpoint: &Endpoint) -> Vec<LoadedM
     let Some(models) = json(client, format!("{root}/v1/models")).await else { return Vec::new() };
     let engine = if endpoint.engine == "vllm" { "vLLM" } else { "llama.cpp" };
     crate::config::parse_served_models(&models.to_string()).iter().map(|m| model(&m.id, engine, true)).collect()
+}
+
+/// Whether something accepts a connection at `root` (`http://host:port`).
+async fn listening(root: &str) -> bool {
+    let address = root.trim_start_matches("http://").trim_start_matches("https://").split('/').next().unwrap_or_default().to_owned();
+    if address.is_empty() {
+        return false;
+    }
+    matches!(tokio::time::timeout(Duration::from_millis(300), tokio::net::TcpStream::connect(address)).await, Ok(Ok(_)))
 }
 
 /// Every model loaded on this PC now. The servers are asked in parallel.

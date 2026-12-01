@@ -15,6 +15,7 @@ mod commands;
 mod catalog;
 mod config;
 mod engines_ops;
+mod engines_survey;
 mod engines_ui;
 mod friction;
 mod github;

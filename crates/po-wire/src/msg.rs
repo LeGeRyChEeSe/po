@@ -124,6 +124,26 @@ pub struct ProjectInfo {
     pub icon: Option<String>,
 }
 
+/// An engine of the PC: installed, serving, or both.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineInfo {
+    /// `llama.cpp`, `strata`, `ollama`, `lmstudio`, `vllm`, `unsloth`.
+    pub kind: String,
+    pub name: String,
+    /// Where it is installed, when found.
+    pub path: Option<String>,
+    pub version: Option<String>,
+    /// The ports it serves on now.
+    pub ports: Vec<u16>,
+    /// The models it holds in memory now.
+    pub loaded: Vec<String>,
+    /// The models it can run (its files, its configurations).
+    pub models: Vec<String>,
+    /// Po installs, updates and drives it itself.
+    pub recommended: bool,
+}
+
 /// A folder of the PC, in the phone's folder picker.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -235,6 +255,8 @@ pub enum Request {
     },
     /// Takes a project off the list; its folder and sessions stay.
     ProjectRemove { path: String },
+    /// Every engine of the PC, installed or serving, with its models.
+    Engines,
     /// The folders in `path`, or where to start (the user's folders, the drives).
     Browse {
         #[serde(default)]
@@ -338,6 +360,8 @@ pub struct Envelope<T> {
 pub enum Reply {
     Welcome { v: u32, pc: String, name: String },
     Projects { projects: Vec<ProjectInfo> },
+    /// The PC's engines ([`Request::Engines`]), found in `millis` milliseconds.
+    Engines { engines: Vec<EngineInfo>, millis: u64 },
     /// Folders of the PC ([`Request::Browse`]).
     Places { places: Vec<PlaceInfo> },
     Sessions { sessions: Vec<SessionInfo> },

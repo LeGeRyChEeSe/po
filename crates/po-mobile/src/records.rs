@@ -62,6 +62,25 @@ impl From<po_wire::ProjectInfo> for ProjectRec {
     }
 }
 
+/// An engine of the PC, installed or serving.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EngineRec {
+    pub kind: String,
+    pub name: String,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub ports: Vec<u16>,
+    pub loaded: Vec<String>,
+    pub models: Vec<String>,
+    pub recommended: bool,
+}
+
+impl From<po_wire::EngineInfo> for EngineRec {
+    fn from(e: po_wire::EngineInfo) -> Self {
+        Self { kind: e.kind, name: e.name, path: e.path, version: e.version, ports: e.ports, loaded: e.loaded, models: e.models, recommended: e.recommended }
+    }
+}
+
 /// A folder of the PC, in the folder picker.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PlaceRec {

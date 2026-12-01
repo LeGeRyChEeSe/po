@@ -1161,6 +1161,10 @@ impl Backend for Service {
                 Ok(()) => Reply::Done { text: path },
                 Err(message) => Reply::Error { message },
             },
+            Request::Engines => {
+                let (engines, millis) = crate::engines_survey::survey().await;
+                Reply::Engines { engines, millis }
+            }
             Request::Browse { path } => match crate::projects::browse(path.as_deref()) {
                 Ok(places) => Reply::Places { places },
                 Err(message) => Reply::Error { message },

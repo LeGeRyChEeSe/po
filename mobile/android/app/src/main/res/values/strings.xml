@@ -447,4 +447,13 @@
     <string name="pj_share_remember">Remember on the PC</string>
     <string name="pj_this_pc">This PC</string>
     <string name="pj_no_folder">No folder here</string>
+    <string name="en_title">Engines</string>
+    <string name="en_none">No engine found on this PC.</string>
+    <string name="en_serving">serving</string>
+    <string name="en_installed">installed</string>
+    <string name="en_recommended">recommended</string>
+    <plurals name="en_models">
+        <item quantity="one">%d model</item>
+        <item quantity="other">%d models</item>
+    </plurals>
 </resources>

@@ -447,4 +447,14 @@
     <string name="pj_share_remember">Retenir sur le PC</string>
     <string name="pj_this_pc">Ce PC</string>
     <string name="pj_no_folder">Aucun dossier ici</string>
+    <string name="en_title">Moteurs</string>
+    <string name="en_none">Aucun moteur trouvé sur ce PC.</string>
+    <string name="en_serving">en marche</string>
+    <string name="en_installed">installé</string>
+    <string name="en_recommended">recommandé</string>
+    <plurals name="en_models">
+        <item quantity="one">%d modèle</item>
+        <item quantity="many">%d modèles</item>
+        <item quantity="other">%d modèles</item>
+    </plurals>
 </resources>

@@ -518,6 +518,15 @@ impl PoCore {
         self.done(&pc, Request::ProjectRemove { path }, 20)
     }
 
+    /// Every engine of the PC, installed or serving, with its models.
+    pub fn engines(&self, pc: String) -> Result<Vec<EngineRec>, CoreError> {
+        match self.call(&pc, Request::Engines, 20)? {
+            Reply::Engines { engines, .. } => Ok(engines.into_iter().map(EngineRec::from).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// The folders in `path` on the PC, or where to start.
     pub fn browse(&self, pc: String, path: Option<String>) -> Result<Vec<PlaceRec>, CoreError> {
         match self.call(&pc, Request::Browse { path }, 20)? {

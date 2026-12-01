@@ -137,7 +137,7 @@ impl Engines {
 }
 
 /// What the user set for Strata, as the detection reads it.
-fn strata_choice(prefs: &LocalPrefs) -> strata::Choice {
+pub(crate) fn strata_choice(prefs: &LocalPrefs) -> strata::Choice {
     let engine = prefs.engine(prefs::STRATA);
     strata::Choice {
         executable: engine.executable.map(Into::into),

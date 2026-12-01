@@ -574,6 +574,9 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
                 }
             }
 
+            // The engines of the PC, first: what runs the models.
+            EnginesBlock(state, pcId ?: state.pcs.firstOrNull { it.reachable }?.id)
+
             // 1. Active Model & Unload Button
             val activeModelName = status?.pinned ?: status?.model?.ifBlank { null }
             // The open session's model; without a session, the list below says it all.

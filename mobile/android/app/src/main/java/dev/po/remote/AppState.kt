@@ -159,6 +159,17 @@ class AppState(private val app: PoApp) : Listener {
         hardwareSheetOpen = true
     }
 
+    /** The PC's engines, installed or serving (the PC sheet). */
+    var engines by mutableStateOf<List<uniffi.po_mobile.EngineRec>?>(null)
+        private set
+
+    fun loadEngines(pc: String) {
+        app.io.execute {
+            val result = runCatching { app.core.engines(pc) }
+            ui { result.onSuccess { engines = it } }
+        }
+    }
+
     fun refreshUsage(targetPc: String? = null) {
         val pc = targetPc ?: hardwarePc ?: open?.first ?: pcs.firstOrNull { it.reachable }?.id ?: return
         app.io.execute {
