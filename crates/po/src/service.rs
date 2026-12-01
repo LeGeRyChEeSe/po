@@ -773,8 +773,16 @@ impl Service {
     }
 
     async fn projects(&self) -> Vec<ProjectInfo> {
-        let mut projects: Vec<ProjectInfo> = Vec::new();
-        for saved in po_agent::SessionStore::default_location().list() {
+        // The user's list first, with their names, colours and icons; then the folders where Po
+        // worked, unless they are Po's own or the user took them off the list.
+        let registry = crate::projects::load();
+        let shown = |path: &str| !crate::projects::technical(path) && !registry.iter().any(|p| p.hidden && same_folder(&p.path, path));
+        let mut projects: Vec<ProjectInfo> = registry
+            .iter()
+            .filter(|p| !p.hidden && !crate::projects::technical(&p.path))
+            .map(|p| ProjectInfo { path: p.path.clone(), name: p.name.clone(), last: p.added.clone(), color: p.color.clone(), icon: p.icon.clone(), ..Default::default() })
+            .collect();
+        for saved in po_agent::SessionStore::default_location().list().into_iter().filter(|s| shown(&s.workspace)) {
             match projects.iter_mut().find(|p| same_folder(&p.path, &saved.workspace)) {
                 Some(p) => {
                     p.saved += 1;
@@ -785,7 +793,7 @@ impl Service {
                 None => projects.push(ProjectInfo { name: folder_name(&saved.workspace), path: saved.workspace.clone(), saved: 1, last: saved.saved_at.clone(), ..Default::default() }),
             }
         }
-        for (live, info) in self.live().await.into_iter().filter(|(l, _)| l.kind != "labs") {
+        for (live, info) in self.live().await.into_iter().filter(|(l, _)| l.kind != "labs" && shown(&l.workspace)) {
             let loading = serde_json::from_value::<po_wire::Loading>(info["status"]["loading"].clone()).ok();
             match projects.iter_mut().find(|p| same_folder(&p.path, &live.workspace)) {
                 Some(p) => {
@@ -1141,6 +1149,29 @@ impl Backend for Service {
                 Some(_) => Reply::Error { message: t!("tui.control.terminal_session").to_owned() },
                 None => gone(),
             },
+            Request::ProjectAdd { path, name, create, git } => match crate::projects::add(&path, name.as_deref(), create, git) {
+                Ok(project) => Reply::Done { text: project.path },
+                Err(message) => Reply::Error { message },
+            },
+            Request::ProjectEdit { path, name, color, icon } => match crate::projects::edit(&path, name.as_deref(), color.as_deref(), icon.as_deref()) {
+                Ok(project) => Reply::Done { text: project.path },
+                Err(message) => Reply::Error { message },
+            },
+            Request::ProjectRemove { path } => match crate::projects::remove(&path) {
+                Ok(()) => Reply::Done { text: path },
+                Err(message) => Reply::Error { message },
+            },
+            Request::Browse { path } => match crate::projects::browse(path.as_deref()) {
+                Ok(places) => Reply::Places { places },
+                Err(message) => Reply::Error { message },
+            },
+            Request::ShareConnect { path, user, password, remember } => {
+                match tokio::task::spawn_blocking(move || crate::projects::connect_share(&path, user.as_deref(), password.as_deref(), remember).map(|()| path)).await {
+                    Ok(Ok(path)) => Reply::Done { text: path },
+                    Ok(Err(message)) => Reply::Error { message },
+                    Err(e) => Reply::Error { message: e.to_string() },
+                }
+            }
             Request::Fork { session, users } => match self.fork(&session, users as usize).await {
                 Ok(key) => Reply::Session { key },
                 Err(message) => Reply::Error { message },

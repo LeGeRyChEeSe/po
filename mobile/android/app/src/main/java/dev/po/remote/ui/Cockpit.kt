@@ -122,6 +122,7 @@ fun CockpitScreen(state: AppState) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                state.appUpdate?.let { update -> item(key = "update") { UpdateCard(state, update.version) } }
                 if (pc == null) {
                     item { Text(state.pcsError ?: stringResource(R.string.no_pc), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp)) }
                 }

@@ -50,12 +50,28 @@ pub struct ProjectRec {
     pub last: String,
     /// A model an open session there is loading.
     pub loading: Option<LoadingRec>,
+    /// The colour and icon the user gave it, by name.
+    pub color: Option<String>,
+    pub icon: Option<String>,
 }
 
 impl From<po_wire::ProjectInfo> for ProjectRec {
     fn from(p: po_wire::ProjectInfo) -> Self {
         let loading = p.loading.map(|l| LoadingRec { model: l.model, stage: l.stage, since_ms: l.since_ms });
-        Self { path: p.path, name: p.name, saved: p.saved, live: p.live, last: p.last, loading }
+        Self { path: p.path, name: p.name, saved: p.saved, live: p.live, last: p.last, loading, color: p.color, icon: p.icon }
+    }
+}
+
+/// A folder of the PC, in the folder picker.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PlaceRec {
+    pub name: String,
+    pub path: String,
+}
+
+impl From<po_wire::PlaceInfo> for PlaceRec {
+    fn from(p: po_wire::PlaceInfo) -> Self {
+        Self { name: p.name, path: p.path }
     }
 }
 

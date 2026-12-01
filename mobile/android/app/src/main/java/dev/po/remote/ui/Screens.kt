@@ -113,7 +113,7 @@ fun App(state: AppState) {
         when (val screen = state.screen) {
             Screen.SignIn -> SignInScreen(state, snackbar)
             Screen.Home -> CockpitScreen(state)
-            Screen.Projects -> HomeScreen(state, snackbar)
+            Screen.Projects -> ProjectsScreen(state)
             is Screen.Project -> ProjectScreen(state, screen, snackbar)
             is Screen.Conversation -> ConversationScreen(state, screen, snackbar)
             Screen.Settings -> SettingsScreen(state, snackbar)
@@ -198,151 +198,6 @@ private fun copyAndOpen(context: Context, code: String, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomeScreen(state: AppState, snackbar: SnackbarHostState) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // Read again every few seconds until a PC can be reached: the PC accepts a new phone on
-    // its own, within its next look at the directory.
-    LaunchedEffect(Unit) {
-        state.refresh()
-        while (true) {
-            kotlinx.coroutines.delay(5000)
-            if (!state.ready || state.pcs.none { it.reachable }) state.refresh()
-            // Something started on a PC meanwhile (a model loading from the terminal). Only while
-            // the app is in front: in the background it would spend data and battery for nothing.
-            else if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) state.pcs.filter { it.reachable }.forEach { state.refreshProjects(it.id) }
-        }
-    }
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Mascot(30.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("Po", fontWeight = FontWeight.Bold)
-                                Text(state.account ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { state.openHardware() }) { Icon(PoIcons.Hardware, stringResource(R.string.hardware_title)) }
-                        IconButton(onClick = { state.refresh() }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
-                        IconButton(onClick = { state.go(Screen.Settings) }) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
-                    },
-                )
-                state.globalLoading?.let { loading ->
-                    ModelLoadingBanner(
-                        loading = loading,
-                        onCancel = {
-                            state.unloadModel()
-                        },
-                        onClick = { state.openModelSheet() }
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        // Po Labs on the first PC that answers: its own card, whatever session is open.
-        var labsOpen by remember { mutableStateOf(false) }
-        val firstPc = state.pcs.firstOrNull { it.reachable }?.id
-        LaunchedEffect(firstPc) {
-            if (firstPc == null) return@LaunchedEffect
-            while (true) {
-                state.refreshLabs(firstPc, quiet = true)
-                kotlinx.coroutines.delay(5000)
-            }
-        }
-        val overview = state.labsOverview
-        if (labsOpen && overview != null) LabsSheet(state, overview.state, { labsOpen = false }, overview)
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            state.appUpdate?.let { update -> item(key = "update") { UpdateCard(state, update.version) } }
-            if (overview != null && (overview.enabled || overview.state.requests.isNotEmpty())) {
-                item(key = "labs") { LabsHomeCard(overview) { labsOpen = true } }
-            }
-            if (state.pcs.isEmpty()) {
-                item {
-                    when {
-                        state.refreshing -> Waiting(stringResource(R.string.loading))
-                        state.pcsError != null -> Empty(stringResource(R.string.pcs_unreachable, state.pcsError ?: ""))
-                        else -> Empty(stringResource(R.string.no_pc))
-                    }
-                }
-            }
-            if (!state.ready && state.pcs.isNotEmpty()) {
-                item { Hint(stringResource(R.string.waiting_for_pc)) }
-            }
-            items(state.pcs, key = { it.id }) { pc -> PcCard(state, pc) }
-        }
-    }
-}
-
-@Composable
-private fun PcCard(state: AppState, pc: PcInfo) {
-    val link = state.links[pc.id]
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val dot = when (link) {
-                    is LinkState.Up -> PoColors.Moss
-                    is LinkState.Connecting -> PoColors.Amber
-                    else -> if (pc.reachable) Color.Gray else PoColors.Red
-                }
-                Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(pc.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    // Simple words: connected or not; how, the user has no need to know.
-                    Text(
-                        when (link) {
-                            is LinkState.Up -> stringResource(R.string.link_up)
-                            is LinkState.Connecting -> stringResource(R.string.link_connecting)
-                            is LinkState.Down -> stringResource(R.string.link_down)
-                            null -> if (pc.reachable) stringResource(R.string.seen, ago(pc.seen)) else stringResource(R.string.pc_not_ready)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                }
-                if (link is LinkState.Connecting || state.projectsLoading[pc.id] == true) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            }
-            val projects = state.projects[pc.id]
-            if (projects != null) {
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider()
-                if (projects.isEmpty()) Text(stringResource(R.string.no_project), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall)
-                projects.forEach { p ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { state.openProject(pc.id, p) }.padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, fontWeight = FontWeight.Medium)
-                            Text(p.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (p.live > 0u) {
-                            Badge(stringResource(R.string.live_count, p.live.toInt()), MaterialTheme.colorScheme.tertiary)
-                            if (p.saved > 0u) Spacer(Modifier.width(6.dp))
-                        }
-                        if (p.saved > 0u) {
-                            Badge(p.saved.toString(), MaterialTheme.colorScheme.secondary)
-                        }
-                    }
-                }
-            } else if (state.projectsLoading[pc.id] == true) {
-                Text(stringResource(R.string.loading_projects), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (pc.reachable) {
-                TextButton(onClick = { state.loadProjects(pc.id) }) { Text(stringResource(R.string.connect)) }
-            }
-        }
-    }
-}
-
 @Composable
 fun Badge(text: String, color: Color) {
     Surface(shape = CircleShape, color = color.copy(alpha = 0.16f)) {
@@ -371,7 +226,7 @@ fun Waiting(text: String) {
 
 /** A newer app is out: what it is, and the button that installs it (with its download). */
 @Composable
-private fun UpdateCard(state: AppState, version: String) {
+internal fun UpdateCard(state: AppState, version: String) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.update_available, version), style = MaterialTheme.typography.titleSmall)

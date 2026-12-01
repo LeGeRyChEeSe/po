@@ -28,6 +28,7 @@ mod labs_git;
 mod local_ui;
 mod menus;
 mod profile;
+mod projects;
 mod roles;
 mod setup;
 mod rc;

@@ -85,6 +85,14 @@ class AppState(private val app: PoApp) : Listener {
         private set
     var language by mutableStateOf(AppLanguage.of(prefs.getString("language", null)))
         private set
+    /** How the projects page shows them: "Cards", "Grid" or "List". */
+    var projectsView by mutableStateOf(prefs.getString("projects_view", null) ?: "Cards")
+        private set
+
+    fun chooseProjectsView(view: String) {
+        projectsView = view
+        prefs.edit().putString("projects_view", view).apply()
+    }
     var globalLoading by mutableStateOf<LoadingRec?>(null)
 
     var pcs by mutableStateOf<List<PcInfo>>(emptyList())
@@ -381,6 +389,32 @@ class AppState(private val app: PoApp) : Listener {
                 }
             }
         }
+    }
+
+    /** Adds a folder of the PC to its projects (made first with `create`); the list is read again. */
+    fun projectAdd(pc: String, path: String, name: String?, create: Boolean, git: Boolean, done: () -> Unit = {}) {
+        work(app.getString(R.string.busy_opening), { app.core.projectAdd(pc, path, name, create, git) }) {
+            loadProjects(pc)
+            done()
+        }
+    }
+
+    fun projectEdit(pc: String, path: String, name: String?, color: String?, icon: String?) {
+        work(null, { app.core.projectEdit(pc, path, name, color, icon) }) { loadProjects(pc) }
+    }
+
+    fun projectRemove(pc: String, path: String) {
+        work(null, { app.core.projectRemove(pc, path) }) { loadProjects(pc) }
+    }
+
+    /** The folders in `path` on the PC, or where to start. */
+    fun browse(pc: String, path: String?, done: (List<uniffi.po_mobile.PlaceRec>) -> Unit) {
+        work(null, { app.core.browse(pc, path) }, failed = { done(emptyList()) }, done = done)
+    }
+
+    /** Connects a network share on the PC; `done` gets its path. */
+    fun shareConnect(pc: String, path: String, user: String?, password: String?, remember: Boolean, failed: () -> Unit, done: (String) -> Unit) {
+        work(null, { app.core.shareConnect(pc, path, user, password, remember) }, failed = { failed() }, done = done)
     }
 
     fun openProject(pc: String, project: ProjectRec) {

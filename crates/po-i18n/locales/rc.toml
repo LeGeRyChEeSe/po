@@ -579,3 +579,39 @@ en = "Po Labs is not running on this PC: it starts with the Po service when Po L
 [service.labs_old_holder]
 fr = "Po Labs travaille dans une session ouverte : il continue là-bas."
 en = "Po Labs is working in an open session: it carries on there."
+
+[projects.no_path]
+fr = "Indiquez un dossier."
+en = "Give a folder."
+
+[projects.cannot_create]
+fr = "Impossible de créer {path} : {err}"
+en = "Cannot create {path}: {err}"
+
+[projects.git_failed]
+fr = "Le dossier est créé, mais git init a échoué (git est-il installé ?)."
+en = "The folder is made, but git init failed (is git installed?)."
+
+[projects.not_a_folder]
+fr = "{path} n'est pas un dossier de ce PC."
+en = "{path} is not a folder of this PC."
+
+[projects.cannot_read]
+fr = "Impossible de lire {path} : {err}"
+en = "Cannot read {path}: {err}"
+
+[projects.not_a_share]
+fr = "{path} n'est pas un partage réseau (\\\\serveur\\partage)."
+en = "{path} is not a network share (\\\\server\\share)."
+
+[projects.share_windows_only]
+fr = "Les partages réseau se connectent sur un PC Windows."
+en = "Network shares connect on a Windows PC."
+
+[projects.share_refused]
+fr = "Le partage {path} refuse la connexion : {err}"
+en = "The share {path} refuses the connection: {err}"
+
+[projects.share_needs_login]
+fr = "Le partage {path} ne répond pas : il demande peut-être un utilisateur et un mot de passe."
+en = "The share {path} does not answer: it may need a user and a password."

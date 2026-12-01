@@ -119,6 +119,17 @@ pub struct ProjectInfo {
     pub last: String,
     /// A model an open session there is loading: the phone shows it before any session is opened.
     pub loading: Option<crate::Loading>,
+    /// The colour and the icon the user gave it, by name (`None`: the app's choice).
+    pub color: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// A folder of the PC, in the phone's folder picker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceInfo {
+    pub name: String,
+    pub path: String,
 }
 
 /// A session, open or saved.
@@ -201,6 +212,45 @@ pub enum Request {
     /// answered them, copied as a saved session of its own (the original is not touched). The
     /// answer is its key, `saved:<id>`, opened like any saved session.
     Fork { session: String, users: u32 },
+    /// Adds a folder to the projects: made first with `create` (and a git repository with
+    /// `git`), else it must exist.
+    ProjectAdd {
+        path: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        create: bool,
+        #[serde(default)]
+        git: bool,
+    },
+    /// Renames a project, or gives it a colour or an icon (an empty one: the app's choice).
+    ProjectEdit {
+        path: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        icon: Option<String>,
+    },
+    /// Takes a project off the list; its folder and sessions stay.
+    ProjectRemove { path: String },
+    /// The folders in `path`, or where to start (the user's folders, the drives).
+    Browse {
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// Connects a network share (`\\server\share`) with its user and password; `remember`:
+    /// the PC keeps the password.
+    ShareConnect {
+        path: String,
+        #[serde(default)]
+        user: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default)]
+        remember: bool,
+    },
     /// A file for the session's folder (a photo, a document): base64, at most [`MAX_UPLOAD`]
     /// bytes once decoded. The answer is the `@path` to mention it with.
     Upload { session: String, name: String, data: String },
@@ -288,6 +338,8 @@ pub struct Envelope<T> {
 pub enum Reply {
     Welcome { v: u32, pc: String, name: String },
     Projects { projects: Vec<ProjectInfo> },
+    /// Folders of the PC ([`Request::Browse`]).
+    Places { places: Vec<PlaceInfo> },
     Sessions { sessions: Vec<SessionInfo> },
     Done { text: String },
     Menu { menu: Option<Menu> },

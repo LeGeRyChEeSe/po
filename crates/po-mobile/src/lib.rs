@@ -503,6 +503,35 @@ impl PoCore {
         }
     }
 
+    /// Adds a folder of the PC to the projects (`create`: made first, with git if `git`).
+    pub fn project_add(&self, pc: String, path: String, name: Option<String>, create: bool, git: bool) -> Result<String, CoreError> {
+        self.done(&pc, Request::ProjectAdd { path, name, create, git }, 60)
+    }
+
+    /// Renames a project or gives it a colour or an icon (empty: the app's choice).
+    pub fn project_edit(&self, pc: String, path: String, name: Option<String>, color: Option<String>, icon: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::ProjectEdit { path, name, color, icon }, 20)
+    }
+
+    /// Takes a project off the list; its folder and sessions stay.
+    pub fn project_remove(&self, pc: String, path: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::ProjectRemove { path }, 20)
+    }
+
+    /// The folders in `path` on the PC, or where to start.
+    pub fn browse(&self, pc: String, path: Option<String>) -> Result<Vec<PlaceRec>, CoreError> {
+        match self.call(&pc, Request::Browse { path }, 20)? {
+            Reply::Places { places } => Ok(places.into_iter().map(PlaceRec::from).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Connects a network share with its user and password (`remember`: the PC keeps them).
+    pub fn share_connect(&self, pc: String, path: String, user: Option<String>, password: Option<String>, remember: bool) -> Result<String, CoreError> {
+        self.done(&pc, Request::ShareConnect { path, user, password, remember }, 60)
+    }
+
     pub fn sessions(&self, pc: String, project: Option<String>) -> Result<Vec<SessionRec>, CoreError> {
         match self.call(&pc, Request::Sessions { project }, 20)? {
             Reply::Sessions { sessions } => Ok(sessions.into_iter().map(SessionRec::from).collect()),
@@ -701,6 +730,15 @@ impl PoCore {
 }
 
 impl PoCore {
+    /// A request whose answer is a text ([`Reply::Done`]).
+    fn done(&self, pc: &str, request: Request, timeout: u64) -> Result<String, CoreError> {
+        match self.call(pc, request, timeout)? {
+            Reply::Done { text } => Ok(text),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     fn call(&self, pc: &str, request: Request, wait: u64) -> Result<Reply, CoreError> {
         let inner = self.inner.clone();
         let pc = pc.to_owned();
