@@ -1801,9 +1801,25 @@ impl PoHost {
         }
         let found = self.discovered.lock().ok().and_then(|mut slot| slot.take()).unwrap_or_default();
         for model in found {
-            if agent.router().get(&model.spec.id).is_none() {
-                agent.attach(model.spec.id.clone(), build_provider(&model));
-                agent.router_mut().add_model(model.spec);
+            match agent.router().get(&model.spec.id).cloned() {
+                None => {
+                    agent.attach(model.spec.id.clone(), build_provider(&model));
+                    agent.router_mut().add_model(model.spec);
+                }
+                // Known already (the remembered model, taken before the server was asked): what
+                // the server says it reads is taken now - else an image was refused to a model
+                // that reads them (Strata announces images, 2026-12-01).
+                Some(known) if known.origin == model.spec.origin => {
+                    let mut updated = known.clone();
+                    let (now, served) = (&mut updated.capabilities, &model.spec.capabilities);
+                    now.vision |= served.vision;
+                    now.video |= served.video;
+                    now.audio |= served.audio;
+                    if updated.capabilities != known.capabilities {
+                        agent.router_mut().add_model(updated);
+                    }
+                }
+                Some(_) => {}
             }
         }
         let slot = self.discovered.clone();
