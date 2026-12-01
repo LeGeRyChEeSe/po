@@ -379,4 +379,22 @@
     <string name="hold_silent">The script does not answer.</string>
     <string name="hold_take_back">Take the hand back</string>
     <string name="hold_force">Force it</string>
+    <string name="labs_park">Test later</string>
+    <string name="labs_watch">Watch it live</string>
+    <string name="labs_parked">Set aside to test later (%1$d)</string>
+    <string name="labs_resume_trial">Put back on trial</string>
+    <string name="labs_history">Already worked on</string>
+    <string name="labs_now">in progress</string>
+    <string name="labs_first">Do it next</string>
+    <string name="labs_hold">Put on hold</string>
+    <string name="labs_unhold">Back in line</string>
+    <string name="labs_read">Read its session</string>
+    <string name="labs_status_pending">waiting</string>
+    <string name="labs_status_held">on hold</string>
+    <string name="labs_status_trial">on trial</string>
+    <string name="labs_status_later">to test later</string>
+    <string name="labs_status_done">kept</string>
+    <string name="labs_status_refused">undone</string>
+    <string name="labs_status_dropped">withdrawn</string>
+    <string name="labs_watching">You are watching Po Labs at work, live. It works in its own copy of Po: yours is not touched until you keep the change.</string>
 </resources>

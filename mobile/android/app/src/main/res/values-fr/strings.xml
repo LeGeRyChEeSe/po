@@ -379,4 +379,22 @@
     <string name="hold_silent">Le script ne répond pas.</string>
     <string name="hold_take_back">Reprendre la main</string>
     <string name="hold_force">Forcer la reprise</string>
+    <string name="labs_park">Tester plus tard</string>
+    <string name="labs_watch">Voir en direct</string>
+    <string name="labs_parked">Mis de côté, à tester plus tard (%1$d)</string>
+    <string name="labs_resume_trial">Remettre à l\'essai</string>
+    <string name="labs_history">Déjà travaillées</string>
+    <string name="labs_now">en cours</string>
+    <string name="labs_first">La faire ensuite</string>
+    <string name="labs_hold">Mettre en attente</string>
+    <string name="labs_unhold">Remettre en file</string>
+    <string name="labs_read">Relire sa session</string>
+    <string name="labs_status_pending">en file</string>
+    <string name="labs_status_held">en attente</string>
+    <string name="labs_status_trial">à l\'essai</string>
+    <string name="labs_status_later">à tester plus tard</string>
+    <string name="labs_status_done">gardée</string>
+    <string name="labs_status_refused">annulée</string>
+    <string name="labs_status_dropped">retirée</string>
+    <string name="labs_watching">Tu suis Po Labs en direct. Il travaille dans sa propre copie de Po : la tienne n\'est pas touchée tant que tu n\'as pas gardé le changement.</string>
 </resources>

@@ -381,7 +381,11 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     },
         bottomBar = {
             Column(Modifier.navigationBarsPadding().imePadding()) {
-                if (!state.closed || readOnly) {
+                if (screen.key.startsWith("labs:")) {
+                    // Po Labs' own session is followed, not driven: its controls are on the Po Labs sheet.
+                    if (state.running) ActivityLine(state)
+                    Text(stringResource(R.string.labs_watching), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (!state.closed || readOnly) {
                     if (state.running) ActivityLine(state)
                     state.status?.hold?.let { HoldBanner(state, it) }
                     ContextWarningBanner(state)

@@ -249,7 +249,16 @@ class AppState(private val app: PoApp) : Listener {
         }
         if (stack.size <= 1) return false
         val left = stack.removeAt(stack.size - 1)
-        if (left is Screen.Conversation) closeConversation()
+        if (left is Screen.Conversation) {
+            closeConversation()
+            // Back on a conversation that was under it (the session a Po Labs trial was opened
+            // from): it is followed again. Before, the screen kept the trial's rows and nothing
+            // seemed to happen.
+            (stack.lastOrNull() as? Screen.Conversation)?.let { under ->
+                resetConversation(under.pc, under.key)
+                follow(under.pc, under.key)
+            }
+        }
         return true
     }
 
@@ -429,7 +438,8 @@ class AppState(private val app: PoApp) : Listener {
 
     private fun follow(pc: String, key: String) {
         app.io.execute { app.core.open(pc, key) }
-        work(null, { app.core.commands(pc, key) }) { commands = it }
+        // Po Labs' own session is followed, not driven: it takes no command.
+        if (!key.startsWith("labs:")) work(null, { app.core.commands(pc, key) }) { commands = it }
         // Kept connected while the app is in the background, to hear the end of a turn.
         app.startForegroundService(Intent(app, LinkService::class.java))
     }
@@ -455,6 +465,66 @@ class AppState(private val app: PoApp) : Listener {
         resetConversation(pc, pending)
         go(Screen.Conversation(pc, pending))
         work(null, { app.core.labsTest(pc) }, failed = {
+            if (open == pc to pending) back()
+        }) { key ->
+            if (open != pc to pending) return@work
+            val at = stack.indexOfLast { it is Screen.Conversation && it.key == pending }
+            if (at >= 0) stack[at] = Screen.Conversation(pc, key)
+            open = pc to key
+            follow(pc, key)
+        }
+    }
+
+    // Po Labs, as a space of its own: its notebook, what it does, the sessions to follow.
+    var labsOverview by mutableStateOf<uniffi.po_mobile.LabsOverviewRec?>(null)
+    var labsPc by mutableStateOf<String?>(null)
+    var labsLoading by mutableStateOf(false)
+    private var labsAsked = false
+
+    /** Reads Po Labs again on [pc] (the first reachable PC by default); quiet: no spinner. */
+    fun refreshLabs(pc: String? = null, quiet: Boolean = false) {
+        val target = pc ?: labsPc ?: pcs.firstOrNull { it.reachable }?.id ?: return
+        if (labsAsked) return
+        labsAsked = true
+        labsPc = target
+        if (!quiet) labsLoading = true
+        app.io.execute {
+            val result = runCatching { app.core.labs(target) }
+            ui {
+                labsAsked = false
+                labsLoading = false
+                result.onSuccess { labsOverview = it }.onFailure { if (!quiet) error = describe(it) }
+            }
+        }
+    }
+
+    /** An action on Po Labs from its screen: the order of the ideas at once, the rest by the
+     *  session holding Po Labs. What the PC said shows briefly, then Po Labs is read again. */
+    fun labsAct(action: String, id: UInt? = null, text: String? = null) {
+        val pc = labsPc ?: return
+        app.io.execute {
+            val result = runCatching { app.core.labsAct(pc, action, id, text) }
+            ui {
+                result.onSuccess { toast = it }.onFailure { error = describe(it) }
+                refreshLabs(pc, quiet = true)
+            }
+        }
+    }
+
+    /** Follows Po Labs' session live (`labs:<pid>`), or reads one it saved (`saved:<id>`). */
+    fun openLabsSession(key: String) {
+        val pc = labsPc ?: return
+        openConversation(pc, if (key.startsWith("labs:") || key.startsWith("saved:") || key.startsWith("live:")) key else "saved:$key")
+    }
+
+    /** Tries a change set aside, on its own build, in a session of its own. */
+    fun labsTestParked(head: String) {
+        val pc = labsPc ?: return
+        closeConversation()
+        val pending = OPENING + "Po Labs"
+        resetConversation(pc, pending)
+        go(Screen.Conversation(pc, pending))
+        work(null, { app.core.labsTestParked(pc, head) }, failed = {
             if (open == pc to pending) back()
         }) { key ->
             if (open != pc to pending) return@work

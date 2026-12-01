@@ -118,6 +118,11 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Controls(labs, ::act)
+            // Po Labs' own session, followed live: the session holding Po Labs serves it.
+            val holder = state.open?.second?.removePrefix("live:")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+            if (holder != null && labs.state in setOf("working", "front", "paused")) {
+                OutlinedButton(onClick = { onClose(); state.openConversation(state.open!!.first, "labs:$holder") }) { Text(stringResource(R.string.labs_watch)) }
+            }
 
             // What Po proposes now: the change on trial first.
             val trial = labs.trial
@@ -125,6 +130,9 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                 Card {
                     Text(stringResource(R.string.labs_trial), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     Text(trial.summary, style = MaterialTheme.typography.bodyMedium)
+                    if (trial.testPlan.isNotBlank()) {
+                        Text(trial.testPlan, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (adjusting) {
                         Composer(stringResource(R.string.labs_adjust_hint)) { act("adjust", text = it); adjusting = false }
                     } else {
@@ -139,7 +147,9 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { adjusting = true }) { Text(stringResource(R.string.labs_adjust)) }
-                            TextButton(onClick = { act("later") }) { Text(stringResource(R.string.labs_later)) }
+                            // Tried later: the change waits aside with its build, Po Labs goes on.
+                            if (trial.canWait) TextButton(onClick = { act("park") }) { Text(stringResource(R.string.labs_park)) }
+                            else TextButton(onClick = { act("later") }) { Text(stringResource(R.string.labs_later)) }
                         }
                     }
                 }
@@ -172,7 +182,41 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
             if (labs.requests.isEmpty()) {
                 Text(stringResource(R.string.labs_notebook_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            labs.requests.forEach { r -> RequestRow(r) { act("drop", r.id) } }
+            labs.requests.forEachIndexed { i, r ->
+                RequestRow(
+                    r, i + 1, current = labs.current == r.id,
+                    onUp = if (i > 0) { { act("move", r.id, (i - 1).toString()) } } else null,
+                    onFirst = { act("first", r.id) },
+                    onHold = { act(if (r.status == "held") "unhold" else "hold", r.id) },
+                    onRead = r.sessions.lastOrNull()?.let { last -> { onClose(); state.openConversation(state.open!!.first, "saved:$last") } },
+                    onDrop = { act("drop", r.id) },
+                )
+            }
+            // The changes whose test was put off: tried apart, put back on trial, or thrown away.
+            if (labs.parked.isNotEmpty()) {
+                Section(stringResource(R.string.labs_parked, labs.parked.size))
+                labs.parked.forEach { t ->
+                    Card {
+                        Text(t.summary, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = { act("parked_test", text = t.head) }) { Text(stringResource(R.string.labs_test)) }
+                            TextButton(onClick = { act("parked_resume", text = t.head) }) { Text(stringResource(R.string.labs_resume_trial)) }
+                            TextButton(onClick = { act("parked_drop", text = t.head) }) { Text(stringResource(R.string.labs_delete)) }
+                        }
+                    }
+                }
+            }
+            // What was already worked on: each request with its sessions, to read again.
+            val worked = labs.history.filter { it.sessions.isNotEmpty() }.take(8)
+            if (worked.isNotEmpty()) {
+                Section(stringResource(R.string.labs_history))
+                worked.forEach { r ->
+                    Row(Modifier.fillMaxWidth().clickable { onClose(); state.openConversation(state.open!!.first, "saved:${r.sessions.last()}") }.padding(vertical = 4.dp)) {
+                        Text("#${r.id} · ${statusLabel(r.status)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(140.dp))
+                        Text(r.summary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
             if (labs.done > 0u) {
                 Text(stringResource(R.string.labs_done, labs.done.toInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -231,18 +275,47 @@ private fun stateLine(labs: LabsRec): String = when (labs.state) {
 }
 
 @Composable
-private fun RequestRow(r: LabsRequestRec, onDrop: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f)) {
-            val kind = when (r.kind) {
-                "bug" -> stringResource(R.string.labs_kind_bug)
-                "improvement" -> stringResource(R.string.labs_kind_improvement)
-                else -> stringResource(R.string.labs_kind_idea)
+private fun statusLabel(status: String): String = when (status) {
+    "held" -> stringResource(R.string.labs_status_held)
+    "trial" -> stringResource(R.string.labs_status_trial)
+    "later" -> stringResource(R.string.labs_status_later)
+    "done" -> stringResource(R.string.labs_status_done)
+    "refused" -> stringResource(R.string.labs_status_refused)
+    "dropped" -> stringResource(R.string.labs_status_dropped)
+    else -> stringResource(R.string.labs_status_pending)
+}
+
+/** A request in line: its place and what it is; touched, what can be done with it. */
+@Composable
+private fun RequestRow(r: LabsRequestRec, place: Int, current: Boolean, onUp: (() -> Unit)?, onFirst: () -> Unit, onHold: () -> Unit, onRead: (() -> Unit)?, onDrop: () -> Unit) {
+    var more by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { more = !more }.padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Text("$place", style = MaterialTheme.typography.titleSmall, color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
+            Column(Modifier.weight(1f)) {
+                val kind = when (r.kind) {
+                    "bug" -> stringResource(R.string.labs_kind_bug)
+                    "improvement" -> stringResource(R.string.labs_kind_improvement)
+                    else -> stringResource(R.string.labs_kind_idea)
+                }
+                val tag = when {
+                    current -> " · " + stringResource(R.string.labs_now)
+                    r.status == "held" -> " · " + statusLabel(r.status)
+                    else -> ""
+                }
+                Text("#${r.id} · $kind$tag", style = MaterialTheme.typography.labelMedium, color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(r.summary, style = MaterialTheme.typography.bodyMedium, color = if (r.status == "held") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             }
-            Text("#${r.id} · $kind", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(r.summary, style = MaterialTheme.typography.bodyMedium)
+            if (onUp != null) IconButton(onClick = onUp) { Text("↑", style = MaterialTheme.typography.titleMedium) }
         }
-        IconButton(onClick = onDrop) { Icon(Icons.Default.Close, stringResource(R.string.labs_drop), Modifier.size(18.dp)) }
+        if (more) {
+            Row(Modifier.padding(start = 24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!current) TextButton(onClick = onFirst) { Text(stringResource(R.string.labs_first)) }
+                TextButton(onClick = onHold) { Text(stringResource(if (r.status == "held") R.string.labs_unhold else R.string.labs_hold)) }
+                if (onRead != null) TextButton(onClick = onRead) { Text(stringResource(R.string.labs_read)) }
+                TextButton(onClick = onDrop) { Text(stringResource(R.string.labs_drop)) }
+            }
+        }
     }
 }
 
