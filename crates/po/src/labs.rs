@@ -70,7 +70,7 @@ pub fn test_context() -> Option<String> {
          First, present the plan in a few lines. Then propose to run yourself what you can check (commands, a \
          demonstration), and run it once the user agrees. Then tell the user precisely what to do for what only they \
          can judge, one step at a time, and look at what they report. The verdict (keep, undo, revise) is given in \
-         their main Po session, on the Po Labs card.",
+         their main Po session, on the Po Labs card. Speak to the user in the language of their messages.",
         trial.summary,
         if trial.test_plan.trim().is_empty() { "(no plan was written: find how to try it from the change)" } else { trial.test_plan.trim() }
     ))
