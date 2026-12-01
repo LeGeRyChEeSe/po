@@ -516,6 +516,14 @@ en = "The folder {path} does not exist on this PC."
 fr = "La session ne s'est pas ouverte à temps (voir headless.log dans le dossier link de Po)."
 en = "The session did not open in time (see headless.log in Po's link folder)."
 
+[service.fork_unsaved]
+fr = "Cette conversation n'est pas encore enregistrée : rien à reprendre."
+en = "This conversation is not saved yet: nothing to branch from."
+
+[service.fork_compacted]
+fr = "Ce message a été résumé lors d'un compactage : impossible de repartir de lui."
+en = "This message was summarised by a compaction: the conversation cannot branch from it."
+
 [service.session_gone]
 fr = "Cette session n'est plus ouverte."
 en = "This session is no longer open."

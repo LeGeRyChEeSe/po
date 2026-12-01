@@ -361,6 +361,8 @@ pub struct App {
     /// What the phone's status shows and only the agent knows: the models, the one pinned, the
     /// reasoning level. Read again whenever the context gauge is.
     pub remote_models: Vec<String>,
+    /// What serves each of them, in the same order.
+    pub remote_engines: Vec<String>,
     pub remote_pinned: Option<String>,
     pub remote_effort: Option<String>,
     /// What serves the session's model, for the phone.
@@ -695,6 +697,7 @@ impl App {
             restart: false,
             control_url: None,
             remote_models: Vec::new(),
+            remote_engines: Vec::new(),
             remote_pinned: None,
             remote_effort: None,
             remote_engine: String::new(),
@@ -1320,6 +1323,8 @@ impl App {
             // The change a tool made goes with its row: shown as +/- counts folded, as lines expanded.
             // The terminal shows a call by its line; its output goes to the phone, opened.
             AgentEvent::ToolOutput { .. } => {}
+            // The terminal shows a call when it ends; the phones follow it live.
+            AgentEvent::ToolLive { .. } => {}
             AgentEvent::Image { path } => self.transcript.push(Line::new(LineKind::Image, path)),
             AgentEvent::ToolDiff { diff } => {
                 if let Some(position) = self.last_tool
@@ -4088,6 +4093,7 @@ fn refresh_context(app: &mut App, agent: &Agent) {
         app.context_warning = None;
     }
     app.remote_models = agent.router().models().iter().map(|m| m.id.clone()).collect();
+    app.remote_engines = model_engines(agent);
     app.remote_pinned = agent.router().pinned().map(str::to_owned);
     app.remote_effort = agent.settings.reasoning_effort.clone();
     app.remote_engine = engine_of(agent);
@@ -4103,6 +4109,19 @@ fn refresh_context(app: &mut App, agent: &Agent) {
             (m.display_name.clone(), engine)
         })
         .collect();
+}
+
+/// What serves each model the session can use, in the router's order.
+pub fn model_engines(agent: &Agent) -> Vec<String> {
+    agent
+        .router()
+        .models()
+        .iter()
+        .map(|m| match &m.origin {
+            po_core::Origin::Local { backend, .. } => backend.clone(),
+            po_core::Origin::Cloud { provider } => provider.clone(),
+        })
+        .collect()
 }
 
 /// What serves the session's model: the local backend, else the cloud provider.
@@ -4126,6 +4145,7 @@ pub fn publish_status(app: &App) {
         pinned: app.remote_pinned.clone(),
         models: app.remote_models.clone(),
         model_labels: Vec::new(),
+        model_engines: app.remote_engines.clone(),
         work_mode: app.work_mode.as_ref().map(|m| m.get().label().to_owned()).unwrap_or_default(),
         budget: app.status.mode.map(|m| m.label().to_owned()).unwrap_or_default(),
         effort: app.remote_effort.clone(),

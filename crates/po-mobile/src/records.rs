@@ -241,6 +241,8 @@ pub struct StatusRec {
     pub models: Vec<String>,
     /// The models' names as people read them, in the same order.
     pub model_labels: Vec<String>,
+    /// What serves each of them, in the same order.
+    pub model_engines: Vec<String>,
     pub work_mode: String,
     pub budget: String,
     pub effort: Option<String>,
@@ -629,6 +631,7 @@ impl SessionUpdate {
                 pinned: s.pinned.clone(),
                 models: s.models.clone(),
                 model_labels: s.model_labels.clone(),
+                model_engines: s.model_engines.clone(),
                 work_mode: s.work_mode.clone(),
                 budget: s.budget.clone(),
                 effort: s.effort.clone(),
@@ -710,6 +713,9 @@ impl SessionUpdate {
 pub enum InputRec {
     Prompt { text: String },
     Command { text: String },
+    /// A setting changed from a screen (thinking, model, way of working): applied like the
+    /// command, its report kept out of the conversation.
+    Setting { text: String },
     Approve { id: u64, granted: bool },
     Answer { id: u64, choice: Option<u32>, text: Option<String> },
     Interrupt,
@@ -729,7 +735,8 @@ impl From<InputRec> for po_wire::Input {
     fn from(i: InputRec) -> Self {
         match i {
             InputRec::Prompt { text } => po_wire::Input::Prompt { text },
-            InputRec::Command { text } => po_wire::Input::Command { text },
+            InputRec::Command { text } => po_wire::Input::Command { text, quiet: false },
+            InputRec::Setting { text } => po_wire::Input::Command { text, quiet: true },
             InputRec::Approve { id, granted } => po_wire::Input::Approve { id, granted },
             InputRec::Answer { id, choice, text } => po_wire::Input::Answer { id, choice, text },
             InputRec::Interrupt => po_wire::Input::Interrupt,

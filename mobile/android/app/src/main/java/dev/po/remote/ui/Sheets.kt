@@ -453,10 +453,20 @@ fun ToolSheet(row: ItemRec, onClose: () -> Unit) {
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
             }
-            CodeBox(stringResource(R.string.tool_call), row.text, hold)
-            when {
-                row.output.isNotBlank() -> CodeBox(stringResource(R.string.tool_output), row.output, hold)
-                row.status == ToolStatus.RUNNING -> Text(stringResource(R.string.tool_running), Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (isShell(row)) {
+                // A command reads as in a terminal: the line typed, then what it printed - live
+                // while it runs.
+                TerminalBox(
+                    row.text, row.output, running = row.status == ToolStatus.RUNNING,
+                    modifier = Modifier.padding(top = 12.dp).holding(hold),
+                    failed = row.status == ToolStatus.ERROR,
+                )
+            } else {
+                CodeBox(stringResource(R.string.tool_call), row.text, hold)
+                when {
+                    row.output.isNotBlank() -> CodeBox(stringResource(R.string.tool_output), row.output, hold)
+                    row.status == ToolStatus.RUNNING -> Text(stringResource(R.string.tool_running), Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (row.detail.isNotBlank()) {
                 Text(stringResource(R.string.tool_diff), Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

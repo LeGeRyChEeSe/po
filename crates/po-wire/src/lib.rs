@@ -29,6 +29,8 @@ pub const VERSION: u32 = 1;
 pub const MAX_DIFF: usize = 64 * 1024;
 /// A tool's output beyond this is cut: enough to read what it gave back on a phone.
 pub const MAX_OUTPUT: usize = 16 * 1024;
+/// What a running tool printed, kept from its end: a screen shows its last lines live.
+pub const MAX_LIVE: usize = 8 * 1024;
 /// A text beyond this is cut in a snapshot: a tool result pasted in full is not what a phone
 /// shows anyway.
 pub const MAX_TEXT: usize = 256 * 1024;
@@ -59,6 +61,8 @@ pub enum Event {
     ToolDiff { diff: String },
     /// What the tool that just finished gave back.
     ToolOutput { output: String },
+    /// What the running tool printed since the last time: added to its output, whose end is kept.
+    ToolLive { chunk: String },
     /// An image of the conversation (attached by the user, read by a tool), by its path on the
     /// PC: the phone asks for it with [`Request::Image`] to show it.
     Image { path: String },
@@ -216,6 +220,9 @@ pub struct Status {
     pub models: Vec<String>,
     /// Their names as people read them, in the same order.
     pub model_labels: Vec<String>,
+    /// What serves each of them (`strata`, `llama.cpp`, a cloud provider), in the same order.
+    #[serde(default)]
+    pub model_engines: Vec<String>,
     /// Plan, build, bypass.
     pub work_mode: String,
     /// Budget mode.
@@ -580,6 +587,21 @@ pub fn clip(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
+/// Keeps the end of `text`, at most `max` bytes, from the start of a line when one is near.
+pub fn keep_end(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if let Some(newline) = text[start..].find('\n').filter(|n| *n < 200) {
+        start += newline + 1;
+    }
+    text.drain(..start);
+}
+
 impl Conversation {
     pub fn new(items: Vec<Item>) -> Self {
         let mut conversation = Self { items, ..Self::default() };
@@ -811,6 +833,15 @@ impl Conversation {
                         self.mark(i);
                     }
                     None => self.push(Item::Tool { name: name.clone(), summary: summary.clone(), state, diff: None, output: String::new() }),
+                }
+            }
+            Event::ToolLive { chunk } => {
+                if let Some(i) = self.find_in_turn(|i| matches!(i, Item::Tool { state: ToolState::Running, .. })) {
+                    if let Item::Tool { output: o, .. } = &mut self.items[i] {
+                        o.push_str(chunk);
+                        keep_end(o, MAX_LIVE);
+                    }
+                    self.mark(i);
                 }
             }
             Event::ToolOutput { output } => {

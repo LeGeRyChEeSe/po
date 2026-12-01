@@ -547,6 +547,15 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** Tries a change set aside, on its own build, in a session of its own. */
+    /** A new conversation from the open one: the user's first `users` messages and their answers, copied on the PC; it opens. */
+    fun fork(users: Int) {
+        val (pc, key) = open ?: return
+        work(null, { app.core.fork(pc, key, users.toUInt()) }) { branch ->
+            openConversation(pc, branch)
+            toast = app.getString(R.string.fork_done)
+        }
+    }
+
     fun labsTestParked(head: String) {
         val pc = labsPc ?: return
         closeConversation()

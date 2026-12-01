@@ -41,6 +41,9 @@ pub struct ToolContext {
     /// What the model that will read the result can see or hear: `read` attaches an image
     /// or a video only if it can read it.
     pub media: Media,
+    /// Where a tool that runs a while sends what it prints, as it comes (the shell): the screens
+    /// show it live. `None`: nobody watches.
+    pub live: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 }
 
 /// Media a model accepts, according to what its server announces.
@@ -53,7 +56,7 @@ pub struct Media {
 
 impl ToolContext {
     pub fn new(workspace: Workspace) -> Self {
-        Self { workspace, max_output_bytes: 30_000, media: Media::default() }
+        Self { workspace, max_output_bytes: 30_000, media: Media::default(), live: None }
     }
 
     /// Truncates an output while announcing what was cut, rather than letting the model

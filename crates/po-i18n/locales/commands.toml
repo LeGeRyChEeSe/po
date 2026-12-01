@@ -288,6 +288,10 @@ en = "mode: {mode}"
 fr = "modes : max-quality, balanced, save-max-tokens, offline"
 en = "modes: max-quality, balanced, save-max-tokens, offline"
 
+[cmd.model.named]
+fr = "Ce modèle s'appelle maintenant « {name} »."
+en = "This model is now called \"{name}\"."
+
 [cmd.model.auto]
 fr = "routage automatique rétabli"
 en = "automatic routing restored"

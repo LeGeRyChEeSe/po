@@ -14,8 +14,13 @@ use crate::{Conversation, Event};
 pub enum Input {
     /// A message, as typed in the terminal.
     Prompt { text: String },
-    /// A `/…` command.
-    Command { text: String },
+    /// A `/…` command. `quiet`: a setting changed from a screen (the model sheet) that shows by
+    /// itself - its report is not added to the conversation.
+    Command {
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
+    },
     Approve { id: u64, granted: bool },
     /// The answer to a model's question: an option, a free text, or neither (declined).
     Answer {
@@ -192,6 +197,10 @@ pub enum Request {
     },
     /// Ends a session opened without a terminal.
     Close { session: String },
+    /// A new conversation from part of another: the user's first `users` messages and what
+    /// answered them, copied as a saved session of its own (the original is not touched). The
+    /// answer is its key, `saved:<id>`, opened like any saved session.
+    Fork { session: String, users: u32 },
     /// A file for the session's folder (a photo, a document): base64, at most [`MAX_UPLOAD`]
     /// bytes once decoded. The answer is the `@path` to mention it with.
     Upload { session: String, name: String, data: String },

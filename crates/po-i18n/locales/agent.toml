@@ -180,6 +180,10 @@ en = "{name} outside the project (subagent {agent})"
 fr = "{name} hors du projet"
 en = "{name} outside the project"
 
+[agent.store.fork_title]
+fr = "{title} (bifurcation)"
+en = "{title} (branch)"
+
 [agent.store.untitled]
 fr = "session sans titre"
 en = "untitled session"

@@ -418,4 +418,19 @@
     <string name="cp_projects">Projects</string>
     <string name="cp_pc">PC</string>
     <string name="cp_conversations">Conversations</string>
+    <string name="ms_no_ask">no asking</string>
+    <string name="ms_rename">Rename</string>
+    <string name="ms_reset_name">Original name</string>
+    <string name="ms_thinking">Thinking</string>
+    <string name="ms_model">Model</string>
+    <string name="ms_auto_model">Automatic</string>
+    <string name="ms_work">How it works</string>
+    <string name="ms_ask">Ask before sensitive actions</string>
+    <string name="ms_details">Details</string>
+    <string name="ok">OK</string>
+    <string name="fork">Branch from here</string>
+    <string name="fork_title">New conversation from here?</string>
+    <string name="fork_hint">It keeps everything up to this answer. This conversation stays as it is.</string>
+    <string name="fork_go">Create</string>
+    <string name="fork_done">New conversation, from that answer</string>
 </resources>

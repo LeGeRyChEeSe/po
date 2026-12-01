@@ -211,6 +211,8 @@ pub enum AgentEvent {
     /// What the tool that just finished gave back (its result, as the model reads it, and the
     /// media attached named): for the interfaces that show a call opened.
     ToolOutput { output: String },
+    /// What the running tool printed since the last time (the shell), at most every 100 ms.
+    ToolLive { chunk: String },
     /// Line diff of the file the tool that just finished changed (see `po_tools::diff`).
     ToolDiff { diff: String },
     /// An image the conversation shows: attached by the user, or read by a tool. The full path
@@ -3657,7 +3659,7 @@ impl Agent {
             let mut outcome = if let Some(outcome) = prefetched.remove(&id) {
                 outcome
             } else if detachable(&name) && opened.is_none() {
-                match self.dispatch_detachable(&id, &name, &summary_of_call, input).await {
+                match self.dispatch_detachable(&id, &name, &summary_of_call, input, sink).await {
                     Some(outcome) => outcome,
                     None => {
                         // Gone on in the background: the model reads the user's message now.
@@ -3726,18 +3728,43 @@ impl Agent {
     /// Runs a call that may take long, watching for a message of the user: past `DETACH_AFTER`
     /// with one waiting, the call goes on in the background and `None` comes back. The call runs
     /// in a task of its own either way, aborted if the turn stops while waiting for it.
-    async fn dispatch_detachable(&mut self, id: &str, name: &str, summary: &str, input: Value) -> Option<ToolOutcome> {
-        let (registry, ctx, call_id, call_name) = (self.registry.clone(), self.ctx.clone(), id.to_owned(), name.to_owned());
+    async fn dispatch_detachable(
+        &mut self,
+        id: &str,
+        name: &str,
+        summary: &str,
+        input: Value,
+        sink: &mut (impl FnMut(AgentEvent) + Send),
+    ) -> Option<ToolOutcome> {
+        // What the call prints goes to the screens as it comes, gathered every 100 ms.
+        let (live, mut printed) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let ctx = ToolContext { live: Some(live), ..self.ctx.clone() };
+        let (registry, call_id, call_name) = (self.registry.clone(), id.to_owned(), name.to_owned());
         let started = std::time::Instant::now();
         let mut guard = AbortOnDrop(Some(tokio::spawn(async move { registry.dispatch(&call_id, &call_name, input, &ctx).await })));
+        let mut pending = String::new();
+        // One clock for the whole call: a sleep made again at each turn of the loop would never
+        // end while the call prints faster than it.
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let handle = guard.0.as_mut()?;
             tokio::select! {
                 joined = handle => {
                     guard.0 = None;
+                    while let Ok(chunk) = printed.try_recv() {
+                        pending.push_str(&chunk);
+                    }
+                    if !pending.is_empty() {
+                        sink(AgentEvent::ToolLive { chunk: pending });
+                    }
                     return Some(joined.unwrap_or_else(|err| ToolOutcome::error(id, format!("the call stopped: {err}"))));
                 }
-                _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                Some(chunk) = printed.recv() => pending.push_str(&chunk),
+                _ = tick.tick() => {
+                    if !pending.is_empty() {
+                        sink(AgentEvent::ToolLive { chunk: std::mem::take(&mut pending) });
+                    }
                     if self.user_waiting.load(Ordering::Relaxed) && started.elapsed() >= DETACH_AFTER {
                         let handle = guard.0.take()?;
                         self.detached.push(DetachedCall { id: id.to_owned(), summary: summary.to_owned(), started, handle });

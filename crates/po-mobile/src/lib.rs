@@ -557,6 +557,16 @@ impl PoCore {
         }
     }
 
+    /// A new conversation from the start of `session`: the user's first `users` messages and
+    /// what answered them, copied on the PC; its key (`saved:<id>`), to open it.
+    pub fn fork(&self, pc: String, session: String, users: u32) -> Result<String, CoreError> {
+        match self.call(&pc, Request::Fork { session, users }, 30)? {
+            Reply::Session { key } => Ok(key),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// Po Labs on the PC, for its own screen: notebook, state, sessions to follow.
     pub fn labs(&self, pc: String) -> Result<LabsOverviewRec, CoreError> {
         match self.call(&pc, Request::Labs, 15)? {

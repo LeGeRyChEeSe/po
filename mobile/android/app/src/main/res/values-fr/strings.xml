@@ -418,4 +418,19 @@
     <string name="cp_projects">Projets</string>
     <string name="cp_pc">PC</string>
     <string name="cp_conversations">Conversations</string>
+    <string name="ms_no_ask">sans accord</string>
+    <string name="ms_rename">Renommer</string>
+    <string name="ms_reset_name">Nom d\'origine</string>
+    <string name="ms_thinking">Réflexion</string>
+    <string name="ms_model">Modèle</string>
+    <string name="ms_auto_model">Automatique</string>
+    <string name="ms_work">Façon de travailler</string>
+    <string name="ms_ask">Demander avant les actions sensibles</string>
+    <string name="ms_details">Détails</string>
+    <string name="ok">OK</string>
+    <string name="fork">Repartir d\'ici</string>
+    <string name="fork_title">Nouvelle conversation à partir d\'ici ?</string>
+    <string name="fork_hint">Elle garde tout jusqu\'à cette réponse. Celle-ci reste telle quelle.</string>
+    <string name="fork_go">Créer</string>
+    <string name="fork_done">Nouvelle conversation, à partir de cette réponse</string>
 </resources>

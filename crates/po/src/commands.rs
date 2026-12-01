@@ -556,6 +556,20 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 Some(name) => choose_model(agent, local, &name, &mut reply).await,
                 None => reply.warn(t!("cmd.model.reload.none")),
             },
+            // The user's own name for the model in use (nothing after: back to Po's name for it).
+            Some("nom" | "name" | "renommer" | "rename") => {
+                match agent.router().pinned().map(str::to_owned).or_else(|| agent.session_model().map(|m| m.id.clone())) {
+                    Some(id) => {
+                        let name = rest.join(" ");
+                        let name = name.trim();
+                        match po_tui::set_model_label(&id, (!name.is_empty()).then_some(name)) {
+                            Ok(()) => reply.accent(t!("cmd.model.named", name = po_tui::model_label(&id))),
+                            Err(err) => reply.warn(err.to_string()),
+                        }
+                    }
+                    None => reply.warn(t!("cmd.model.reload.none")),
+                }
+            }
             Some(id) => choose_model(agent, local, id, &mut reply).await,
         },
         "/cout" | "/cost" | "/coût" => {

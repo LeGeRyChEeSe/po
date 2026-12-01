@@ -238,7 +238,12 @@ async fn serve_data(
                 "/menu" => serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["line"].as_str().map(|l| Action::Menu(l.to_owned()))),
                 _ => serde_json::from_slice::<po_wire::Input>(&body).ok().map(|input| match input {
                     po_wire::Input::Prompt { text } => Action::Prompt(text),
-                    po_wire::Input::Command { text } => Action::Command(text),
+                    po_wire::Input::Command { text, quiet } => {
+                        if quiet {
+                            mirror().quiet(&text);
+                        }
+                        Action::Command(text)
+                    }
                     other => Action::Input(other),
                 }),
             };
@@ -447,6 +452,8 @@ struct MirrorState {
     /// The local servers this session's models are on: the service asks them too, so a model
     /// on any port shows on the phone.
     endpoints: Vec<String>,
+    /// Commands sent as settings: their report stays out of the conversation.
+    quiet: Vec<String>,
 }
 
 static MIRROR: std::sync::OnceLock<Mirror> = std::sync::OnceLock::new();
@@ -483,6 +490,7 @@ fn new_mirror(tag: &str) -> Mirror {
                 offer: None,
                 loading: None,
                 endpoints: Vec::new(),
+                quiet: Vec::new(),
             }),
             // Enough room for a burst of fragments while a follower is busy writing.
             live: tokio::sync::broadcast::channel(8192).0,
@@ -551,9 +559,25 @@ pub fn items_from_messages(messages: &[po_core::Message]) -> Vec<po_wire::Item> 
 impl Mirror {
     pub fn push(&self, event: po_wire::Event) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let po_wire::Event::CommandOutput { command, .. } = &event
+            && let Some(at) = state.quiet.iter().position(|c| c.trim() == command.trim())
+        {
+            state.quiet.remove(at);
+            return;
+        }
         let seq = state.journal.push(event.clone());
         // Sent under the lock: a follower subscribing meanwhile sees each event exactly once.
         let _ = self.live.send((seq, event));
+    }
+
+    /// The report of `command`, about to run as a setting, is not shown.
+    pub fn quiet(&self, command: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.quiet.push(command.to_owned());
+        // A command that never reported must not hide a later one typed by hand.
+        if state.quiet.len() > 8 {
+            state.quiet.remove(0);
+        }
     }
 
     /// A number for an approval or a question, so that an answer names what it answers.
@@ -617,6 +641,7 @@ impl Mirror {
             },
             A::ToolDiff { diff } => E::ToolDiff { diff: po_wire::clip(diff, po_wire::MAX_DIFF) },
             A::ToolOutput { output } => E::ToolOutput { output: po_wire::clip(output, po_wire::MAX_OUTPUT) },
+            A::ToolLive { chunk } => E::ToolLive { chunk: chunk.clone() },
             A::Image { path } => E::Image { path: path.clone() },
             A::ToolDenied { name, summary } => E::ToolDenied { name: name.clone(), summary: summary.clone() },
             A::Asked { question, answer } => E::Asked { question: question.clone(), answer: answer.clone() },
@@ -1206,6 +1231,7 @@ fix it"),
                 offer: None,
                 loading: None,
                 endpoints: Vec::new(),
+                quiet: Vec::new(),
             }),
             live: tokio::sync::broadcast::channel(64).0,
         }
@@ -1225,6 +1251,23 @@ fix it"),
             }
         }
         out
+    }
+
+    #[test]
+    fn a_setting_changed_from_a_screen_leaves_no_card_in_the_conversation() {
+        let mirror = local_mirror();
+        let (_, _, mut live) = mirror.subscribe(None, 0);
+        let output = |command: &str| po_wire::Event::CommandOutput { command: command.into(), lines: Vec::new() };
+        mirror.quiet("/effort high");
+        mirror.push(output("/effort high"));
+        // The same command typed afterwards shows: a quiet mark is used once.
+        mirror.push(output("/effort high"));
+        mirror.push(output("/cost"));
+        let mut seen = Vec::new();
+        while let Ok((_, po_wire::Event::CommandOutput { command, .. })) = live.try_recv() {
+            seen.push(command);
+        }
+        assert_eq!(seen, vec!["/effort high".to_owned(), "/cost".to_owned()]);
     }
 
     #[tokio::test]

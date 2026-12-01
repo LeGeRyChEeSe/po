@@ -306,3 +306,31 @@ fn an_image_event_adds_its_row() {
     let json = serde_json::to_string(&Request::Image { session: "s".into(), path: "p.png".into() }).unwrap();
     assert!(json.contains("\"op\":\"image\""), "{json}");
 }
+
+#[test]
+fn a_running_command_shows_what_it_prints_and_its_result_replaces_it() {
+    let mut c = Conversation::default();
+    turn(&mut c, &[
+        Event::User { text: "build".into() },
+        Event::ToolStarted { name: "bash".into(), summary: "cargo build".into() },
+        Event::ToolLive { chunk: "Compiling a\n".into() },
+        Event::ToolLive { chunk: "Compiling b\n".into() },
+    ]);
+    assert!(matches!(&c.items[1], Item::Tool { state: ToolState::Running, output, .. } if output == "Compiling a\nCompiling b\n"));
+    // A long run keeps its end, from the start of a line.
+    let long: String = (0..2000).map(|i| format!("line {i}\n")).collect();
+    c.apply(&Event::ToolLive { chunk: long });
+    match &c.items[1] {
+        Item::Tool { output, .. } => {
+            assert!(output.len() <= MAX_LIVE, "{}", output.len());
+            assert!(output.starts_with("line ") && output.ends_with("line 1999\n"), "{output:.40}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Its result, once finished, takes the place of what it printed.
+    turn(&mut c, &[
+        Event::ToolFinished { name: "bash".into(), summary: "code 0".into(), error: false },
+        Event::ToolOutput { output: "Finished".into() },
+    ]);
+    assert!(matches!(&c.items[1], Item::Tool { state: ToolState::Done, output, .. } if output == "Finished"));
+}

@@ -267,16 +267,12 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     title = {
                         Column(Modifier.clickable { state.openHardware(screen.pc) }) {
                             Text(status?.title?.takeIf { it.isNotBlank() } ?: stringResource(if (screen.key.startsWith(OPENING)) R.string.new_session else R.string.untitled), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val subParts = listOfNotNull(
-                                status?.model?.takeIf { it.isNotBlank() },
-                                status?.placement?.takeIf { it.isNotBlank() },
-                                null,
-                            )
-                            val sub = subParts.joinToString(" · ")
-                            // The model on one line; the branch and its changes are in the strip below.
+                            // The model is in the chip under the thumb; here only when there is no chip (a
+                            // saved conversation read back), with its engine's dot.
+                            val sub = if (readOnly) status?.modelLabel?.ifBlank { status.model }.orEmpty() else ""
                             if (sub.isNotEmpty()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(6.dp).clip(CircleShape).background(PoColors.Moss))
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(engineColor(status?.engine.orEmpty())))
                                     Spacer(Modifier.width(4.dp))
                                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -1038,12 +1034,9 @@ private fun Composer(state: AppState, readOnly: Boolean) {
                         onClose = { attachMenu = false },
                     )
                 }
-                // The chips take what room is left: the buttons on the right always show whole.
+                // The model chip takes what room is left: the buttons on the right always show whole.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    if (!readOnly && status != null) {
-                        ModeChip(state, status.workMode)
-                        if (status.models.isNotEmpty()) ModelChip(state, status.pinned, status.model, status.models, Modifier.weight(1f, fill = false))
-                    }
+                    if (!readOnly && status != null) ModelChip(state, status, Modifier.weight(1f, fill = false))
                 }
                 MicButton(state) {
                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) state.toggleRecording(context)
@@ -1085,87 +1078,6 @@ private fun MicButton(state: AppState, onClick: () -> Unit) {
         }
         else -> IconButton(onClick = onClick) { Icon(PoIcons.Mic, stringResource(R.string.dictate), Modifier.size(22.dp)) }
     }
-}
-
-/** Plan, builder, bypass: modern, ergonomic bottom sheet with generous touch targets. */
-@Composable
-private fun ModeChip(state: AppState, mode: String) {
-    var open by remember { mutableStateOf(false) }
-    val (label, icon, color) = when (mode) {
-        "auto" -> Triple(stringResource(R.string.mode_auto), PoIcons.Auto, Color(0xFF9D7CD8))
-        "auto · bypass" -> Triple(stringResource(R.string.mode_auto_bypass), PoIcons.Auto, MaterialTheme.colorScheme.error)
-        "plan" -> Triple(stringResource(R.string.mode_plan), PoIcons.Plan, Color(0xFF4F8EF7))
-        "bypass" -> Triple(stringResource(R.string.mode_bypass), PoIcons.Bypass, MaterialTheme.colorScheme.error)
-        "builder" -> Triple(stringResource(R.string.mode_build), PoIcons.Builder, LocalPo.current.ok)
-        else -> Triple(stringResource(R.string.mode_build), PoIcons.Builder, LocalPo.current.ok)
-    }
-    Surface(
-        modifier = Modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(21.dp))
-            .clickable { open = true },
-        shape = RoundedCornerShape(21.dp),
-        color = color.copy(alpha = 0.15f),
-        border = BorderStroke(1.5.dp, color.copy(alpha = 0.45f))
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, null, Modifier.size(16.dp), tint = color)
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = color)
-            Spacer(Modifier.width(2.dp))
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = color)
-        }
-    }
-    if (open) {
-        WorkModeSheet(state, mode) { open = false }
-    }
-}
-
-@Composable
-private fun ModelChip(state: AppState, pinned: String?, model: String, models: List<String>, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    val status = state.status
-    val modelLabel = pinned ?: model.ifBlank { stringResource(R.string.model_auto) }
-    Surface(
-        modifier = modifier
-            .padding(start = 6.dp)
-            .height(42.dp)
-            .clip(RoundedCornerShape(21.dp))
-            .clickable { open = true },
-        shape = RoundedCornerShape(21.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(PoIcons.Hardware, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                modelLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (status?.effort != null) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    "· ${status.effort}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.width(2.dp))
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-    if (open) ModelSheet(state, pinned, models) { open = false }
 }
 
 /** A command's menu, as the terminal's: walked by touch, Back to the menu above, live if it is. */
@@ -1436,7 +1348,12 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
         }
         ItemKind.ASSISTANT -> Column(Modifier.fillMaxWidth()) {
             SelectionContainer { RichText(row.text + if (row.streaming) " ▍" else "") }
-            if (actions && !row.streaming && row.text.isNotBlank()) AnswerActions(state, row.text)
+            if (actions && !row.streaming && row.text.isNotBlank()) {
+                // The user's messages up to this answer: where a branch from it is cut.
+                val at = state.rows.indexOfFirst { it === row }
+                val users = if (at < 0) null else state.rows.subList(0, at).count { it.kind == ItemKind.USER }
+                AnswerActions(state, row.text, users)
+            }
         }
         ItemKind.THINKING -> {
             val tokens = (row.chars / 4u).toInt()
@@ -1620,7 +1537,7 @@ private fun AttachedChip(name: String) {
 
 /** Under an answer: read it aloud, copy it. */
 @Composable
-private fun AnswerActions(state: AppState, text: String) {
+private fun AnswerActions(state: AppState, text: String, users: Int? = null) {
     val context = LocalContext.current
     val copied = stringResource(R.string.copied)
     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1629,6 +1546,8 @@ private fun AnswerActions(state: AppState, text: String) {
         }
         val speaking = state.speaking == text
         SmallAction(if (speaking) PoIcons.Stop else PoIcons.Speak, stringResource(if (speaking) R.string.speak_stop else R.string.speak), active = speaking) { state.speak(text) }
+        // A new conversation from this answer: the requests up to it and their answers.
+        if (users != null && users > 0) ForkAction { state.fork(users) }
     }
 }
 
@@ -1682,11 +1601,7 @@ private fun WorkBlock(
                 if (onOpen != null) Icon(PoIcons.Chevron, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 else if (openable) Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(20.dp).rotate(if (open) 180f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            AnimatedVisibility(
-                visible = open,
-                enter = expandVertically(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)) + fadeIn(animationSpec = tween(140)),
-                exit = shrinkVertically(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)) + fadeOut(animationSpec = tween(140)),
-            ) {
+            Reveal(open) { preview ->
                 // A tap folds it; a long press selects words of it.
                 Column(
                     Modifier.fillMaxWidth().foldOnTap { open = false }.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
@@ -1695,14 +1610,14 @@ private fun WorkBlock(
                     if (body.isNotBlank() || streaming) {
                         SelectionContainer {
                             Text(
-                                if (body.isNotBlank()) (body + if (streaming) " ▍" else "") else stringResource(R.string.thinking_in_progress),
+                                if (body.isNotBlank()) (previewOf(body, preview) + if (streaming) " ▍" else "") else stringResource(R.string.thinking_in_progress),
                                 style = if (mono) Mono else MaterialTheme.typography.bodyMedium,
                                 fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (body.isNotBlank()) 0.85f else 0.5f),
                             )
                         }
                     }
-                    if (diff.isNotBlank()) Diff(diff)
+                    if (diff.isNotBlank()) Diff(previewOf(diff, preview))
                     extra?.invoke()
                 }
             }
@@ -2094,22 +2009,23 @@ private fun GroupedThinkingRow(group: DisplayItem.GroupedThinking) {
     var open by rememberSaveable(group.id) { mutableStateOf(false) }
     val running = group.items.any { it.streaming }
     val text = group.items.joinToString("\n\n") { it.text.trim() }.trim()
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
+    Column(Modifier.fillMaxWidth()) {
         WorkLine(
             text = stringResource(if (running) R.string.thinking_in_progress else R.string.thinking_done),
             running = running,
             open = open,
             onClick = { open = !open },
         )
-        if (open) {
-            // A tap folds it; a long press selects words of it. While the model is still thinking
-            // and no text has arrived, a placeholder shows rather than an empty fold.
+        // Opens and closes in the same time whatever its length. A tap folds it; a long press
+        // selects words of it. While the model is still thinking and no text has arrived, a
+        // placeholder shows rather than an empty fold.
+        Reveal(open) { preview ->
             Row(Modifier.padding(start = 4.dp, bottom = 6.dp).height(IntrinsicSize.Min).foldOnTap { open = false }) {
                 Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 Spacer(Modifier.width(10.dp))
                 SelectionContainer {
                     Text(
-                        if (text.isNotBlank()) text + (if (running) " ▍" else "") else stringResource(R.string.thinking_in_progress),
+                        if (text.isNotBlank()) previewOf(text, preview) + (if (running) " ▍" else "") else stringResource(R.string.thinking_in_progress),
                         style = MaterialTheme.typography.bodyMedium,
                         fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2131,12 +2047,16 @@ private fun GroupedToolsRow(group: DisplayItem.GroupedTools, dynamicAction: Stri
         when {
             // A single call still running: tapping opens its details (the command it is running),
             // not an empty fold. With several, the fold lists them.
-            running != null -> WorkLine(
-                text = dynamicAction ?: stringResource(R.string.tool_running_one, running.title),
-                running = true,
-                open = if (single != null) false else open,
-                onClick = { if (single != null) onTool(single) else open = !open },
-            )
+            running != null -> {
+                WorkLine(
+                    text = dynamicAction ?: stringResource(R.string.tool_running_one, running.title),
+                    running = true,
+                    open = if (single != null) false else open,
+                    onClick = { if (single != null) onTool(single) else open = !open },
+                )
+                // A command prints as it runs: its last lines, as in a terminal.
+                if (isShell(running)) TerminalBox(running.text, running.output, running = true, modifier = Modifier.padding(start = 24.dp, top = 2.dp, bottom = 4.dp), tail = 6)
+            }
             // One call: its verb, then its target in a monospaced face; a touch opens its details.
             single != null -> WorkLine(
                 text = verb(single),
@@ -2249,14 +2169,17 @@ private fun LowWorkRow(
         // A touch unfolds everything the turn did so far, as Ctrl+O in the terminal; the line
         // keeps saying what happens now. The count apart from the text: cut at the end of a long
         // line, it disappeared.
-        Column(Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.fillMaxWidth()) {
             WorkLine(text = text, trailing = count.ifEmpty { null }, running = waiting == null, open = open, onClick = { open = !open })
-            if (open) detail(block.items)
+            if (waiting == null && last.kind == ItemKind.TOOL && last.status == ToolStatus.RUNNING && isShell(last)) {
+                TerminalBox(last.text, last.output, running = true, modifier = Modifier.padding(start = 24.dp, top = 2.dp, bottom = 4.dp), tail = 5)
+            }
+            Reveal(open) { detail(block.items) }
         }
         return
     }
     val failed = tools.count { it.status == ToolStatus.ERROR || it.status == ToolStatus.DENIED }
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
+    Column(Modifier.fillMaxWidth()) {
         WorkLine(
             text = if (tools.isEmpty()) stringResource(R.string.thinking_done) else describeTools(tools),
             running = false,
@@ -2264,7 +2187,7 @@ private fun LowWorkRow(
             failed = failed,
             onClick = { open = !open },
         )
-        if (open) detail(block.items)
+        Reveal(open) { detail(block.items) }
     }
 }
 

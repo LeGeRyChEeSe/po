@@ -925,6 +925,24 @@ impl Service {
         Err(t!("service.open_timeout").to_owned())
     }
 
+    /// A new conversation from the start of `session` (open or saved): its key, `saved:<id>`.
+    async fn fork(&self, session: &str, users: usize) -> Result<String, String> {
+        let id = match session.strip_prefix("saved:") {
+            Some(id) => id.to_owned(),
+            None => {
+                let live = self.find(session).await.ok_or_else(|| t!("service.session_gone").to_owned())?;
+                let info = self.http.get(format!("{}/info", live.url)).timeout(Duration::from_secs(3)).send().await.map_err(|e| e.to_string())?;
+                let info: Value = info.json().await.map_err(|e| e.to_string())?;
+                info["session"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or_else(|| t!("service.fork_unsaved").to_owned())?
+            }
+        };
+        let store = po_agent::SessionStore::default_location();
+        let saved = store.load(&id).map_err(|e| e.to_string())?;
+        let copy = saved.fork(users).ok_or_else(|| t!("service.fork_compacted").to_owned())?;
+        store.save(&copy).map_err(|e| e.to_string())?;
+        Ok(format!("saved:{}", copy.id))
+    }
+
     /// Writes a file from the phone into the session's folder, under `.po/uploads`; the mention
     /// that attaches it to a message.
     async fn upload(&self, session: &str, name: &str, data: &str) -> Result<String, String> {
@@ -1122,6 +1140,10 @@ impl Backend for Service {
                 Some(live) if live.kind == "headless" => done(self.post(&live, "close", json!({})).await),
                 Some(_) => Reply::Error { message: t!("tui.control.terminal_session").to_owned() },
                 None => gone(),
+            },
+            Request::Fork { session, users } => match self.fork(&session, users as usize).await {
+                Ok(key) => Reply::Session { key },
+                Err(message) => Reply::Error { message },
             },
             Request::Upload { session, name, data } => match self.upload(&session, &name, &data).await {
                 Ok(mention) => Reply::Done { text: mention },

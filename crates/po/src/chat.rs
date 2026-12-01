@@ -1570,7 +1570,7 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
         }
         // In line mode, only the counts: the full listing would bury the conversation.
         // The line mode shows a call by its summary.
-        AgentEvent::ToolOutput { .. } => {}
+        AgentEvent::ToolOutput { .. } | AgentEvent::ToolLive { .. } => {}
         // No thumbnail in line mode: the path, which a terminal usually makes clickable.
         AgentEvent::Image { path } => println!("{}  ▣ {path}{}", palette.dim, palette.reset),
         AgentEvent::ToolDiff { diff } => {

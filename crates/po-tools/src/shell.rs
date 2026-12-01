@@ -265,18 +265,9 @@ impl Tool for BashTool {
         let mut tree = TreeGuard::new(&child);
         let (stdout_pipe, stderr_pipe) = (child.stdout.take(), child.stderr.take());
         let run = async {
-            use tokio::io::AsyncReadExt;
             let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-            let read_out = async {
-                if let Some(mut pipe) = stdout_pipe {
-                    let _ = pipe.read_to_end(&mut stdout).await;
-                }
-            };
-            let read_err = async {
-                if let Some(mut pipe) = stderr_pipe {
-                    let _ = pipe.read_to_end(&mut stderr).await;
-                }
-            };
+            let read_out = read_pipe(stdout_pipe, &mut stdout, ctx.live.clone());
+            let read_err = read_pipe(stderr_pipe, &mut stderr, ctx.live.clone());
             let (status, (), ()) = tokio::join!(child.wait(), read_out, read_err);
             status.map(|status| std::process::Output { status, stdout, stderr })
         };
@@ -308,8 +299,8 @@ impl Tool for BashTool {
         };
 
         let elapsed = started.elapsed();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = console_text(&output.stdout);
+        let stderr = console_text(&output.stderr);
         let code = output.status.code().unwrap_or(-1);
 
         // Both streams are returned together: many tools write their diagnostics to stderr
@@ -480,6 +471,86 @@ pub struct Shell {
     pub args: &'static [&'static str],
     /// What the model reads in the tool description.
     pub description: &'static str,
+}
+
+/// Reads a command's pipe to its end into `into`; what comes is also sent to `live` as it arrives,
+/// in whole characters (a character cut between two reads waits for its end).
+async fn read_pipe(pipe: Option<impl tokio::io::AsyncRead + Unpin>, into: &mut Vec<u8>, live: Option<tokio::sync::mpsc::UnboundedSender<String>>) {
+    use tokio::io::AsyncReadExt;
+    let Some(mut pipe) = pipe else { return };
+    let mut buf = vec![0u8; 8192];
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let n = match pipe.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        into.extend_from_slice(&buf[..n]);
+        let Some(live) = &live else { continue };
+        pending.extend_from_slice(&buf[..n]);
+        let whole = match std::str::from_utf8(&pending) {
+            Ok(_) => pending.len(),
+            // Not UTF-8 at all (a console code page): sent as it reads.
+            Err(e) if e.error_len().is_some() => pending.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        if whole > 0 {
+            let _ = live.send(console_text(&pending[..whole]).into_owned());
+            pending.drain(..whole);
+        }
+    }
+    if let Some(live) = &live
+        && !pending.is_empty()
+    {
+        let _ = live.send(console_text(&pending).into_owned());
+    }
+}
+
+/// A command's output as text, line by line: UTF-8 when it is; else, on Windows, the console's
+/// code page - `ping`, `ipconfig` and the other system commands write in it, and their accents
+/// came out as replacement marks.
+pub fn console_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut text = String::with_capacity(bytes.len());
+    for (i, line) in bytes.split(|b| *b == b'\n').enumerate() {
+        if i > 0 {
+            text.push('\n');
+        }
+        match std::str::from_utf8(line) {
+            Ok(line) => text.push_str(line),
+            Err(_) => text.push_str(&console_line(line)),
+        }
+    }
+    std::borrow::Cow::Owned(text)
+}
+
+#[cfg(windows)]
+fn console_line(bytes: &[u8]) -> String {
+    use windows_sys::Win32::Globalization::{GetOEMCP, MultiByteToWideChar};
+    let Ok(len) = i32::try_from(bytes.len()) else { return String::from_utf8_lossy(bytes).into_owned() };
+    // SAFETY: each call is given the buffers' own lengths; the second writes at most `size`
+    // UTF-16 units into a buffer of that size.
+    unsafe {
+        let page = GetOEMCP();
+        let size = MultiByteToWideChar(page, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        if size <= 0 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        let mut wide = vec![0u16; size as usize];
+        let written = MultiByteToWideChar(page, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), size);
+        if written <= 0 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        wide.truncate(written as usize);
+        String::from_utf16_lossy(&wide)
+    }
+}
+
+#[cfg(not(windows))]
+fn console_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 pub fn detected_shell() -> &'static Shell {
@@ -1619,6 +1690,45 @@ mod tests {
         std::fs::write(&dead, u32::MAX.to_string()).unwrap();
         assert!(!foreground_command_running(&dead.to_string_lossy()), "a Po that crashed blocks nobody");
         assert!(!foreground_command_running("1"), "the old mark of an older Po");
+    }
+
+    #[test]
+    fn an_output_in_the_console_code_page_keeps_its_accents() {
+        assert_eq!(console_text("déjà\n".as_bytes()), "déjà\n");
+        // "Réponse" as `ping` writes it on a French Windows (code page 850), beside a UTF-8 line.
+        let mixed = [b"R\x82ponse\n".as_slice(), "café".as_bytes()].concat();
+        let text = console_text(&mixed);
+        assert!(text.ends_with("\ncafé"), "{text:?}");
+        if cfg!(windows) {
+            assert!(!text.contains('\u{fffd}'), "{text:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_command_prints_reaches_the_screens_while_it_runs() {
+        let (_dir, mut ctx) = context();
+        let (live, mut printed) = tokio::sync::mpsc::unbounded_channel();
+        ctx.live = Some(live);
+        // The second line comes a moment after the first: seen before the command ends.
+        let command = if cfg!(windows) {
+            "echo first & ping -n 2 127.0.0.1 > nul & echo second"
+        } else {
+            "echo first; sleep 1; echo second"
+        };
+        let run = BashTool.run("b", json!({"command": command}), &ctx);
+        tokio::pin!(run);
+        let first = tokio::select! {
+            chunk = printed.recv() => chunk.unwrap_or_default(),
+            outcome = &mut run => panic!("ended before printing anything live: {}", outcome.content),
+        };
+        assert!(first.contains("first") && !first.contains("second"), "{first:?}");
+        let outcome = run.await;
+        assert!(outcome.content.contains("first") && outcome.content.contains("second"), "{}", outcome.content);
+        let mut rest = String::new();
+        while let Ok(chunk) = printed.try_recv() {
+            rest.push_str(&chunk);
+        }
+        assert!(rest.contains("second"), "{rest:?}");
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use po_core::{Ledger, Message};
+use po_core::{ContentBlock, Ledger, Message};
 use serde::{Deserialize, Serialize};
 
 use crate::Session;
@@ -112,6 +112,45 @@ impl SavedSession {
             goals_verified: false,
             one_shot: false,
         }
+    }
+
+    /// A new conversation from this one: the user's first `users` messages - counted as the
+    /// screens show them, a compaction summary aside - and what answered them, under an id of its
+    /// own. The original stays as it is. `None` when the cut falls in the part compacted away.
+    pub fn fork(&self, users: usize) -> Option<SavedSession> {
+        let shown = |message: &Message| {
+            if message.role != po_core::Role::User {
+                return 0;
+            }
+            message
+                .content
+                .iter()
+                .filter(|block| matches!(block, ContentBlock::Text { text } if !crate::session::is_summary(text) && !crate::session::typed_text(text).is_empty()))
+                .count()
+        };
+        let archived: usize = self.archive.iter().map(shown).sum();
+        let mut left = users.checked_sub(archived)?;
+        let mut cut = self.messages.len();
+        for (i, message) in self.messages.iter().enumerate() {
+            let here = shown(message);
+            if here > left {
+                cut = i;
+                break;
+            }
+            left -= here;
+        }
+        let mut copy = self.clone();
+        copy.id = generate_id();
+        copy.saved_at = timestamp();
+        copy.messages.truncate(cut);
+        copy.title = po_i18n::t!("agent.store.fork_title", title = self.title);
+        // What belonged to the rest of the conversation does not come along.
+        copy.paused = None;
+        copy.prompt_base = None;
+        copy.goals.clear();
+        copy.goals_verified = false;
+        copy.one_shot = false;
+        Some(copy)
     }
 
     pub fn with_settings(mut self, settings: crate::SessionSettings) -> Self {
@@ -328,6 +367,38 @@ mod tests {
             0.0,
         );
         session
+    }
+
+    #[test]
+    fn a_branch_keeps_the_first_requests_and_their_answers_and_leaves_the_original() {
+        let mut session = Session::new("system");
+        session.push(Message::user("first"));
+        session.push(Message::assistant("one"));
+        session.push(Message::user("second"));
+        session.push(Message { role: Role::Assistant, content: vec![ContentBlock::Text { text: "reading".into() }] });
+        session.push(Message::tool_results(vec![ContentBlock::tool_result("t1", "file content")]));
+        session.push(Message::assistant("two"));
+        session.push(Message::user("third"));
+        session.push(Message::assistant("three"));
+        let saved = SavedSession::from_session(&session, Path::new("/project"), None);
+
+        // Two requests kept: the tool results inside the second exchange do not count as one.
+        let branch = saved.fork(2).unwrap();
+        assert_ne!(branch.id, saved.id);
+        assert_eq!(branch.messages.len(), 6);
+        assert_eq!(branch.messages.last().unwrap().visible_text(), "two");
+        assert!(branch.title.contains(&saved.title));
+        assert_eq!(saved.messages.len(), 8, "the original is not touched");
+        // Nothing kept: a blank conversation; more than there is: everything.
+        assert!(saved.fork(0).unwrap().messages.is_empty());
+        assert_eq!(saved.fork(9).unwrap().messages.len(), 8);
+
+        // Requests compacted away are counted first; a cut among them is refused.
+        let mut compacted = saved.clone();
+        compacted.archive = vec![Message::user("old"), Message::assistant("old answer")];
+        compacted.messages.insert(0, Message::user(format!("{} what happened", crate::session::SUMMARY_MARKER)));
+        assert_eq!(compacted.fork(3).unwrap().messages.last().unwrap().visible_text(), "two");
+        assert!(compacted.fork(0).is_none());
     }
 
     #[test]
