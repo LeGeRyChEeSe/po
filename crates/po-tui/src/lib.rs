@@ -4952,7 +4952,11 @@ async fn event_loop(
             backend.draw(&app, terminal)?;
             match host.guardian_answer(&text).await {
                 Some(reply) => {
-                    app.transcript.push_text(LineKind::Assistant, &po_i18n::t!("tui.guardian.answer", text = reply.answer));
+                    let answer = po_i18n::t!("tui.guardian.answer", text = reply.answer).to_owned();
+                    app.transcript.push_text(LineKind::Assistant, &answer);
+                    // On the phone too: the question, then the answer as a note of the session.
+                    control::mirror().push(po_wire::Event::User { text: text.clone() });
+                    control::mirror().push(po_wire::Event::Heads { title: heads_title(&app), text: answer, log: true });
                     for notice in reply.notices {
                         heads(&mut app, notice);
                     }
