@@ -293,6 +293,24 @@ pub fn catalog_only(files: &[String]) -> bool {
     !files.is_empty() && files.iter().all(|f| f.starts_with("catalog/"))
 }
 
+/// Takes the change `base`..`head` out of the workspace, keeping everything else that came since
+/// (Po's source carried in on top of it): a three-way merge of the current tree with `base` over
+/// `head`, committed. Restoring `base` instead would go back to an older Po (2026-12-01).
+pub fn revert(dir: &Path, base: &str, head: &str) -> Result<()> {
+    let repo = open(dir)?;
+    let id = |hex: &str| ObjectId::from_hex(hex.as_bytes()).context("not a commit id");
+    let current = branch_head(&repo)?;
+    let current_tree = tree_of(&repo, current)?;
+    let known = files(&repo, current_tree)?;
+    let on_disk = files(&repo, snapshot(&repo, &known)?)?;
+    let tree = match merge(&repo, tree_of(&repo, id(head)?)?, current_tree, tree_of(&repo, id(base)?)?)? {
+        Ok(tree) => tree,
+        Err(conflicts) => bail!("the change cannot be taken out alone: {} changed since", conflicts.join(", ")),
+    };
+    commit_on_branch(&repo, &format!("undo {head}"), tree, vec![current])?;
+    rewrite(&repo, dir, &on_disk, &files(&repo, tree)?)
+}
+
 /// Brings the work tree and the branch back to the commit `to`: the changes made since are undone.
 pub fn restore(dir: &Path, to: &str) -> Result<()> {
     let repo = open(dir)?;
@@ -524,6 +542,24 @@ line IV
         assert_eq!(read("gif.rs"), "frames\n", "the change in progress stays");
         assert_eq!(pending(&dir).unwrap(), vec!["src/gif.rs".to_owned()], "still in progress, not committed");
         assert!(behind(&dir, source.path()).is_none());
+    }
+
+    #[test]
+    fn undoing_a_change_keeps_what_came_after_it() {
+        let source = checkout();
+        let ws = tempfile::tempdir().unwrap();
+        let dir = ws.path().join("workspace");
+        prepare(source.path(), &dir).unwrap();
+        let base = head(&dir).unwrap();
+        std::fs::write(dir.join("src").join("gif.rs"), "frames\n").unwrap();
+        let change = commit(&dir, "gif").unwrap().unwrap();
+        // Po's source moves on, and comes into the workspace on top of the change.
+        std::fs::write(source.path().join("src").join("guardian.rs"), "watch\n").unwrap();
+        commit_source(source.path(), "guardian");
+        prepare(source.path(), &dir).unwrap();
+        revert(&dir, &base, &change).unwrap();
+        assert!(!dir.join("src").join("gif.rs").exists(), "the change is gone");
+        assert_eq!(std::fs::read_to_string(dir.join("src").join("guardian.rs")).unwrap(), "watch\n", "what came after stays");
     }
 
     #[test]

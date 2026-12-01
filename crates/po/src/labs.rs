@@ -449,11 +449,16 @@ pub(crate) fn put_in_place(new: &std::path::Path, install: &std::path::Path) -> 
 pub async fn undo_trial(trial: &po_tui::labs::Trial) -> Result<(), String> {
     let source = workspace().ok_or_else(|| t!("tui.labs.no_source").to_owned())?;
     let changed = crate::labs_git::changed_files(&source, &trial.base, &trial.head).unwrap_or_default();
+    // Something came on top of the change (Po's source carried in): the binary set aside before
+    // the trial is older than that, so a new build replaces it.
+    let moved = crate::labs_git::head(&source).is_ok_and(|now| now != trial.head);
     if !trial.base.is_empty() {
-        crate::labs_git::restore(&source, &trial.base).map_err(|e| e.to_string())?;
+        // Only the change on trial goes: what came on top of it (Po's source carried in since)
+        // stays - restoring the trial's base built a Po older than the one in use.
+        crate::labs_git::revert(&source, &trial.base, &trial.head).map_err(|e| e.to_string())?;
     }
     let install = installed_binary();
-    match trial.previous.as_deref().map(PathBuf::from).filter(|p| p.is_file()) {
+    match trial.previous.as_deref().map(PathBuf::from).filter(|p| p.is_file() && !moved) {
         // An extension only: the binary did not change.
         _ if crate::labs_git::catalog_only(&changed) => {}
         Some(previous) => {
