@@ -584,14 +584,14 @@ fn extra_addresses(port: u16) -> Vec<std::net::SocketAddr> {
 
 /// An open session, from the `live` registry.
 #[derive(Debug, Clone)]
-struct Live {
-    pid: u32,
+pub(crate) struct Live {
+    pub(crate) pid: u32,
     url: String,
-    workspace: String,
-    kind: String,
+    pub(crate) workspace: String,
+    pub(crate) kind: String,
 }
 
-fn live_sessions() -> Vec<Live> {
+pub(crate) fn live_sessions() -> Vec<Live> {
     let Some(dir) = po_tui::control::live_dir() else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     entries
@@ -610,7 +610,7 @@ fn live_sessions() -> Vec<Live> {
 }
 
 /// Two spellings of one folder (Windows: case and separators do not matter).
-fn same_folder(a: &str, b: &str) -> bool {
+pub(crate) fn same_folder(a: &str, b: &str) -> bool {
     let tidy = |p: &str| p.trim_end_matches(['\\', '/']).replace('\\', "/");
     if cfg!(windows) { tidy(a).eq_ignore_ascii_case(&tidy(b)) } else { tidy(a) == tidy(b) }
 }
@@ -774,6 +774,22 @@ impl Service {
         let binary = trial.binary.clone().filter(|b| Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
         let sandbox = Path::new(&binary).parent().map(|d| d.join("sandbox")).ok_or("no folder")?;
         std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
+        // One test at a time: the one running already (opened from the terminal or before).
+        if let Some(live) = crate::labs::running_test(&sandbox) {
+            return Ok(format!("live:{}", live.pid));
+        }
+        // With tmux, in a window of its own there: seen from the terminal too (Termius), and
+        // from here as a session in a terminal. It starts the test by itself.
+        if crate::labs::tmux_running() {
+            crate::labs::open_in_tmux(&trial, None, false)?;
+            for _ in 0..120 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if let Some(live) = crate::labs::running_test(&sandbox) {
+                    return Ok(format!("live:{}", live.pid));
+                }
+            }
+            return Err(t!("service.open_timeout").to_owned());
+        }
         let pid = spawn_program_with(Path::new(&binary), &["--headless"], Some(&sandbox), "labs-test.log", &[(po_tui::labs::TEST_MARK, &trial.head)])?;
         for _ in 0..120 {
             tokio::time::sleep(Duration::from_millis(250)).await;

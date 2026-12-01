@@ -1854,7 +1854,7 @@ impl po_tui::Host for PoHost {
         crate::labs::test_context().map(|_| po_i18n::t!("labs.test.start").to_owned())
     }
 
-    fn labs_test(&mut self, trial: &po_tui::labs::Trial) -> Result<(), String> {
+    fn labs_test(&mut self, trial: &po_tui::labs::Trial) -> Result<String, String> {
         crate::labs::open_test_window(trial)
     }
 

@@ -32,12 +32,91 @@ fn trial_dir(head: &str) -> Option<PathBuf> {
     Some(po_tui::labs::trials_dir()?.join(head.get(..12).unwrap_or(head)))
 }
 
-/// Opens the change on trial in a window of its own: its build, in a folder of its own, with a
-/// session that knows the change and how to try it ([`test_context`]).
-pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<(), String> {
+/// A command without a console window of its own.
+fn quiet(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command
+}
+
+/// A tmux server runs (the user works through it, from Termius for one): the test opens there.
+pub fn tmux_running() -> bool {
+    quiet("tmux").arg("list-sessions").status().is_ok_and(|s| s.success())
+}
+
+/// The name of the test's tmux window.
+const TEST_WINDOW: &str = "labs-test";
+
+/// The test session of a change already open (from the terminal or the phone): it is reused.
+pub(crate) fn running_test(sandbox: &std::path::Path) -> Option<crate::service::Live> {
+    let target = sandbox.display().to_string();
+    crate::service::live_sessions()
+        .into_iter()
+        .find(|live| crate::service::same_folder(&live.workspace, &target) && po_tools::jobs::process_alive(live.pid))
+}
+
+/// Opens the change's build in a tmux window of its own, told which change; `resume` takes up a
+/// conversation the test had already. `show`: the window comes to the front.
+pub(crate) fn open_in_tmux(trial: &po_tui::labs::Trial, resume: Option<&str>, show: bool) -> Result<(), String> {
+    let binary = trial.binary.as_deref().filter(|b| std::path::Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
+    let dir = trial_dir(&trial.head).ok_or("no folder for Po Labs")?;
+    let sandbox = dir.join("sandbox");
+    std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
+    let script = dir.join("start-test.cmd");
+    let resume = resume.map(|id| format!(" --resume {id}")).unwrap_or_default();
+    let text = format!(
+        "@echo off\r\nset {}={}\r\ncd /d \"{}\"\r\n\"{}\"{resume}\r\n",
+        po_tui::labs::TEST_MARK,
+        trial.head,
+        sandbox.display(),
+        binary
+    );
+    std::fs::write(&script, text).map_err(|e| e.to_string())?;
+    let mut command = quiet("tmux");
+    command.arg("new-window");
+    if !show {
+        command.arg("-d");
+    }
+    command.args(["-n", TEST_WINDOW]).arg(format!("cmd /c \"{}\"", script.display()));
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(t!("labs.test.tmux_failed").to_owned()),
+    }
+}
+
+/// From the terminal ([t] on the Po Labs card): the test of the change on trial, opened or found
+/// again; what to tell the user.
+pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<String, String> {
     let binary = trial.binary.as_deref().filter(|b| std::path::Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
     let sandbox = trial_dir(&trial.head).ok_or("no folder for Po Labs")?.join("sandbox");
     std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
+    let tmux = tmux_running();
+    if let Some(live) = running_test(&sandbox) {
+        return match (live.kind.as_str(), tmux) {
+            // Already in its tmux window: brought to the front.
+            ("tui", true) => {
+                let _ = quiet("tmux").args(["select-window", "-t", TEST_WINDOW]).status();
+                Ok(t!("labs.test.shown").to_owned())
+            }
+            // Opened from the phone, without a terminal: taken up in tmux, its conversation with it.
+            ("headless", true) => {
+                let saved = po_agent::SessionStore::default_location().latest_for(&sandbox).map(|s| s.id);
+                let _ = quiet("taskkill").args(["/PID", &live.pid.to_string(), "/F"]).status();
+                open_in_tmux(trial, saved.as_deref(), true)?;
+                Ok(t!("labs.test.reopened").to_owned())
+            }
+            _ => Ok(t!("labs.test.running").to_owned()),
+        };
+    }
+    if tmux {
+        open_in_tmux(trial, None, true)?;
+        return Ok(t!("labs.test.shown").to_owned());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -49,12 +128,12 @@ pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<(), String> {
             .env(po_tui::labs::TEST_MARK, &trial.head)
             .creation_flags(0x0800_0000)
             .spawn()
-            .map(|_| ())
+            .map(|_| t!("labs.test.window").to_owned())
             .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
-        let _ = (binary, sandbox);
+        let _ = binary;
         Err(t!("labs.test.windows_only").to_owned())
     }
 }

@@ -1745,7 +1745,7 @@ pub trait Host {
 
     /// Opens the change on trial in a window of its own, its build and a session that knows how
     /// to try it.
-    fn labs_test(&mut self, _trial: &labs::Trial) -> Result<(), String> {
+    fn labs_test(&mut self, _trial: &labs::Trial) -> Result<String, String> {
         Err(po_i18n::t!("tui.labs.no_source").to_owned())
     }
 
@@ -4926,7 +4926,7 @@ async fn event_loop(
             match (verdict, book.trial.clone().filter(|_| book.awaiting_verdict())) {
                 // Tried in a window of its own, with its build: the user's Po is not touched.
                 (labs::Verdict::Test, Some(trial)) => match host.labs_test(&trial) {
-                    Ok(()) => app.toast(po_i18n::t!("tui.labs.test_opened")),
+                    Ok(said) => app.toast(said),
                     Err(err) => app.error(err),
                 },
                 (labs::Verdict::Test, None) => {}

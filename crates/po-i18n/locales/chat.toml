@@ -839,3 +839,23 @@ en = "Po Labs: change ready to try apart - {summary}"
 [labs.test.none]
 fr = "Aucun changement de Po Labs à l'essai."
 en = "No change of Po Labs on trial."
+
+[labs.test.shown]
+fr = "essai : fenêtre tmux labs-test"
+en = "trial: tmux window labs-test"
+
+[labs.test.reopened]
+fr = "essai du téléphone repris dans labs-test"
+en = "the phone's trial taken up in labs-test"
+
+[labs.test.running]
+fr = "un essai tourne déjà (voir l'app)"
+en = "a trial runs already (see the app)"
+
+[labs.test.window]
+fr = "essai ouvert dans une fenêtre à part"
+en = "trial opened in a window of its own"
+
+[labs.test.tmux_failed]
+fr = "tmux n'a pas pu ouvrir la fenêtre de l'essai"
+en = "tmux could not open the trial's window"
