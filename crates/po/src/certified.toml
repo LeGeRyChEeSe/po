@@ -1,0 +1,14 @@
+# The engines Po recommends, and for each the version the maintainer checked with this release of
+# Po (Po's tests and a working session on real hardware). Changed at each release of Po: a newer
+# engine stays usable, Po only says it was not checked.
+
+[strata]
+name = "Strata"
+certified = "0.2.11"
+releases = "https://github.com/Niko1221/Strata/releases"
+
+[llama-cpp]
+name = "llama.cpp"
+# The build number llama-server reports (`--version`).
+certified = "12894"
+releases = "https://github.com/ggml-org/llama.cpp/releases"

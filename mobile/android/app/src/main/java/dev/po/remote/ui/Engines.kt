@@ -57,6 +57,15 @@ internal fun EnginesBlock(state: AppState, pc: String?) {
                             if (e.models.isNotEmpty()) add(pluralStringResource(R.plurals.en_models, e.models.size, e.models.size))
                         }
                         Text(what.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // The version checked with this Po, when it is not the one installed.
+                        val certified = e.certified
+                        if (certified != null && !e.isCertified) {
+                            Text(stringResource(R.string.en_certified, certified), fontSize = 12.sp, color = LocalPo.current.warn)
+                        }
+                        // What the engine itself recommends to run.
+                        e.suggested.take(3).forEach { s ->
+                            Text(s, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (e.recommended) Text(stringResource(R.string.en_recommended), fontSize = 11.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
                 }

@@ -43,6 +43,8 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 loaded: live,
                 models: scanned.gguf.clone(),
                 recommended: true,
+                certified: certified("llama-cpp"),
+                ..Default::default()
             });
         }
         // Strata: its install, the models its configurations run.
@@ -67,9 +69,11 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 loaded: live,
                 models,
                 recommended: true,
+                certified: certified("strata"),
+                suggested: strata_suggested(&install.dir),
             });
         } else if !ports.is_empty() {
-            engines.push(EngineInfo { kind: "strata".into(), name: "Strata".into(), ports, loaded: live, recommended: true, ..Default::default() });
+            engines.push(EngineInfo { kind: "strata".into(), name: "Strata".into(), ports, loaded: live, recommended: true, certified: certified("strata"), ..Default::default() });
         }
     }
 
@@ -112,6 +116,48 @@ fn ours() -> Ours {
     gguf.sort();
     gguf.dedup();
     Ours { llama, llama_version, strata, gguf }
+}
+
+/// The version of an engine checked with this release of Po (`certified.toml`).
+pub fn certified(key: &str) -> Option<String> {
+    let table: toml::Table = include_str!("certified.toml").parse().ok()?;
+    table.get(key)?.get("certified")?.as_str().map(str::to_owned)
+}
+
+/// The models Strata recommends, as its README lists them under "Models": each family with its
+/// first provider's choices. Read from the install itself, so a newer Strata brings its own list.
+pub fn strata_suggested(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("README.md")).map(|text| suggested_in(&text)).unwrap_or_default()
+}
+
+fn suggested_in(readme: &str) -> Vec<String> {
+    let Some(start) = readme.find("## Models") else { return Vec::new() };
+    let section = &readme[start + 9..];
+    let section = &section[..section.find("\n## ").unwrap_or(section.len())];
+    let mut out = Vec::new();
+    for block in section.split("<summary>").skip(1) {
+        let Some(name) = block.split("<b>").nth(1).and_then(|b| b.split("</b>").next()) else { continue };
+        let body = block.split("</summary>").nth(1).unwrap_or_default();
+        // The first provider row of its table ("| **ISTA-DASLab · recommended** | Q2\_0, … |"), else
+        // its first bold line ("**Unsloth:** UD-Q4_K_XL, …").
+        let first = body.lines().map(str::trim).find(|l| l.starts_with("| **")).and_then(|row| {
+            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            let provider = cells.first()?.trim_matches('*').split(" · ").next()?.trim().to_owned();
+            let choices = cells.get(1)?.split(". ").next()?.replace('\\', "");
+            Some(format!("{provider}: {choices}"))
+        });
+        let first = first.or_else(|| {
+            body.lines().map(str::trim).find(|l| l.starts_with("**")).map(|l| {
+                let l = l.replace("**", "").replace('\\', "");
+                l.split(". ").next().unwrap_or(&l).to_owned()
+            })
+        });
+        out.push(match first {
+            Some(first) => format!("{} · {}", name.trim(), first),
+            None => name.trim().to_owned(),
+        });
+    }
+    out
 }
 
 fn kind_of(name: &str) -> &'static str {
@@ -252,13 +298,23 @@ mod tests {
         assert_eq!(ollama_models(&root.path().join("manifests")), vec!["qwen3:8b".to_owned(), "someone/coder:latest".to_owned()]);
     }
 
+    #[test]
+    fn strata_says_which_models_it_recommends() {
+        let readme = "intro\n## Models\n\nWe recommend.\n\n<details>\n<summary><img src=\"q.svg\"> &nbsp;<b>Qwen3.8-Flash-Next</b></summary>\n\n| Provider | Choices |\n| --- | --- |\n| **ISTA-DASLab · recommended** | Q2\\_0, IQ2\\_XS, IQ3\\_XXS. [Coder: IQ1\\_M](x) for coding. |\n| **Unsloth** | UD-IQ4\\_XS |\n</details>\n<details>\n<summary><b>Qwen3.6-35B-A3B</b></summary>\n\n**Unsloth:** UD-Q4_K_XL, Q8_0. These are the packs.\n</details>\n## Install\n<summary><b>Not a model</b></summary>\n";
+        assert_eq!(
+            suggested_in(readme),
+            vec!["Qwen3.8-Flash-Next · ISTA-DASLab: Q2_0, IQ2_XS, IQ3_XXS".to_owned(), "Qwen3.6-35B-A3B · Unsloth: UD-Q4_K_XL, Q8_0".to_owned()]
+        );
+        assert_eq!(certified("strata").as_deref(), Some("0.2.11"));
+    }
+
     /// Run by hand on a PC: `cargo test -p po engines_survey -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn the_survey_of_this_pc() {
         let (engines, millis) = survey().await;
         for e in &engines {
-            println!("{} {:?} {:?} ports {:?} loaded {:?} models {}", e.name, e.version, e.path, e.ports, e.loaded, e.models.len());
+            println!("{} {:?} {:?} ports {:?} loaded {:?} models {} certified {:?} suggested {:?}", e.name, e.version, e.path, e.ports, e.loaded, e.models.len(), e.certified, e.suggested);
         }
         println!("{millis} ms");
         assert!(millis < 2000, "{millis} ms");

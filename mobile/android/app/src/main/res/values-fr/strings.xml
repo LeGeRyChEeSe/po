@@ -457,4 +457,5 @@
         <item quantity="many">%d modèles</item>
         <item quantity="other">%d modèles</item>
     </plurals>
+    <string name="en_certified">Vérifiée avec ce Po : %s</string>
 </resources>

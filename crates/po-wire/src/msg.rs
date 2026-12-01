@@ -142,6 +142,11 @@ pub struct EngineInfo {
     pub models: Vec<String>,
     /// Po installs, updates and drives it itself.
     pub recommended: bool,
+    /// The version checked with this release of Po (recommended engines only).
+    pub certified: Option<String>,
+    /// The models the engine itself recommends (Strata's README): "Qwen3.8-Flash-Next · ISTA-DASLab:
+    /// Q2_0, IQ2_XS, IQ3_XXS, IQ3_S".
+    pub suggested: Vec<String>,
 }
 
 /// A folder of the PC, in the phone's folder picker.
