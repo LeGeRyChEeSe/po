@@ -463,6 +463,8 @@ pub async fn run() -> Result<(), String> {
     let mut state = State { pid: std::process::id(), started, id: identity.id(), name: settings.name(), ..State::default() };
     let backend = Arc::new(Service::new(settings.name()));
     crate::update::spawn_service_checks();
+    // Po Labs runs on its own, next to the service, whatever session is open.
+    tokio::spawn(labs_host_watchdog());
     let mut failures = 0u32;
     loop {
         let Some(token) = token() else {
@@ -591,6 +593,38 @@ pub(crate) struct Live {
     pub(crate) kind: String,
 }
 
+/// Po Labs' host, if it runs (see `headless::run_labs`).
+fn labs_host() -> Option<Live> {
+    live_sessions().into_iter().find(|l| l.kind == "labs")
+}
+
+/// Starts Po Labs' host from the installed Po (the newest: a change kept replaces it, and the host
+/// ends to come back on it), in Po Labs' workspace. Not while a session runs Po Labs the old way.
+fn start_labs_host() -> Result<u32, String> {
+    if po_tui::labs::lease().is_some_and(|l| l.session != po_tui::labs::HOST_SESSION && l.working) {
+        return Err(t!("service.labs_old_holder").to_owned());
+    }
+    let dir = crate::labs::workspace().ok_or_else(|| t!("tui.labs.no_source").to_owned())?;
+    spawn_program(&crate::labs::installed_binary(), &["--labs-host"], Some(&dir), "labs-host.log")
+}
+
+/// Keeps Po Labs' host running while Po Labs is on: started at once, started again if it ended.
+async fn labs_host_watchdog() {
+    loop {
+        if crate::labs::enabled() && labs_host().is_none() && crate::labs::workspace().is_some() {
+            let _ = start_labs_host();
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+impl Live {
+    /// Its control address (Po's MCP server, with its token).
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+}
+
 pub(crate) fn live_sessions() -> Vec<Live> {
     let Some(dir) = po_tui::control::live_dir() else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -671,6 +705,16 @@ impl Service {
     async fn labs_overview(&self) -> po_wire::LabsOverview {
         let mut overview = po_wire::LabsOverview { enabled: crate::labs::enabled(), ..Default::default() };
         for (live, info) in self.live().await {
+            if live.kind == "labs" {
+                if let Ok(state) = serde_json::from_value::<po_wire::LabsState>(info["status"]["labs_state"].clone()) {
+                    overview.holder = Some(format!("live:{}", live.pid));
+                    overview.project = Some("Po Labs".to_owned());
+                    overview.live = Some(format!("live:{}", live.pid));
+                    overview.state = state;
+                    return overview;
+                }
+                continue;
+            }
             let published = &info["status"]["labs_state"];
             let Ok(state) = serde_json::from_value::<po_wire::LabsState>(published.clone()) else { continue };
             if published.is_null() || state.state == "elsewhere" {
@@ -707,7 +751,17 @@ impl Service {
             }
             _ => {}
         }
-        let overview = self.labs_overview().await;
+        let mut overview = self.labs_overview().await;
+        if overview.holder.is_none() && overview.enabled {
+            let pid = start_labs_host()?;
+            for _ in 0..120 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if live_sessions().iter().any(|l| l.pid == pid) {
+                    break;
+                }
+            }
+            overview = self.labs_overview().await;
+        }
         let holder = overview.holder.ok_or_else(|| t!("service.labs_no_holder").to_owned())?;
         let live = self.find(&holder).await.ok_or_else(|| t!("service.session_gone").to_owned())?;
         let input = po_wire::Input::Labs { action: action.to_owned(), id, text };
@@ -729,7 +783,7 @@ impl Service {
                 None => projects.push(ProjectInfo { name: folder_name(&saved.workspace), path: saved.workspace.clone(), saved: 1, last: saved.saved_at.clone(), ..Default::default() }),
             }
         }
-        for (live, info) in self.live().await {
+        for (live, info) in self.live().await.into_iter().filter(|(l, _)| l.kind != "labs") {
             let loading = serde_json::from_value::<po_wire::Loading>(info["status"]["loading"].clone()).ok();
             match projects.iter_mut().find(|p| same_folder(&p.path, &live.workspace)) {
                 Some(p) => {
@@ -756,7 +810,7 @@ impl Service {
         let mut out = Vec::new();
         let mut open_ids = Vec::new();
         for (live, info) in self.live().await {
-            if project.is_some_and(|p| !same_folder(p, &live.workspace)) {
+            if live.kind == "labs" || project.is_some_and(|p| !same_folder(p, &live.workspace)) {
                 continue;
             }
             let saved = info["session"].as_str().map(str::to_owned);
@@ -771,10 +825,13 @@ impl Service {
                 title: info["status"]["title"].as_str().unwrap_or_default().to_owned(),
                 project: live.workspace.clone(),
                 model: info["status"]["model"].as_str().unwrap_or_default().to_owned(),
+                model_label: po_tui::model_label(info["status"]["model"].as_str().unwrap_or_default()),
                 busy: info["busy"].as_bool().unwrap_or(false),
                 loading: info["status"]["loading"].is_object(),
                 updated: String::new(),
                 exchanges: info["exchanges"].as_u64().unwrap_or(0) as u32,
+                approval: serde_json::from_value(info["pending_approval"].clone()).ok().flatten(),
+                question: serde_json::from_value(info["pending_question"].clone()).ok().flatten(),
             });
         }
         let store = po_agent::SessionStore::default_location();
@@ -791,10 +848,13 @@ impl Service {
                 title: s.title.clone(),
                 project: s.workspace.clone(),
                 model: s.settings.last_model.clone().or(s.settings.model.clone()).unwrap_or_default(),
+                model_label: po_tui::model_label(&s.settings.last_model.clone().or(s.settings.model.clone()).unwrap_or_default()),
                 busy: false,
                 loading: false,
                 updated: s.saved_at.clone(),
                 exchanges: s.exchange_count() as u32,
+                approval: None,
+                question: None,
             });
         }
         out

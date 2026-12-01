@@ -97,6 +97,11 @@ async fn run(args: &[String]) -> Result<(), String> {
             "--tty" => assume_tty = true,
             // Absent from the help: what Po's service starts for the phone.
             "--headless" => headless = true,
+            // What Po's service starts to run Po Labs on its own.
+            "--labs-host" => {
+                headless = true;
+                headless::LABS_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             "--yes" | "-y" => assume_yes = true,
             "--mode" => {
                 let value = iter.next().ok_or_else(|| po_i18n::t!("chat.main.mode_needs_value").to_owned())?;

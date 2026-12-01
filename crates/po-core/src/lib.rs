@@ -5,6 +5,7 @@
 
 pub mod message;
 pub mod model;
+pub mod model_name;
 pub mod tool;
 pub mod usage;
 

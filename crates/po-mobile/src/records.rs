@@ -68,11 +68,16 @@ pub struct SessionRec {
     pub title: String,
     pub project: String,
     pub model: String,
+    /// The model as people read it.
+    pub model_label: String,
     pub busy: bool,
     /// A model is being loaded for it on the PC.
     pub loading: bool,
     pub updated: String,
     pub exchanges: u32,
+    /// What it waits for from the user.
+    pub approval: Option<ApprovalRec>,
+    pub question: Option<QuestionRec>,
 }
 
 impl From<po_wire::SessionInfo> for SessionRec {
@@ -85,10 +90,17 @@ impl From<po_wire::SessionInfo> for SessionRec {
             title: s.title,
             project: s.project,
             model: s.model,
+            model_label: s.model_label,
             busy: s.busy,
             loading: s.loading,
             updated: s.updated,
             exchanges: s.exchanges,
+            approval: s.approval.map(|a| ApprovalRec { id: a.id, tool: a.tool, summary: a.summary }),
+            question: s.question.map(|q| QuestionRec {
+                id: q.id,
+                question: q.question,
+                options: q.options.into_iter().map(|o| OptionRec { label: o.label, description: o.description }).collect(),
+            }),
         }
     }
 }
@@ -223,8 +235,12 @@ pub struct LoadingRec {
 pub struct StatusRec {
     pub title: String,
     pub model: String,
+    /// The model as people read it.
+    pub model_label: String,
     pub pinned: Option<String>,
     pub models: Vec<String>,
+    /// The models' names as people read them, in the same order.
+    pub model_labels: Vec<String>,
     pub work_mode: String,
     pub budget: String,
     pub effort: Option<String>,
@@ -609,8 +625,10 @@ impl SessionUpdate {
             status: StatusRec {
                 title: s.title.clone().unwrap_or_default(),
                 model: s.model.clone(),
+                model_label: s.model_label.clone(),
                 pinned: s.pinned.clone(),
                 models: s.models.clone(),
+                model_labels: s.model_labels.clone(),
                 work_mode: s.work_mode.clone(),
                 budget: s.budget.clone(),
                 effort: s.effort.clone(),

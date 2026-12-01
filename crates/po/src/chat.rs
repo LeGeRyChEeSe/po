@@ -1072,7 +1072,10 @@ pub async fn run(
                 parking: parking_endpoint.clone(),
             },
         };
-        let shown = if headless {
+        let shown = if headless && crate::headless::LABS_HOST.load(std::sync::atomic::Ordering::Relaxed) {
+            crate::headless::run_labs(&mut agent, &mut host, approvals, questions).await?;
+            true
+        } else if headless {
             crate::headless::run(&mut agent, &mut host, approvals, questions).await?;
             true
         } else {

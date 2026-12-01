@@ -129,6 +129,8 @@ pub struct SessionInfo {
     pub title: String,
     pub project: String,
     pub model: String,
+    /// The model as people read it.
+    pub model_label: String,
     pub busy: bool,
     /// A model is being loaded for it on the PC: `busy` is false then (no turn has started yet),
     /// so a list needs this to say why the session waits.
@@ -136,6 +138,9 @@ pub struct SessionInfo {
     /// Last activity, ISO 8601.
     pub updated: String,
     pub exchanges: u32,
+    /// What it waits for from the user, if anything: answered from a list as from the session.
+    pub approval: Option<crate::PendingApproval>,
+    pub question: Option<crate::PendingQuestion>,
 }
 
 /// Requests of the phone on the control stream.

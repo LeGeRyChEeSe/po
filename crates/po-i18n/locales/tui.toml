@@ -1441,3 +1441,11 @@ en = "on hold"
 [tui.labs.parked_count]
 fr = "{n} essai(s) mis de côté, à tester quand vous voulez : /labs parked"
 en = "{n} trial(s) set aside, to test whenever you like: /labs parked"
+
+[tui.labs.host_revise]
+fr = "Dis ce qu'il faut changer dans ton prochain message."
+en = "Say what to change in your next message."
+
+[tui.labs.host_asked]
+fr = "Transmis à Po Labs."
+en = "Sent to Po Labs."

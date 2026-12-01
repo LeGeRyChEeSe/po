@@ -862,6 +862,8 @@ impl Mirror {
 
     /// What the status bar shows, sent only when it changed.
     pub fn status(&self, mut status: po_wire::Status) {
+        status.model_label = crate::model_label(&status.model);
+        status.model_labels = status.models.iter().map(|m| crate::model_label(m)).collect();
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (status.generation_tok_s, status.prefill_tok_s) = state.speeds;
@@ -972,6 +974,8 @@ impl Mirror {
             "busy": conversation.busy,
             "status": status,
             "approval": conversation.approval.is_some(),
+            "pending_approval": conversation.approval,
+            "pending_question": conversation.question,
             "question": conversation.question.is_some(),
             "exchanges": conversation.items.iter().filter(|i| matches!(i, po_wire::Item::User { .. })).count(),
             "endpoints": state.endpoints,

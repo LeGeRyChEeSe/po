@@ -2692,7 +2692,7 @@ fn labs_mirror_start(app: &App, labs: &Agent) {
 
 /// What sets Po Labs to work: the change on trial to adjust, else the next request; `None` when it
 /// resumes where it was paused.
-fn labs_prompt(book: &labs::Notebook, labs: &Agent) -> Option<String> {
+pub fn labs_prompt(book: &labs::Notebook, labs: &Agent) -> Option<String> {
     if labs.is_paused() {
         return None;
     }
@@ -2776,6 +2776,41 @@ fn labs_parked<H: Host + ?Sized>(app: &mut App, host: &mut H, action: &str, head
             }
         }
         _ => {}
+    }
+}
+
+/// Po Labs runs in its own host: launching it, a verdict, an action on a change set aside, asked
+/// in this session, go to the host through the notebook. Trying a change stays here (a window of
+/// its own); a remark to adjust it goes the usual way (the model notes it with `po_labs`).
+fn labs_to_host(app: &mut App) {
+    let mut asks: Vec<(&'static str, Option<String>)> = Vec::new();
+    if std::mem::take(&mut app.labs_launch) | std::mem::take(&mut app.labs_front_request) {
+        asks.push(("launch", None));
+    }
+    match app.labs_verdict.take() {
+        Some(labs::Verdict::Keep) => asks.push(("keep", None)),
+        Some(labs::Verdict::Undo) => asks.push(("undo", None)),
+        Some(labs::Verdict::Later) => asks.push(("park", None)),
+        Some(labs::Verdict::Revise) => app.toast(po_i18n::t!("tui.labs.host_revise")),
+        Some(labs::Verdict::Test) => app.labs_verdict = Some(labs::Verdict::Test),
+        None => {}
+    }
+    match app.labs_parked_action.take() {
+        Some((action, head)) if action == "parked_resume" => asks.push(("parked_resume", Some(head))),
+        Some((action, head)) if action == "parked_drop" => asks.push(("parked_drop", Some(head))),
+        other => app.labs_parked_action = other,
+    }
+    if asks.is_empty() {
+        return;
+    }
+    let sent = labs::Notebook::modify(|b| {
+        for (action, text) in &asks {
+            b.ask(action, None, text.as_deref());
+        }
+    });
+    if let Ok((book, _)) = sent {
+        app.labs_book = book;
+        app.toast(po_i18n::t!("tui.labs.host_asked"));
     }
 }
 
@@ -4086,8 +4121,11 @@ pub fn publish_status(app: &App) {
     control::mirror().status(po_wire::Status {
         title: app.title.clone(),
         model: app.status.model.clone(),
+        // Set by the mirror, in one place for every status.
+        model_label: String::new(),
         pinned: app.remote_pinned.clone(),
         models: app.remote_models.clone(),
+        model_labels: Vec::new(),
         work_mode: app.work_mode.as_ref().map(|m| m.get().label().to_owned()).unwrap_or_default(),
         budget: app.status.mode.map(|m| m.label().to_owned()).unwrap_or_default(),
         effort: app.remote_effort.clone(),
@@ -4964,6 +5002,10 @@ async fn event_loop(
             1 => app.labs_front_request = true,
             2 => app.labs_back = true,
             _ => {}
+        }
+        // Po Labs runs in its host: what is asked of it here goes there, through the notebook.
+        if app.labs && labs::host_running() {
+            labs_to_host(&mut app);
         }
         let front = std::mem::take(&mut app.labs_front_request);
         if std::mem::take(&mut app.labs_launch) || front {
@@ -7800,4 +7842,18 @@ The user asked for X; it was done.", po_agent::session::SUMMARY_MARKER)),
         assert!(app.labs_activity.is_none());
         assert!(!app.monitor.views[0].running());
     }
+}
+
+/// A model's name as the user reads it: their own name for it if they gave one (`/model name`,
+/// the phone), else its id tidied up ("qwen3.8-flash-next-iq3_xxs" is "Qwen3.8 Flash Next").
+pub fn model_label(id: &str) -> String {
+    if id.is_empty() {
+        return String::new();
+    }
+    po_i18n::prefs::get_str(&format!("model_name:{id}")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| po_core::model_name::display_name(id).name)
+}
+
+/// The user names model `id` (`None`: back to the name Po gives it).
+pub fn set_model_label(id: &str, name: Option<&str>) -> std::io::Result<()> {
+    po_i18n::prefs::set_str(&format!("model_name:{id}"), name.map(str::trim).unwrap_or(""))
 }

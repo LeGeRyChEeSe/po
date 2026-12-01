@@ -208,10 +208,14 @@ impl Loading {
 pub struct Status {
     pub title: Option<String>,
     pub model: String,
+    /// The model as people read it ("Qwen3.8 Flash Next"), or the user's own name for it.
+    pub model_label: String,
     /// The model pinned with `/model`, if any.
     pub pinned: Option<String>,
     /// Models the session can use, for the phone's picker.
     pub models: Vec<String>,
+    /// Their names as people read them, in the same order.
+    pub model_labels: Vec<String>,
     /// Plan, build, bypass.
     pub work_mode: String,
     /// Budget mode.

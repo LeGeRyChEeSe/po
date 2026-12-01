@@ -73,8 +73,10 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
     po_wire::Status {
         title: agent.title.clone(),
         model: model_name,
+        model_label: String::new(),
         pinned: agent.router().pinned().map(str::to_owned),
         models: agent.router().models().iter().map(|m| m.id.clone()).collect(),
+        model_labels: Vec::new(),
         work_mode: agent.work_mode().get().label().to_owned(),
         budget: agent.router().mode().label().to_owned(),
         effort: agent.settings.reasoning_effort.clone(),
@@ -85,7 +87,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         queued: waiting.queue.len(),
         queue: waiting.queue.iter().cloned().collect(),
         paused: waiting.paused || (!busy && agent.is_paused()),
-        labs: false,
+        labs: LABS_HOST.load(Ordering::Relaxed),
         engine: po_tui::engine_of(agent),
         generation_tok_s: 0.0,
         prefill_tok_s: 0.0,
@@ -116,7 +118,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         secondary_candidates: Vec::new(),
         model_loaded: None,
         goals: Vec::new(),
-        labs_state: None,
+        labs_state: LABS_HOST.load(Ordering::Relaxed).then(|| host_labs_state(busy)),
         jobs: Vec::new(),
         hold: None,
     }
@@ -593,4 +595,269 @@ async fn turn(
     mirror.sync(agent.session_key.as_deref(), &agent.session.messages, &agent.session.archive);
     publish(agent, waiting, false);
     closing
+}
+
+// ---------------------------------------------------------------------------------------------
+// Po Labs' host: Po Labs on its own, whatever session is open.
+
+/// This Po is Po Labs' host (`po --labs-host`, started by Po's service): Po Labs runs here, one
+/// request at a time, each in a session of its own, when the PC is free.
+pub static LABS_HOST: AtomicBool = AtomicBool::new(false);
+/// The user paused it (from the phone or a session).
+static LABS_PAUSED: AtomicBool = AtomicBool::new(false);
+/// The user asked it to go now, without waiting for the PC to be idle long enough.
+static LABS_LAUNCHED: AtomicBool = AtomicBool::new(false);
+
+/// Po Labs as the host publishes it: the notebook, and what it does.
+fn host_labs_state(busy: bool) -> po_wire::LabsState {
+    let book = po_tui::labs::Notebook::load();
+    let mut state = po_tui::labs_notebook_state(&book);
+    state.state = if busy {
+        "working"
+    } else if LABS_PAUSED.load(Ordering::Relaxed) {
+        "paused"
+    } else {
+        "idle"
+    }
+    .to_owned();
+    state.task = book.trial.as_ref().map(|t| t.summary.clone()).or_else(|| book.current().map(|i| i.summary.clone()));
+    state.ask = book.awaiting_verdict().then(|| "verdict".to_owned());
+    state
+}
+
+/// Another session is at work on this PC (a turn running): Po Labs does not start a request then.
+async fn others_busy(http: &reqwest::Client) -> bool {
+    for live in crate::service::live_sessions().into_iter().filter(|l| l.kind != "labs" && l.pid != std::process::id()) {
+        let Ok(response) = http.get(format!("{}/info", live.url())).timeout(Duration::from_millis(1200)).send().await else { continue };
+        if let Ok(info) = response.json::<serde_json::Value>().await
+            && info["busy"].as_bool().unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether Po Labs may start (or go on with) a request now: not paused, the engine not held by a
+/// script, no other session at work, and the PC idle long enough - unless the user launched it.
+async fn may_start(http: &reqwest::Client, quiet_since: &mut Instant) -> bool {
+    if LABS_PAUSED.load(Ordering::Relaxed) || !crate::labs::enabled() || po_local::hold::active().is_some() {
+        return false;
+    }
+    if others_busy(http).await {
+        *quiet_since = Instant::now();
+        return false;
+    }
+    if LABS_LAUNCHED.load(Ordering::Relaxed) {
+        return true;
+    }
+    let minutes = po_tui::labs::idle_minutes();
+    minutes > 0 && quiet_since.elapsed() >= Duration::from_secs(minutes * 60)
+}
+
+/// An action on Po Labs, from the phone (through the service) or a session (through the
+/// notebook): the same paths as the terminal's buttons. `restart`: the host's own binary was
+/// replaced (a change kept), it ends so that the service starts it again on the new one.
+async fn host_action(action: &str, id: Option<u32>, text: Option<&str>, labs: &mut Option<Agent>, restart: &mut bool) -> (String, bool) {
+    use po_tui::labs::Notebook;
+    use po_i18n::t;
+    if let Some(done) = po_tui::labs_order(action, id, text) {
+        return match done {
+            Ok(said) => (said, false),
+            Err(err) => (err, true),
+        };
+    }
+    let book = Notebook::load();
+    let trial = book.trial.clone().filter(|_| book.awaiting_verdict());
+    let failed = |err: String| (err, true);
+    match (action, id, text) {
+        ("add", _, Some(summary)) => {
+            let _ = Notebook::modify(|b| b.add(summary, "idea", false));
+            (t!("tui.labs.request_added").to_owned(), false)
+        }
+        ("drop", Some(id), _) => {
+            let _ = Notebook::modify(|b| b.set_status(id, po_tui::labs::Status::Dropped));
+            (t!("tui.labs.request_dropped").to_owned(), false)
+        }
+        ("launch" | "resume" | "take_hand", _, _) => {
+            LABS_PAUSED.store(false, Ordering::Relaxed);
+            LABS_LAUNCHED.store(true, Ordering::Relaxed);
+            (t!("labs.going").to_owned(), false)
+        }
+        ("pause" | "stop", _, _) => {
+            LABS_PAUSED.store(true, Ordering::Relaxed);
+            LABS_LAUNCHED.store(false, Ordering::Relaxed);
+            (t!("tui.labs.pausing_parallel").to_owned(), false)
+        }
+        ("later", _, _) => (t!("common.done").to_owned(), false),
+        ("adjust", _, Some(remark)) => {
+            let _ = Notebook::modify(|b| b.revise(remark));
+            (t!("tui.labs.revise_sent", text = remark), false)
+        }
+        ("keep", _, _) => {
+            let Some(trial) = trial else { return failed(t!("labs.test.none").to_owned()) };
+            if trial.binary.is_some() {
+                if let Err(err) = crate::labs::install_trial(&trial) {
+                    return failed(err);
+                }
+                *restart = true;
+            }
+            let _ = Notebook::modify(|b| b.keep_trial());
+            *labs = None;
+            (t!("tui.labs.kept", summary = trial.summary), false)
+        }
+        ("undo", _, _) => {
+            let Some(trial) = trial else { return failed(t!("labs.test.none").to_owned()) };
+            if let Err(err) = crate::labs::undo_trial(&trial).await {
+                return failed(t!("tui.labs.undo_failed", err = err));
+            }
+            let _ = Notebook::modify(|b| b.refuse_trial());
+            *labs = None;
+            (t!("tui.labs.undone").to_owned(), false)
+        }
+        ("park", _, _) => {
+            let Some(trial) = trial.filter(|t| t.binary.is_some()) else { return failed(t!("tui.labs.park_unavailable").to_owned()) };
+            if let Err(err) = crate::labs::park_trial(&trial).await {
+                return failed(t!("tui.labs.park_failed", err = err));
+            }
+            let _ = Notebook::modify(|b| b.park_trial());
+            *labs = None;
+            (t!("tui.labs.parked").to_owned(), false)
+        }
+        ("parked_resume", _, Some(head)) => {
+            if book.trial.is_some() {
+                return failed(t!("tui.labs.unpark_busy").to_owned());
+            }
+            let Some(parked) = book.parked(head).cloned() else { return failed(t!("tui.labs.parked_gone").to_owned()) };
+            match crate::labs::unpark_trial(&parked).await {
+                Ok((base, new_head, binary)) => {
+                    let _ = Notebook::modify(|b| b.unpark(head, &base, &new_head, binary));
+                    (t!("tui.labs.unparked", summary = parked.summary), false)
+                }
+                Err(err) => failed(t!("tui.labs.unpark_failed", err = err)),
+            }
+        }
+        ("parked_drop", _, Some(head)) => {
+            let Some(parked) = book.parked(head).cloned() else { return failed(t!("tui.labs.parked_gone").to_owned()) };
+            crate::labs::drop_parked(&parked);
+            let _ = Notebook::modify(|b| b.drop_parked(head));
+            (t!("tui.labs.parked_dropped", summary = parked.summary), false)
+        }
+        _ => failed(t!("tui.labs.remote_unknown", action = action)),
+    }
+}
+
+/// Runs Po Labs on its own: the service starts this when Po Labs is on. One request at a time, in
+/// the user's order, each in a fresh session tied to it (followed live by the phone through this
+/// session's mirror); a change waits for the verdict, given from the phone or any session.
+pub async fn run_labs(
+    main: &mut Agent,
+    host: &mut impl Host,
+    mut approvals: mpsc::UnboundedReceiver<ApprovalRequest>,
+    mut questions: mpsc::UnboundedReceiver<QuestionRequest>,
+) -> Result<(), String> {
+    use po_tui::labs::{HOST_SESSION, Notebook};
+    let workspace = crate::labs::workspace();
+    let (tx, mut requests) = mpsc::unbounded_channel::<control::Request>();
+    let _server = control::start_as(workspace, tx, "labs").await.map_err(|e| e.to_string())?;
+    let (monitor_tx, mut monitor) = mpsc::unbounded_channel();
+    let mirror = control::mirror();
+    let http = reqwest::Client::new();
+    let mut waiting = Waiting::default();
+    let commands: Vec<(String, String)> = Vec::new();
+    let mut labs: Option<Agent> = None;
+    let mut restart = false;
+    let mut quiet_since = Instant::now();
+    let mut beat = Instant::now() - Duration::from_secs(60);
+    let mut idle_publish = Instant::now() - Duration::from_secs(60);
+    // After a turn that ended at once without a change (no model answering, an error), Po Labs
+    // waits before trying again instead of hammering the engine.
+    let mut cooldown: Option<Instant> = None;
+    loop {
+        if beat.elapsed() >= Duration::from_secs(2) {
+            let lease = po_tui::labs::claim(HOST_SESSION, "Po Labs", false, "", true);
+            if lease.is_ok_and(|l| l.session != HOST_SESSION) {
+                // A session is at work on Po Labs the old way (an older Po): it finishes there first.
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+            beat = Instant::now();
+        }
+        // What sessions asked through the notebook.
+        let asked = Notebook::modify(|b| b.take_asked()).map(|(_, asked)| asked).unwrap_or_default();
+        for asked in asked {
+            host_action(&asked.action, asked.id, asked.text.as_deref(), &mut labs, &mut restart).await;
+        }
+        if restart {
+            break;
+        }
+        let book = Notebook::load();
+        let adjusting = book.trial.as_ref().is_some_and(|t| !t.revisions.is_empty());
+        let has_work = adjusting || (book.trial.is_none() && book.current().is_some());
+        let cooling = cooldown.is_some_and(|until| Instant::now() < until);
+        if has_work && !cooling && may_start(&http, &mut quiet_since).await {
+            // A new request (or none open yet): a fresh session tied to it.
+            if labs.as_ref().is_none_or(|a| book.session.is_none() || a.session_key != book.session) {
+                labs = host.labs_agent(main);
+                if let Some(agent) = labs.as_mut() {
+                    agent.set_subagent_monitor(monitor_tx.clone());
+                    mirror.sync(agent.session_key.as_deref(), &agent.session.messages, &agent.session.archive);
+                }
+            }
+            if let Some(agent) = labs.as_mut() {
+                let prompt = po_tui::labs_prompt(&book, agent);
+                let activity = book.current().map(|i| format!("#{} {}", i.id, i.summary)).unwrap_or_default();
+                let _ = po_tui::labs::claim(HOST_SESSION, "Po Labs", true, &activity, true);
+                let started = Instant::now();
+                let closing = turn(agent, host, prompt.as_deref(), &mut requests, &mut approvals, &mut questions, &mut monitor, &mut waiting, &commands).await;
+                let _ = po_tui::labs::claim(HOST_SESSION, "Po Labs", false, "", true);
+                if closing {
+                    break;
+                }
+                if started.elapsed() < Duration::from_secs(15) && Notebook::load().trial.is_none() {
+                    cooldown = Some(Instant::now() + Duration::from_secs(60));
+                    LABS_LAUNCHED.store(false, Ordering::Relaxed);
+                }
+                // A request done or a change on trial: back to waiting for the next free moment.
+                if Notebook::load().trial.is_some() {
+                    LABS_LAUNCHED.store(false, Ordering::Relaxed);
+                }
+                continue;
+            }
+        }
+        if idle_publish.elapsed() >= Duration::from_secs(2) {
+            idle_publish = Instant::now();
+            match labs.as_ref() {
+                Some(agent) => publish(agent, &waiting, false),
+                None => publish(main, &waiting, false),
+            }
+        }
+        tokio::select! {
+            request = requests.recv() => {
+                let Some(request) = request else { break };
+                let reply = match request.action {
+                    Action::Input(po_wire::Input::Labs { action, id, text }) => host_action(&action, id, text.as_deref(), &mut labs, &mut restart).await,
+                    Action::Input(po_wire::Input::Pause | po_wire::Input::Interrupt) => host_action("pause", None, None, &mut labs, &mut restart).await,
+                    Action::Input(po_wire::Input::Resume) => host_action("resume", None, None, &mut labs, &mut restart).await,
+                    // A remark typed in Po Labs' own conversation adjusts the change on trial.
+                    Action::Prompt(text) => host_action("adjust", None, Some(&text), &mut labs, &mut restart).await,
+                    Action::Close => {
+                        let _ = request.reply.send((po_i18n::t!("tui.control.closing").to_owned(), false));
+                        break;
+                    }
+                    Action::Commands => (commands_json(&commands), false),
+                    Action::Menu(_) => (menu_json(None), false),
+                    _ => (control::mirror().info().to_string(), false),
+                };
+                let _ = request.reply.send(reply);
+                idle_publish = Instant::now() - Duration::from_secs(60);
+            }
+            Some(update) = monitor.recv() => mirror.subagent(&update),
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
+    }
+    po_tui::labs::release(HOST_SESSION);
+    mirror.push(po_wire::Event::Closed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    Ok(())
 }

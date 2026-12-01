@@ -236,6 +236,29 @@ pub struct Notebook {
     /// The changes whose test the user put off, oldest first: built, out of the workspace.
     #[serde(default)]
     pub parked: Vec<Trial>,
+    /// What sessions asked of Po Labs' host (a verdict, launch, pause...), oldest first: it takes
+    /// them at its next look, every second or two.
+    #[serde(default)]
+    pub asked: Vec<Asked>,
+}
+
+/// An action on Po Labs asked by a session, for the host that runs Po Labs on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    pub action: String,
+    #[serde(default)]
+    pub id: Option<u32>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// The lease's session name of Po Labs' own host (started by Po's service): no session takes
+/// Po Labs from it, it runs whatever session is open or not.
+pub const HOST_SESSION: &str = "labs-host";
+
+/// Po Labs runs in its host now (its lease is alive).
+pub fn host_running() -> bool {
+    lease().is_some_and(|l| l.session == HOST_SESSION)
 }
 
 /// This Po is the window where a change of Po Labs is tried: Po Labs itself stays off in it.
@@ -289,6 +312,20 @@ impl Notebook {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
+    }
+
+    /// Asks the host something (see [`Asked`]).
+    pub fn ask(&mut self, action: &str, id: Option<u32>, text: Option<&str>) {
+        self.asked.push(Asked { action: action.to_owned(), id, text: text.map(str::to_owned) });
+        self.revision += 1;
+    }
+
+    /// The host takes what was asked.
+    pub fn take_asked(&mut self) -> Vec<Asked> {
+        if !self.asked.is_empty() {
+            self.revision += 1;
+        }
+        std::mem::take(&mut self.asked)
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -734,7 +771,8 @@ pub fn lease() -> Option<Lease> {
 /// does, or with `force` when its holder is not at work. Returns the lease in place afterwards.
 pub fn claim(session: &str, project: &str, working: bool, activity: &str, force: bool) -> std::io::Result<Lease> {
     locked(|| {
-        if let Some(held) = read_lease().filter(|l| l.session != session && (!force || l.working)) {
+        // Po Labs' host keeps it: a session never takes it, even forced.
+        if let Some(held) = read_lease().filter(|l| l.session != session && (!force || l.working || l.session == HOST_SESSION)) {
             return Ok(held);
         }
         let lease = Lease {
