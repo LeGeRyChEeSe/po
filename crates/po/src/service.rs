@@ -640,6 +640,8 @@ pub(crate) fn live_sessions() -> Vec<Live> {
                 kind: v["kind"].as_str().unwrap_or("tui").to_owned(),
             })
         })
+        // An entry left by a process that ended without cleaning up (killed, crashed).
+        .filter(|l| po_tools::jobs::process_alive(l.pid))
         .collect()
 }
 
