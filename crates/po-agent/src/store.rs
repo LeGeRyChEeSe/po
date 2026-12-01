@@ -81,6 +81,11 @@ pub struct SavedSession {
     /// Whether all those goals were met.
     #[serde(default, skip_serializing_if = "is_false")]
     pub goals_verified: bool,
+    /// Made by `po -p` (one message, no one at the keyboard - a script reporting): `--continue`
+    /// never resumes it. A watchdog's report, saved a second before, took the user's place
+    /// (2026-12-01).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_shot: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -105,6 +110,7 @@ impl SavedSession {
             paused: None,
             goals: Vec::new(),
             goals_verified: false,
+            one_shot: false,
         }
     }
 
@@ -294,9 +300,10 @@ impl SessionStore {
         self.list().into_iter().filter(|saved| same_folder(&saved.workspace, &target)).collect()
     }
 
-    /// The most recent session of the current directory - what `--continue` resumes.
+    /// The most recent session of the current directory - what `--continue` resumes. A session
+    /// made by `po -p` is passed over: it is a script's, not the user's.
     pub fn latest_for(&self, workspace: &Path) -> Option<SavedSession> {
-        self.list_for(workspace).into_iter().next()
+        self.list_for(workspace).into_iter().find(|saved| !saved.one_shot)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), StoreError> {
@@ -470,6 +477,13 @@ mod tests {
         assert_eq!(found[0].id, "a");
         assert_eq!(store.latest_for(Path::new("/project-a")).unwrap().id, "a");
         assert!(store.latest_for(Path::new("/unknown-project")).is_none());
+        // A script's `po -p` session, more recent, is passed over.
+        let mut report = SavedSession::from_session(&sample_session(), Path::new("/project-a"), None);
+        report.id = "report".into();
+        report.saved_at = "9999-01-01T00:00:00Z".into();
+        report.one_shot = true;
+        store.save(&report).unwrap();
+        assert_eq!(store.latest_for(Path::new("/project-a")).unwrap().id, "a");
     }
 
     #[test]

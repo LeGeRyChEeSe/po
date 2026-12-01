@@ -46,6 +46,10 @@ pub fn mode_key(mode: BudgetMode) -> &'static str {
 /// Saves the session if it contains anything (an empty session has no business cluttering the
 /// resume list), without displaying anything. `id` keeps the identifier from one save to the
 /// next: the session is rewritten in the same place every turn, not duplicated.
+/// This Po answers one message (`po -p`): what it saves is a script's session, which
+/// `--continue` passes over.
+static ONE_SHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn save_session(
     store: &SessionStore,
     agent: &Agent,
@@ -81,6 +85,7 @@ pub(crate) fn save_session(
     }
     // A paused turn resumes from where it stopped, even after a restart.
     saved.paused = paused;
+    saved.one_shot = ONE_SHOT.load(std::sync::atomic::Ordering::Relaxed);
     if let Some(id) = id.as_ref() {
         saved.id = id.clone();
     }
@@ -738,6 +743,7 @@ pub async fn run(
     agent.set_senses(Arc::new(crate::senses::HostSenses::new(if headless {
         po_agent::awareness::Interface::Phone
     } else if single_prompt.is_some() || non_interactive {
+        ONE_SHOT.store(single_prompt.is_some(), std::sync::atomic::Ordering::Relaxed);
         po_agent::awareness::Interface::Headless
     } else {
         po_agent::awareness::Interface::Terminal
