@@ -346,6 +346,9 @@ pub struct App {
     deferred: Vec<(String, bool)>,
     /// Submitted message (keyboard or remote control) that goes out on the loop's next pass.
     pending_submit: Option<String>,
+    /// Jobs of this session that ended while the engine was paused (or a message was already on
+    /// its way): Po is woken with them once it can think again.
+    wake_later: Vec<String>,
     /// Restart requested: the loop ends at the end of the current turn.
     pub restart: bool,
     /// MCP address of this session's remote control.
@@ -669,6 +672,7 @@ impl App {
             tabs_cache: Vec::new(),
             deferred: Vec::new(),
             pending_submit: None,
+            wake_later: Vec::new(),
             restart: false,
             control_url: None,
             remote_models: Vec::new(),
@@ -2182,6 +2186,11 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
         }
     }
     app.jobs_known = Some(jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect());
+    // A job that ended while the engine was paused: told now that Po can think again - the wake
+    // used to be lost, and Po stayed idle after its generation's script had ended (2026-12-01).
+    if !app.status.busy && app.model_hold.is_none() && app.pending_submit.is_none() && !app.wake_later.is_empty() {
+        app.pending_submit = Some(std::mem::take(&mut app.wake_later).join("\n\n"));
+    }
     // A reminder Po set for itself (`remind`): read when it rests, the user's messages first.
     if !app.status.busy && app.model_hold.is_none() && app.pending_submit.is_none() {
         let due = po_tools::wait::due_reminders();
@@ -2202,15 +2211,19 @@ fn wake_for_job(app: &mut App, job: &po_tools::jobs::Job, state: po_tools::jobs:
     if job.owner != Some(std::process::id())
         || state == po_tools::jobs::State::Stopped
         || app.status.busy
-        || app.model_hold.is_some()
-        || app.pending_submit.is_some()
         || !po_i18n::prefs::get_bool("wake_on_jobs").unwrap_or(true)
     {
         return;
     }
     let tail = po_tools::jobs::output(&job.id, 15).unwrap_or_default();
     let tail = if tail.trim().is_empty() { po_i18n::t!("tui.jobs.no_output").to_owned() } else { tail };
-    app.pending_submit = Some(po_i18n::t!("tui.jobs.wake", label = job.label, id = job.id, state = job_state_label(state), tail = tail));
+    let wake = po_i18n::t!("tui.jobs.wake", label = job.label, id = job.id, state = job_state_label(state), tail = tail).to_owned();
+    // The engine paused, or a message already on its way: kept for when Po can think again.
+    if app.model_hold.is_some() || app.pending_submit.is_some() {
+        app.wake_later.push(wake);
+    } else {
+        app.pending_submit = Some(wake);
+    }
 }
 
 /// Said in the conversation and sent to the phone as a notification.
@@ -7058,6 +7071,7 @@ mod tests {
         app.model_hold = Some(ModelHold { reason: "video".into(), since: std::time::Instant::now(), take_back: None });
         wake_for_job(&mut app, &mine, po_tools::jobs::State::Ended(Some(0)));
         assert!(app.pending_submit.is_none(), "the engine is paused");
+        assert_eq!(app.wake_later.len(), 1, "kept for when it is back");
     }
 
     /// The Po Labs notebook in the big card scrolls with the wheel, within what it holds.
