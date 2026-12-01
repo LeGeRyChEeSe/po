@@ -93,8 +93,12 @@ internal fun LabsChip(labs: LabsRec, onClick: () -> Unit) {
 /** Everything Po Labs shows on the terminal, and its controls, in one sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
-    fun act(action: String, id: UInt? = null, text: String? = null) = state.send(InputRec.Labs(action, id, text))
+internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit, overview: uniffi.po_mobile.LabsOverviewRec? = null) {
+    // From a session holding Po Labs, its actions go through that session; from the home screen
+    // (overview), through the PC's service, which needs no session open.
+    val pc = if (overview != null) state.labsPc else state.open?.first
+    fun act(action: String, id: UInt? = null, text: String? = null) =
+        if (overview != null) state.labsAct(action, id, text) else state.send(InputRec.Labs(action, id, text))
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var adjusting by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf<LabsContributionRec?>(null) }
@@ -119,9 +123,12 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
             }
             Controls(labs, ::act)
             // Po Labs' own session, followed live: the session holding Po Labs serves it.
-            val holder = state.open?.second?.removePrefix("live:")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
-            if (holder != null && labs.state in setOf("working", "front", "paused")) {
-                OutlinedButton(onClick = { onClose(); state.openConversation(state.open!!.first, "labs:$holder") }) { Text(stringResource(R.string.labs_watch)) }
+            val liveKey = overview?.live ?: state.open?.second?.removePrefix("live:")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.let { "labs:$it" }
+            if (pc != null && liveKey != null && labs.state in setOf("working", "front", "paused")) {
+                OutlinedButton(onClick = { onClose(); state.openConversation(pc, liveKey) }) { Text(stringResource(R.string.labs_watch)) }
+            }
+            if (overview != null && overview.holder == null && overview.enabled) {
+                Text(stringResource(R.string.labs_no_holder), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             // What Po proposes now: the change on trial first.
@@ -138,7 +145,7 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                     } else {
                         // Tried apart, in a session of its own on the change's build: the user's Po
                         // is not touched until kept.
-                        state.open?.first?.let { pc ->
+                        pc?.let { pc ->
                             Button(onClick = { onClose(); state.labsTest(pc) }) { Text(stringResource(R.string.labs_test)) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -188,7 +195,7 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                     onUp = if (i > 0) { { act("move", r.id, (i - 1).toString()) } } else null,
                     onFirst = { act("first", r.id) },
                     onHold = { act(if (r.status == "held") "unhold" else "hold", r.id) },
-                    onRead = r.sessions.lastOrNull()?.let { last -> { onClose(); state.openConversation(state.open!!.first, "saved:$last") } },
+                    onRead = r.sessions.lastOrNull()?.takeIf { pc != null }?.let { last -> { onClose(); state.openConversation(pc!!, "saved:$last") } },
                     onDrop = { act("drop", r.id) },
                 )
             }
@@ -199,7 +206,10 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
                     Card {
                         Text(t.summary, style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(onClick = { act("parked_test", text = t.head) }) { Text(stringResource(R.string.labs_test)) }
+                            FilledTonalButton(onClick = {
+                                // Tried on its own build, in a session of its own: the service does it, no session needed.
+                                if (overview != null) { onClose(); state.labsTestParked(t.head) } else act("parked_test", text = t.head)
+                            }) { Text(stringResource(R.string.labs_test)) }
                             TextButton(onClick = { act("parked_resume", text = t.head) }) { Text(stringResource(R.string.labs_resume_trial)) }
                             TextButton(onClick = { act("parked_drop", text = t.head) }) { Text(stringResource(R.string.labs_delete)) }
                         }
@@ -211,7 +221,7 @@ internal fun LabsSheet(state: AppState, labs: LabsRec, onClose: () -> Unit) {
             if (worked.isNotEmpty()) {
                 Section(stringResource(R.string.labs_history))
                 worked.forEach { r ->
-                    Row(Modifier.fillMaxWidth().clickable { onClose(); state.openConversation(state.open!!.first, "saved:${r.sessions.last()}") }.padding(vertical = 4.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = pc != null) { onClose(); state.openConversation(pc!!, "saved:${r.sessions.last()}") }.padding(vertical = 4.dp)) {
                         Text("#${r.id} · ${statusLabel(r.status)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(140.dp))
                         Text(r.summary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
@@ -339,6 +349,31 @@ private fun Composer(hint: String, onSend: (String) -> Unit) {
         OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(hint) }, maxLines = 4)
         IconButton(onClick = { if (text.isNotBlank()) { onSend(text.trim()); text = "" } }, enabled = text.isNotBlank()) {
             Icon(PoIcons.Send, stringResource(R.string.send))
+        }
+    }
+}
+
+/** Po Labs on the home screen: what it does, what waits for the user, how many ideas are in line. */
+@Composable
+internal fun LabsHomeCard(overview: uniffi.po_mobile.LabsOverviewRec, onClick: () -> Unit) {
+    val labs = overview.state
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                labs.active() -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else -> Icon(PoIcons.Flask, null, Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Po Labs", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(stateLine(labs), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val waiting = labs.requests.size
+                val parked = labs.parked.size
+                if (waiting + parked > 0) {
+                    Text(stringResource(R.string.labs_home_counts, waiting, parked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (labs.trial?.awaitingVerdict == true || labs.ask != null) Box(Modifier.size(9.dp).clip(CircleShape).background(PoColors.Amber))
         }
     }
 }

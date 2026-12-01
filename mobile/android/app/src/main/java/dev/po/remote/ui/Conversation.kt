@@ -595,7 +595,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     }
     if (agentsOpen) SubagentsSheet(state.subagents.filter { it.id != LABS_VIEW }, onClose = { agentsOpen = false }) { agentsOpen = false; agentShown = it }
     val labsShown = status?.labsState
-    if (labsOpen && labsShown != null) LabsSheet(state, labsShown) { labsOpen = false }
+    if (labsOpen && labsShown != null) LabsSheet(state, labsShown, onClose = { labsOpen = false })
     if (jobsOpen) JobsSheet(state, status?.jobs.orEmpty()) { jobsOpen = false }
     agentShown?.let { id -> SubagentView(state, id) { agentShown = null } }
     // The level is chosen, not cycled: each one with what it shows, the current one marked.

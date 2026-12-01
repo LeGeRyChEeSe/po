@@ -397,4 +397,6 @@
     <string name="labs_status_refused">annulée</string>
     <string name="labs_status_dropped">retirée</string>
     <string name="labs_watching">Tu suis Po Labs en direct. Il travaille dans sa propre copie de Po : la tienne n\'est pas touchée tant que tu n\'as pas gardé le changement.</string>
+    <string name="labs_no_holder">Aucune session Po ne tient Po Labs en ce moment : ouvre-en une dans un terminal pour qu\'il travaille. Tu peux quand même ordonner les idées et tester les essais mis de côté.</string>
+    <string name="labs_home_counts">%1$d idées en file · %2$d à tester plus tard</string>
 </resources>

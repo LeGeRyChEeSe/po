@@ -100,7 +100,7 @@ fun CockpitDesign(demo: DemoState, dark: Boolean) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(TABS[tab], color = p.text, fontSize = 26.sp, fontWeight = FontWeight.Medium)
-                        if (tab == 0) Text("1 chose t'attend · 3 en vol", color = p.dim, fontSize = 13.sp)
+                        if (tab == 0) Text("${if (demo.approval != null) "1 chose t'attend" else "Rien ne t'attend"} · 3 en vol", color = p.dim, fontSize = 13.sp)
                     }
                     Text("🐼", fontSize = 28.sp)
                 }

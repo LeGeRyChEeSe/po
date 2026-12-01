@@ -335,3 +335,10 @@ fun ideaColor(s: IdeaStatus, p: Palette) = when (s) {
     IdeaStatus.Kept -> p.ok
     IdeaStatus.Undone -> p.err
 }
+
+/** A switch in the design's colours, not Material's default purple. */
+@Composable
+fun themedSwitch(p: Palette) = androidx.compose.material3.SwitchDefaults.colors(
+    checkedThumbColor = p.onAccent, checkedTrackColor = p.accent,
+    uncheckedThumbColor = p.dim, uncheckedTrackColor = p.surface2, uncheckedBorderColor = p.line,
+)

@@ -112,7 +112,7 @@ fun FoyerDesign(demo: DemoState, dark: Boolean) {
                                 Text("Mode expert", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 Text("Montre les noms de modèles, les chemins, les jetons et les commandes", color = p.dim, fontSize = 12.sp)
                             }
-                            Switch(expert, { expert = it })
+                            Switch(expert, { expert = it }, colors = themedSwitch(p))
                         }
                         SettingsList(p, Modifier.weight(1f))
                     }
@@ -246,7 +246,7 @@ private fun ControlPanel(p: Palette) {
                 Text("Me demander avant d'agir", color = p.text, fontSize = 15.sp)
                 Text("commandes, fichiers hors du projet", color = p.dim, fontSize = 12.sp)
             }
-            Switch(true, {})
+            Switch(true, {}, colors = themedSwitch(p))
         }
         Text("Plus d'options  ›", color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }

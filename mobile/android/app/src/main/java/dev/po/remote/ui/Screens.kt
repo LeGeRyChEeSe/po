@@ -246,8 +246,23 @@ private fun HomeScreen(state: AppState, snackbar: SnackbarHostState) {
             }
         },
     ) { padding ->
+        // Po Labs on the first PC that answers: its own card, whatever session is open.
+        var labsOpen by remember { mutableStateOf(false) }
+        val firstPc = state.pcs.firstOrNull { it.reachable }?.id
+        LaunchedEffect(firstPc) {
+            if (firstPc == null) return@LaunchedEffect
+            while (true) {
+                state.refreshLabs(firstPc, quiet = true)
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+        val overview = state.labsOverview
+        if (labsOpen && overview != null) LabsSheet(state, overview.state, { labsOpen = false }, overview)
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             state.appUpdate?.let { update -> item(key = "update") { UpdateCard(state, update.version) } }
+            if (overview != null && (overview.enabled || overview.state.requests.isNotEmpty())) {
+                item(key = "labs") { LabsHomeCard(overview) { labsOpen = true } }
+            }
             if (state.pcs.isEmpty()) {
                 item {
                     when {

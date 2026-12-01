@@ -424,7 +424,7 @@ private fun Controls(p: Palette, onAll: () -> Unit) {
                 Text("Me demander avant d'agir", color = p.text, fontSize = 15.sp)
                 Text(if (ask) "commandes, fichiers hors du projet" else "Po fait tout sans demander", color = p.dim, fontSize = 12.sp)
             }
-            Switch(ask, { ask = it })
+            Switch(ask, { ask = it }, colors = themedSwitch(p))
         }
         Segmented("Réflexion", listOf("Rapide", "Normale", "Poussée", "Max"), think, p) { think = it }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface2).clickable {}.padding(14.dp)) {

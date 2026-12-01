@@ -397,4 +397,6 @@
     <string name="labs_status_refused">undone</string>
     <string name="labs_status_dropped">withdrawn</string>
     <string name="labs_watching">You are watching Po Labs at work, live. It works in its own copy of Po: yours is not touched until you keep the change.</string>
+    <string name="labs_no_holder">No Po session holds Po Labs right now: open one in a terminal for it to work. You can still order the ideas and test the changes set aside.</string>
+    <string name="labs_home_counts">%1$d ideas in line · %2$d to test later</string>
 </resources>
