@@ -1055,6 +1055,7 @@ pub async fn run(
             discovered: Arc::default(),
             profile_checked: false,
             guardian: crate::guardian::Guardian::default(),
+            brain: crate::guardian_brain::Brain::default(),
             local,
             extras,
             autosave: Autosave { store: SessionStore::default_location(), workspace: workspace_path.clone(), mode, id: session_id.clone() },
@@ -1663,6 +1664,8 @@ struct PoHost {
     profile_checked: bool,
     /// Keeps watch while a script holds the engine.
     guardian: crate::guardian::Guardian,
+    /// The guardian's model, started on demand during a pause.
+    brain: crate::guardian_brain::Brain,
 }
 
 /// What it takes to open the Po Labs session: the same models, approvals and questions as the
@@ -1845,6 +1848,21 @@ impl po_tui::Host for PoHost {
 
     fn guard(&mut self, held_secs: u64) -> Vec<String> {
         self.guardian.tick(held_secs)
+    }
+
+    async fn guardian_answer(&mut self, message: &str) -> Option<po_tui::GuardianReply> {
+        if !crate::guardian_brain::Brain::available() {
+            return None;
+        }
+        let server = self.local.supervisor.as_ref().map(|s| s.binary().to_path_buf())?;
+        Some(match self.brain.answer(&server, message).await {
+            Ok(reply) => po_tui::GuardianReply { answer: reply.answer, notices: reply.notices, forward: reply.forward },
+            Err(err) => po_tui::GuardianReply { answer: po_i18n::t!("tui.guardian.failed", err = err).to_owned(), notices: Vec::new(), forward: vec![message.to_owned()] },
+        })
+    }
+
+    fn guard_end(&mut self) {
+        self.brain.stop();
     }
 
     fn engine_hold(&self) -> Option<(String, u64, bool)> {

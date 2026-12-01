@@ -19,6 +19,7 @@ mod engines_ui;
 mod friction;
 mod github;
 mod guardian;
+mod guardian_brain;
 mod headless;
 mod instructions;
 mod kv;
@@ -165,6 +166,8 @@ async fn run(args: &[String]) -> Result<(), String> {
         Some("hold" | "suspendre") => crate::background::hold(extra.as_deref()).await,
         Some("release" | "liberer" | "libérer") => crate::background::release(extra.as_deref()).await,
         Some("hold-state") => crate::background::hold_state(),
+        // The guardian's model, asked once with its real tools (a check, outside any pause).
+        Some("guardian") => crate::guardian_brain::ask_once(extra.as_deref().unwrap_or("ça en est où ?")).await,
         Some("sessions") => sessions(extra.as_deref()),
         Some("doctor") => doctor(forced, demo, assume_tty),
         Some("local") => {

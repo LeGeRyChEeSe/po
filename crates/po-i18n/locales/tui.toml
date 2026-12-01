@@ -1341,3 +1341,19 @@ en = "{text}: the turn stops, then the command runs"
 [tui.control.stops_turn]
 fr = "le tour s'arrête, puis cette commande s'exécute"
 en = "the turn stops, then this command runs"
+
+[tui.guardian.thinking]
+fr = "le moteur est en pause : le gardien répond…"
+en = "the engine is paused: the guardian answers…"
+
+[tui.guardian.answer]
+fr = "Gardien : {text}"
+en = "Guardian: {text}"
+
+[tui.guardian.failed]
+fr = "le gardien n'a pas pu répondre ({err}) ; ton message attend le retour du moteur."
+en = "the guardian could not answer ({err}); your message waits for the engine."
+
+[tui.guardian.forward]
+fr = "[Transmis par le gardien pendant la pause du moteur : {text}]"
+en = "[Passed on by the guardian during the engine's pause: {text}]"

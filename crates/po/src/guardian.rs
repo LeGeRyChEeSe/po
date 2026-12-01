@@ -119,6 +119,14 @@ pub fn comfy_answers() -> bool {
     http("GET", "/system_stats", None).is_some_and(|(status, _)| (200..300).contains(&status))
 }
 
+/// ComfyUI's queue: generations running and waiting.
+pub fn queue() -> Option<(usize, usize)> {
+    let (_, body) = http("GET", "/queue", None)?;
+    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let count = |key: &str| value[key].as_array().map_or(0, Vec::len);
+    Some((count("queue_running"), count("queue_pending")))
+}
+
 /// Memory used on each NVIDIA card, in MiB (none when `nvidia-smi` is missing).
 pub fn cards_used_mib() -> Vec<u64> {
     let mut command = std::process::Command::new("nvidia-smi");

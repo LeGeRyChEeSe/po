@@ -1776,6 +1776,16 @@ pub trait Host {
         Vec::new()
     }
 
+    /// During such a pause, a message for the guardian's model: its answer, what to tell the
+    /// user, and what to pass on to the main model once it is back. `None`: no guardian model,
+    /// the message waits for the engine as before.
+    async fn guardian_answer(&mut self, _message: &str) -> Option<GuardianReply> {
+        None
+    }
+
+    /// The pause is over: the guardian's model is stopped.
+    fn guard_end(&mut self) {}
+
     /// During a pause a script put on the local engine (`po hold`), the user wants the hand
     /// back: the script is asked to stop its work and give the engine back. What to tell them.
     fn take_back(&mut self) -> String {
@@ -2175,6 +2185,7 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
         (None, true) => {
             let minutes = app.model_hold.take().map_or(0, |h| h.since.elapsed().as_secs().div_ceil(60));
             heads(app, po_i18n::t!("tui.hold.ended", minutes = minutes));
+            host.guard_end();
             changed = true;
         }
         _ => {}
@@ -2242,6 +2253,14 @@ fn wake_for_job(app: &mut App, job: &po_tools::jobs::Job, state: po_tools::jobs:
     } else {
         app.pending_submit = Some(wake);
     }
+}
+
+/// What the guardian's model answered (see `Host::guardian_answer`).
+#[derive(Debug, Default, Clone)]
+pub struct GuardianReply {
+    pub answer: String,
+    pub notices: Vec<String>,
+    pub forward: Vec<String>,
 }
 
 /// Said in the conversation and sent to the phone as a notification.
@@ -4923,6 +4942,32 @@ async fn event_loop(
             }
             backend.draw(&app, terminal)?;
             continue;
+        }
+        // The engine paused for a generation: the guardian's model answers, if there is one.
+        if app.model_hold.is_some()
+            && let Some(text) = app.pending_submit.take_if(|t| !t.starts_with('/') && !t.starts_with('!'))
+        {
+            app.transcript.push_text(LineKind::User, &text);
+            app.toast(po_i18n::t!("tui.guardian.thinking"));
+            backend.draw(&app, terminal)?;
+            match host.guardian_answer(&text).await {
+                Some(reply) => {
+                    app.transcript.push_text(LineKind::Assistant, &po_i18n::t!("tui.guardian.answer", text = reply.answer));
+                    for notice in reply.notices {
+                        heads(&mut app, notice);
+                    }
+                    for note in reply.forward {
+                        app.wake_later.push(po_i18n::t!("tui.guardian.forward", text = note).to_owned());
+                    }
+                }
+                // No guardian: the message waits for the engine, as before.
+                None => app.pending_submit = Some(text),
+            }
+            app.transcript.scroll_to_bottom();
+            if app.pending_submit.is_none() {
+                backend.draw(&app, terminal)?;
+                continue;
+            }
         }
         if let Some(text) = app.pending_submit.take_if(|_| app.labs_revising) {
             // What to adjust in the change on trial: for Po Labs, which takes it up now.
