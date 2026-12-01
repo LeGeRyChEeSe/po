@@ -713,7 +713,8 @@ async fn host_action(action: &str, id: Option<u32>, text: Option<&str>, labs: &m
             }
             let _ = Notebook::modify(|b| b.refuse_trial());
             *labs = None;
-            (t!("tui.labs.undone").to_owned(), false)
+            // Tried apart, it was never installed: nothing restarts.
+            (if trial.binary.is_some() { t!("tui.labs.undone_apart") } else { t!("tui.labs.undone") }.to_owned(), false)
         }
         ("park", _, _) => {
             let Some(trial) = trial.filter(|t| t.binary.is_some()) else { return failed(t!("tui.labs.park_unavailable").to_owned()) };
@@ -800,6 +801,10 @@ pub async fn run_labs(
             if labs.as_ref().is_none_or(|a| book.session.is_none() || a.session_key != book.session) {
                 labs = host.labs_agent(main);
                 if let Some(agent) = labs.as_mut() {
+                    // Its title names the request: what the phone shows when following it.
+                    if let Some(item) = book.current() {
+                        agent.title = Some(format!("Po Labs · #{} {}", item.id, item.summary));
+                    }
                     agent.set_subagent_monitor(monitor_tx.clone());
                     mirror.sync(agent.session_key.as_deref(), &agent.session.messages, &agent.session.archive);
                 }

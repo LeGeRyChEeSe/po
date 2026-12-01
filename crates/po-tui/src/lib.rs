@@ -6573,6 +6573,20 @@ pub fn approval_channel() -> (Arc<ChannelApprover>, mpsc::UnboundedReceiver<Appr
     approval::channel()
 }
 
+/// A model's name as the user reads it: their own name for it if they gave one (`/model name`,
+/// the phone), else its id tidied up ("qwen3.8-flash-next-iq3_xxs" is "Qwen3.8 Flash Next").
+pub fn model_label(id: &str) -> String {
+    if id.is_empty() {
+        return String::new();
+    }
+    po_i18n::prefs::get_str(&format!("model_name:{id}")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| po_core::model_name::display_name(id).name)
+}
+
+/// The user names model `id` (`None`: back to the name Po gives it).
+pub fn set_model_label(id: &str, name: Option<&str>) -> std::io::Result<()> {
+    po_i18n::prefs::set_str(&format!("model_name:{id}"), name.map(str::trim).unwrap_or(""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7842,18 +7856,4 @@ The user asked for X; it was done.", po_agent::session::SUMMARY_MARKER)),
         assert!(app.labs_activity.is_none());
         assert!(!app.monitor.views[0].running());
     }
-}
-
-/// A model's name as the user reads it: their own name for it if they gave one (`/model name`,
-/// the phone), else its id tidied up ("qwen3.8-flash-next-iq3_xxs" is "Qwen3.8 Flash Next").
-pub fn model_label(id: &str) -> String {
-    if id.is_empty() {
-        return String::new();
-    }
-    po_i18n::prefs::get_str(&format!("model_name:{id}")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| po_core::model_name::display_name(id).name)
-}
-
-/// The user names model `id` (`None`: back to the name Po gives it).
-pub fn set_model_label(id: &str, name: Option<&str>) -> std::io::Result<()> {
-    po_i18n::prefs::set_str(&format!("model_name:{id}"), name.map(str::trim).unwrap_or(""))
 }

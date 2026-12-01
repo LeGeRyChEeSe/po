@@ -1449,3 +1449,7 @@ en = "Say what to change in your next message."
 [tui.labs.host_asked]
 fr = "Transmis à Po Labs."
 en = "Sent to Po Labs."
+
+[tui.labs.undone_apart]
+fr = "Changement annulé."
+en = "Change undone."
