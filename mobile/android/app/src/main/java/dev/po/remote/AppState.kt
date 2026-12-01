@@ -439,8 +439,9 @@ class AppState(private val app: PoApp) : Listener {
 
     private fun follow(pc: String, key: String) {
         app.io.execute { app.core.open(pc, key) }
-        // Po Labs' own session is followed, not driven: it takes no command.
-        if (!key.startsWith("labs:")) work(null, { app.core.commands(pc, key) }) { commands = it }
+        // Po Labs' own session is followed, not driven: it takes no command. A saved conversation
+        // has none until it is resumed (it is followed again then, under its live key).
+        if (!key.startsWith("labs:") && !key.startsWith("saved:")) work(null, { app.core.commands(pc, key) }) { commands = it }
         // Kept connected while the app is in the background, to hear the end of a turn.
         app.startForegroundService(Intent(app, LinkService::class.java))
     }

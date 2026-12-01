@@ -116,7 +116,11 @@ internal fun ModelChip(state: AppState, status: StatusRec, modifier: Modifier = 
             style == Style.Plan -> Tag(stringResource(R.string.mode_plan), Color(0xFF4F8EF7))
             style == Style.Auto -> Tag(stringResource(R.string.mode_auto), Color(0xFF9D7CD8))
         }
-        if (!asks) Tag(stringResource(R.string.ms_no_ask), MaterialTheme.colorScheme.error)
+        // Acting without asking: one small red mark, so the model's name keeps its room.
+        if (!asks) {
+            Spacer(Modifier.width(6.dp))
+            Icon(PoIcons.Bypass, stringResource(R.string.ms_no_ask), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+        }
         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open) ModelSheet(state, status) { open = false }
