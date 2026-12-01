@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A debug build may talk to a fake GitHub on the PC over plain HTTP. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:usesCleartextTraffic="true" />
+    <application android:usesCleartextTraffic="true">
+        <!-- Po Design Lab: the redesign's prototypes, side by side, with a floating button to
+             switch between them. Debug builds only: it never ships. -->
+        <activity
+            android:name="dev.po.remote.lab.DesignLabActivity"
+            android:exported="true"
+            android:label="Po Design Lab"
+            android:icon="@drawable/ic_po_lab"
+            android:roundIcon="@drawable/ic_po_lab"
+            android:taskAffinity="dev.po.remote.designlab"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>
