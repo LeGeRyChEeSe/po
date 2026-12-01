@@ -112,7 +112,8 @@ fun App(state: AppState) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when (val screen = state.screen) {
             Screen.SignIn -> SignInScreen(state, snackbar)
-            Screen.Home -> HomeScreen(state, snackbar)
+            Screen.Home -> CockpitScreen(state)
+            Screen.Projects -> HomeScreen(state, snackbar)
             is Screen.Project -> ProjectScreen(state, screen, snackbar)
             is Screen.Conversation -> ConversationScreen(state, screen, snackbar)
             Screen.Settings -> SettingsScreen(state, snackbar)

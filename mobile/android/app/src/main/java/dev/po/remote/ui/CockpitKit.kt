@@ -1,0 +1,184 @@
+package dev.po.remote.ui
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/* The cockpit's look: cards with their top-right corner cut, a dotted sky behind, one colour per
+ * meaning (amber: needs you; the theme's primary: working; violet: Po Labs; green: fine). */
+
+/** Po Labs' colour, the same in every theme. */
+@Composable
+internal fun labsColor(): Color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFA98BFF) else Color(0xFF6A45E0)
+
+private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+/** A cockpit card: the top-right corner cut, a fine edge in the card's colour. */
+@Composable
+internal fun CutCard(edge: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = CutCornerShape(topEnd = 14.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, edge.copy(alpha = 0.55f), shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+    )
+}
+
+/** A small capital label above a group: "À TOI", "EN COURS". */
+@Composable
+internal fun Overline(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, modifier: Modifier = Modifier) {
+    Text(text.uppercase(), modifier, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+}
+
+/** The dotted sky behind the cockpit. */
+@Composable
+internal fun DotSky() {
+    val dot = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    Canvas(Modifier.fillMaxSize()) {
+        val step = 22.dp.toPx()
+        val r = 1.1.dp.toPx()
+        var y = step / 2
+        while (y < size.height) {
+            var x = step / 2
+            while (x < size.width) {
+                drawCircle(dot, r, Offset(x, y))
+                x += step
+            }
+            y += step
+        }
+    }
+}
+
+/** A dot that breathes while something works. */
+@Composable
+internal fun LiveDot(color: Color, size: Dp = 9.dp, alive: Boolean = true) {
+    val t = rememberInfiniteTransition(label = "live")
+    val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "a")
+    Box(Modifier.size(size).alpha(if (alive) a else 1f).clip(CircleShape).background(color))
+}
+
+/** Where Po Labs is in a change: read, change, build, check, to try. */
+@Composable
+internal fun StageTrack(stages: List<String>, at: Int, color: Color, alive: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
+        stages.forEachIndexed { i, stage ->
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                val done = i < at
+                val now = i == at
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(4.dp).clip(CircleShape)
+                        .background(if (done || now) color else MaterialTheme.colorScheme.surfaceContainerHighest),
+                ) {
+                    if (now && alive) LiveBar(color)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stage, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center,
+                    color = if (now) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (now) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveBar(color: Color) {
+    val t = rememberInfiniteTransition(label = "bar")
+    val x by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1100)), label = "x")
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width * 0.3f
+        drawRect(Color.White.copy(alpha = 0.45f), Offset((size.width + w) * x - w, 0f), Size(w, size.height))
+    }
+}
+
+/**
+ * One gauge for one part of the PC, minimal: the outer ring is how full it is (memory), the inner
+ * arc how busy (load), the centre dot its temperature; no numbers - they come on touch.
+ */
+@Composable
+internal fun Gauge(label: String, full: Float, load: Float?, tempC: Int?, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val ok = LocalPo.current.ok
+    val warn = LocalPo.current.warn
+    val bad = MaterialTheme.colorScheme.error
+    val busy = MaterialTheme.colorScheme.primary
+    val fullColor = when {
+        full >= 0.92f -> bad
+        full >= 0.75f -> warn
+        else -> ok
+    }
+    val tempColor = when {
+        tempC == null -> null
+        tempC >= 83 -> bad
+        tempC >= 72 -> warn
+        else -> ok
+    }
+    Column(modifier.clip(CircleShape).clickable(onClick = onClick).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(52.dp)) {
+            val outer = 5.dp.toPx()
+            val inner = 3.dp.toPx()
+            val pad = outer / 2
+            drawArc(track, 135f, 270f, false, Offset(pad, pad), Size(size.width - outer, size.height - outer), style = Stroke(outer, cap = StrokeCap.Round))
+            drawArc(fullColor, 135f, 270f * full.coerceIn(0f, 1f), false, Offset(pad, pad), Size(size.width - outer, size.height - outer), style = Stroke(outer, cap = StrokeCap.Round))
+            if (load != null) {
+                val gap = outer + 4.dp.toPx()
+                val box = size.width - 2 * gap
+                drawArc(track, 135f, 270f, false, Offset(gap, gap), Size(box, box), style = Stroke(inner, cap = StrokeCap.Round))
+                drawArc(busy, 135f, 270f * load.coerceIn(0f, 1f), false, Offset(gap, gap), Size(box, box), style = Stroke(inner, cap = StrokeCap.Round))
+            }
+            if (tempColor != null) drawCircle(tempColor, 3.5.dp.toPx(), center)
+        }
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+/** "NVIDIA GeForce RTX 4070 SUPER" is "4070 S"; "RTX 3070 Ti" is "3070 Ti". */
+internal fun shortGpu(name: String): String {
+    val n = name.replace("NVIDIA", "").replace("GeForce", "").replace("RTX", "").replace("AMD", "").replace("Radeon", "").trim()
+    return n.replace("SUPER", "S").replace(Regex("\\s+"), " ").trim().ifEmpty { "GPU" }
+}

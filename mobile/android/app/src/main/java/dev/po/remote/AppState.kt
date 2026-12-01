@@ -51,6 +51,7 @@ enum class AppLanguage(val code: String, val resName: Int) {
 sealed class Screen {
     data object SignIn : Screen()
     data object Home : Screen()
+    data object Projects : Screen()
     data class Project(val pc: String, val path: String, val name: String) : Screen()
     data class Conversation(val pc: String, val key: String) : Screen()
     data object Settings : Screen()
@@ -475,6 +476,34 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
+    // The cockpit: every session of the PC (what waits for the user, what works) and the machine.
+    var allSessions by mutableStateOf<List<uniffi.po_mobile.SessionRec>>(emptyList())
+    private var cockpitAsked = false
+
+    /** Reads the PC's sessions and its use again, quietly (the cockpit asks every few seconds). */
+    fun refreshCockpit(pc: String) {
+        if (cockpitAsked) return
+        cockpitAsked = true
+        app.io.execute {
+            val sessions = runCatching { app.core.sessions(pc, null) }
+            val used = runCatching { app.core.usage(pc) }
+            ui {
+                cockpitAsked = false
+                // Po Labs' own sessions (its workspace, the trials' folders) live in Po Labs, not here.
+                sessions.onSuccess { list -> allSessions = list.filter { !isLabsFolder(it.project) } }
+                used.onSuccess { usage = it }
+            }
+        }
+    }
+
+    /** Answers a session from the cockpit (an approval), without opening it. */
+    fun answerIn(pc: String, key: String, input: InputRec) {
+        work(null, { app.core.send(pc, key, input) }) {
+            toast = it
+            refreshCockpit(pc)
+        }
+    }
+
     // Po Labs, as a space of its own: its notebook, what it does, the sessions to follow.
     var labsOverview by mutableStateOf<uniffi.po_mobile.LabsOverviewRec?>(null)
     var labsPc by mutableStateOf<String?>(null)
@@ -888,6 +917,9 @@ class AppState(private val app: PoApp) : Listener {
         runCatching { app.getSystemService(NotificationManager::class.java)?.notify(key.hashCode(), notification) }
     }
 }
+
+/** A folder of Po Labs (its workspace, a trial's sandbox): `…\po\labs\…`. */
+fun isLabsFolder(path: String): Boolean = path.replace('\\', '/').lowercase().contains("/po/labs/")
 
 /** What a spoken answer says: the text without its markdown marks. */
 object Speech {

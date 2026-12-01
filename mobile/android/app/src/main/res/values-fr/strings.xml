@@ -399,4 +399,23 @@
     <string name="labs_watching">Tu suis Po Labs en direct. Il travaille dans sa propre copie de Po : la tienne n\'est pas touchée tant que tu n\'as pas gardé le changement.</string>
     <string name="labs_no_holder">Aucune session Po ne tient Po Labs en ce moment : ouvre-en une dans un terminal pour qu\'il travaille. Tu peux quand même ordonner les idées et tester les essais mis de côté.</string>
     <string name="labs_home_counts">%1$d idées en file · %2$d à tester plus tard</string>
+    <string name="menu">Menu</string>
+    <string name="cp_for_you">À toi</string>
+    <string name="cp_labs_verdict">Ton avis</string>
+    <string name="cp_working">En cours</string>
+    <string name="cp_recent">Récentes</string>
+    <string name="cp_new">+ Nouvelle conversation</string>
+    <string name="cp_answer">Répondre</string>
+    <string name="cp_labs_working">travaille</string>
+    <string name="cp_labs_paused">en pause</string>
+    <string name="cp_labs_idle">au repos</string>
+    <string name="cp_stage_read">Lire</string>
+    <string name="cp_stage_change">Changer</string>
+    <string name="cp_stage_build">Compiler</string>
+    <string name="cp_stage_check">Vérifier</string>
+    <string name="cp_stage_try">À essayer</string>
+    <string name="cp_home">Cockpit</string>
+    <string name="cp_projects">Projets</string>
+    <string name="cp_pc">PC</string>
+    <string name="cp_conversations">Conversations</string>
 </resources>

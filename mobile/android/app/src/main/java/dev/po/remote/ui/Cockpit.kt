@@ -1,0 +1,383 @@
+package dev.po.remote.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.po.remote.AppState
+import dev.po.remote.R
+import dev.po.remote.Screen
+import kotlinx.coroutines.delay
+import uniffi.po_mobile.InputRec
+import uniffi.po_mobile.LabsRec
+import uniffi.po_mobile.SessionRec
+
+/**
+ * The cockpit, Po's home: what waits for the user first (largest, answerable here), then what
+ * works (sessions, Po Labs and the step it is at), then the PC in a row of gauges, then the recent
+ * conversations. Nothing explains itself: each card says one thing.
+ */
+@Composable
+fun CockpitScreen(state: AppState) {
+    val pc = state.pcs.firstOrNull { it.reachable }
+    var menu by remember { mutableStateOf(false) }
+    var labsOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        state.refresh()
+        while (true) {
+            delay(5000)
+            if (state.pcs.none { it.reachable }) state.refresh()
+        }
+    }
+    LaunchedEffect(pc?.id) {
+        val id = pc?.id ?: return@LaunchedEffect
+        while (true) {
+            state.refreshCockpit(id)
+            state.refreshLabs(id, quiet = true)
+            delay(3000)
+        }
+    }
+    BackHandler(enabled = menu) { menu = false }
+
+    val live = state.allSessions.filter { it.live }
+    val waiting = live.filter { it.approval != null || it.question != null }
+    val working = live.filter { (it.busy || it.loading) && it.approval == null && it.question == null }
+    val recent = state.allSessions.filter { !it.live }.take(3)
+    val labs = state.labsOverview
+    val labsVerdict = labs?.state?.trial?.awaitingVerdict == true
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        DotSky()
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // The top row: the menu (a tap, or a finger dragged to the right on this row).
+            Row(
+                Modifier.fillMaxWidth()
+                    .pointerInput(Unit) { detectHorizontalDragGestures { _, dx -> if (dx > 18) menu = true } }
+                    .padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Menu, stringResource(R.string.menu))
+                }
+                Mascot(26.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Po", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (pc != null) {
+                    LiveDot(LocalPo.current.ok, 8.dp, alive = false)
+                    Spacer(Modifier.width(6.dp))
+                    Text(pc.name, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            LazyColumn(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (pc == null) {
+                    item { Text(state.pcsError ?: stringResource(R.string.no_pc), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp)) }
+                }
+                // 1. What waits for the user.
+                if (waiting.isNotEmpty() || labsVerdict) {
+                    item { Overline(stringResource(R.string.cp_for_you), LocalPo.current.warn) }
+                }
+                items(waiting, key = { "w" + it.key }) { s -> WaitingCard(state, pc?.id, s) }
+                if (labsVerdict && labs != null) {
+                    item(key = "labs-verdict") {
+                        CutCard(LocalPo.current.warn, onClick = { labsOpen = true }) {
+                            Overline("Po Labs", labsColor())
+                            Text(labs.state.trial?.summary.orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.cp_labs_verdict), color = LocalPo.current.warn, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        }
+                    }
+                }
+                // 2. What works.
+                if (working.isNotEmpty() || labs?.state?.state in setOf("working", "front", "busy")) {
+                    item { Overline(stringResource(R.string.cp_working), modifier = Modifier.padding(top = 8.dp)) }
+                }
+                items(working, key = { "b" + it.key }) { s ->
+                    CutCard(MaterialTheme.colorScheme.primary, onClick = { pc?.let { state.openConversation(it.id, s.key) } }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LiveDot(MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                        Text(listOf(projectName(s.project), s.modelLabel).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                // Waiting for a verdict, Po Labs is already at the top: no second card for it.
+                if (labs != null && !labsVerdict && (labs.enabled || labs.state.requests.isNotEmpty())) {
+                    item(key = "labs") { LabsCockpitCard(labs.state) { labsOpen = true } }
+                }
+                // 3. The PC.
+                state.usage?.let { used ->
+                    item(key = "pc") {
+                        CutCard(MaterialTheme.colorScheme.outline, onClick = { state.openHardware(pc?.id) }) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                used.gpus.forEach { g ->
+                                    val total = g.vramTotalMib.toFloat().coerceAtLeast(1f)
+                                    Gauge(shortGpu(g.name), g.vramUsedMib.toFloat() / total, g.percent / 100f, g.temperatureC?.toInt())
+                                }
+                                Gauge("RAM", used.ramUsedMib.toFloat() / used.ramTotalMib.toFloat().coerceAtLeast(1f), null, null)
+                                Gauge("CPU", used.cpuPercent / 100f, null, null)
+                            }
+                            used.model?.let { id ->
+                                val label = state.allSessions.firstOrNull { it.model == id }?.modelLabel?.takeIf { it.isNotBlank() } ?: id
+                                Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                            }
+                        }
+                    }
+                }
+                // 4. The recent conversations.
+                if (recent.isNotEmpty()) {
+                    item { Overline(stringResource(R.string.cp_recent), modifier = Modifier.padding(top = 8.dp)) }
+                    items(recent, key = { "r" + it.key }) { s ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { pc?.let { state.openConversation(it.id, s.key) } }.padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(s.title.ifBlank { stringResource(R.string.untitled) }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(projectName(s.project), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        // A new conversation, under the thumb: in a project chosen from the list.
+        Surface(
+            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).clip(RoundedCornerShape(28.dp)).clickable { state.go(Screen.Projects) },
+            color = MaterialTheme.colorScheme.primary,
+            shadowElevation = 6.dp,
+        ) {
+            Text(stringResource(R.string.cp_new), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
+        }
+        SideMenu(state, menu, onClose = { menu = false }, onLabs = { menu = false; labsOpen = true })
+    }
+    val overview = state.labsOverview
+    if (labsOpen && overview != null) LabsSheet(state, overview.state, { labsOpen = false }, overview)
+}
+
+/** "D:\Projets\comfyui" is "comfyui". */
+internal fun projectName(path: String): String = path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/')
+
+/** A session waiting for the user: an approval answered here, or a question opened. */
+@Composable
+private fun WaitingCard(state: AppState, pc: String?, s: SessionRec) {
+    val warn = LocalPo.current.warn
+    // A card that just appeared ignores taps for a moment: no "yes" by accident.
+    var armed by remember(s.approval?.id, s.question?.id) { mutableStateOf(false) }
+    LaunchedEffect(s.approval?.id, s.question?.id) {
+        delay(600)
+        armed = true
+    }
+    CutCard(warn, onClick = { pc?.let { state.openConversation(it, s.key) } }) {
+        Text(s.title.ifBlank { projectName(s.project) }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val approval = s.approval
+        val question = s.question
+        if (approval != null) {
+            // What it wants to do, then on what.
+            Text(approval.tool.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (approval.summary.isNotBlank()) {
+                Text(approval.summary, fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Choice(stringResource(R.string.deny), MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) {
+                    if (armed && pc != null) state.answerIn(pc, s.key, InputRec.Approve(approval.id, false))
+                }
+                Choice(stringResource(R.string.allow), if (armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, if (armed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f)) {
+                    if (armed && pc != null) state.answerIn(pc, s.key, InputRec.Approve(approval.id, true))
+                }
+            }
+        } else if (question != null) {
+            Text(question.question, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.cp_answer), color = warn, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(bg).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(label, color = fg, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Po Labs: what it works on and at which step, in one card. */
+@Composable
+private fun LabsCockpitCard(labs: LabsRec, onClick: () -> Unit) {
+    val violet = labsColor()
+    val working = labs.state in setOf("working", "front", "busy")
+    CutCard(violet, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Overline("Po Labs", violet, Modifier.weight(1f))
+            Text(
+                when {
+                    working -> stringResource(R.string.cp_labs_working)
+                    labs.state == "paused" -> stringResource(R.string.cp_labs_paused)
+                    else -> stringResource(R.string.cp_labs_idle)
+                },
+                fontSize = 12.sp, color = if (working) violet else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val current = labs.requests.firstOrNull { it.id == labs.current } ?: labs.requests.firstOrNull()
+        val trial = labs.trial
+        Text(
+            trial?.summary ?: current?.let { "#${it.id} · ${it.summary}" } ?: stringResource(R.string.labs_notebook_empty),
+            maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+        )
+        if (working || trial != null) StageTrack(labsStages(), labsStage(labs), violet, working)
+        val waiting = labs.requests.size
+        val later = labs.parked.size
+        if (waiting + later > 0) {
+            Text(stringResource(R.string.labs_home_counts, waiting, later), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun labsStages() = listOf(
+    stringResource(R.string.cp_stage_read), stringResource(R.string.cp_stage_change), stringResource(R.string.cp_stage_build),
+    stringResource(R.string.cp_stage_check), stringResource(R.string.cp_stage_try),
+)
+
+/** The step Po Labs is at, from what it does now. */
+private fun labsStage(labs: LabsRec): Int {
+    if (labs.trial?.awaitingVerdict == true) return 4
+    val a = labs.activity.orEmpty().lowercase()
+    return when {
+        "po_apply" in a || "cargo build" in a || "gradle" in a -> 2
+        "cargo test" in a || "cargo check" in a || "clippy" in a -> 3
+        a.startsWith("edit") || a.startsWith("write") -> 1
+        else -> 0
+    }
+}
+
+/**
+ * The side menu: three blocks that do not look alike - where to go (large tiles), the
+ * conversations (a plain list with their state), and the settings (small, at the bottom). Opened by
+ * the ☰ button or a finger dragged right on the top row; never from the screen's edge (Back).
+ */
+@Composable
+private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs: () -> Unit) {
+    AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClose))
+    }
+    AnimatedVisibility(open, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+        val pc = state.pcs.firstOrNull { it.reachable }
+        Column(
+            Modifier.fillMaxHeight().fillMaxWidth(0.86f)
+                .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .pointerInput(Unit) { detectHorizontalDragGestures { _, dx -> if (dx < -18) onClose() } }
+                .statusBarsPadding().navigationBarsPadding().padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Mascot(30.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Po", fontSize = 24.sp, fontWeight = FontWeight.Black)
+            }
+            Spacer(Modifier.height(16.dp))
+            // Where to go: four tiles, each its own colour.
+            val labs = state.labsOverview
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tile(stringResource(R.string.cp_home), PoIcons.Auto, MaterialTheme.colorScheme.primary, Modifier.weight(1f)) { onClose() }
+                Tile(stringResource(R.string.cp_projects), PoIcons.File, LocalPo.current.ok, Modifier.weight(1f)) { onClose(); state.go(Screen.Projects) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tile("Po Labs", PoIcons.Flask, labsColor(), Modifier.weight(1f), dot = labs?.state?.trial?.awaitingVerdict == true) { onLabs() }
+                Tile(stringResource(R.string.cp_pc), PoIcons.Hardware, LocalPo.current.warn, Modifier.weight(1f)) { onClose(); state.openHardware(pc?.id) }
+            }
+            // The conversations: a list, not tiles.
+            Overline(stringResource(R.string.cp_conversations), modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
+            LazyColumn(Modifier.weight(1f)) {
+                items(state.allSessions.take(40), key = { it.key }) { s ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onClose(); pc?.let { state.openConversation(it.id, s.key) } }.padding(vertical = 10.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val dot = when {
+                            s.approval != null || s.question != null -> LocalPo.current.warn
+                            s.busy || s.loading -> MaterialTheme.colorScheme.primary
+                            s.live -> LocalPo.current.ok
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        }
+                        LiveDot(dot, 8.dp, alive = s.busy)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(s.title.ifBlank { stringResource(R.string.untitled) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(projectName(s.project), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            // The settings: small, at the bottom.
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onClose(); state.go(Screen.Settings) }.padding(vertical = 12.dp, horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Settings, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(12.dp))
+                Text(stringResource(R.string.settings), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text(state.account.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(label: String, icon: ImageVector, color: Color, modifier: Modifier, dot: Boolean = false, onClick: () -> Unit) {
+    Box(modifier.height(84.dp).clip(RoundedCornerShape(18.dp)).background(color.copy(alpha = 0.14f)).clickable(onClick = onClick).padding(14.dp)) {
+        Icon(icon, null, Modifier.size(24.dp), tint = color)
+        if (dot) Box(Modifier.align(Alignment.TopEnd).size(9.dp).clip(CircleShape).background(LocalPo.current.warn))
+        Text(label, Modifier.align(Alignment.BottomStart), fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
