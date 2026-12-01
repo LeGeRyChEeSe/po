@@ -774,7 +774,18 @@ pub async fn run_labs(
     // After a turn that ended at once without a change (no model answering, an error), Po Labs
     // waits before trying again instead of hammering the engine.
     let mut cooldown: Option<Instant> = None;
+    // Po reinstalled (a new version, a change kept): the host steps down between two turns and the
+    // service starts it again from the new binary.
+    let stamp = || std::fs::metadata(crate::labs::installed_binary()).and_then(|m| m.modified()).ok();
+    let born = stamp();
+    let mut looked = Instant::now();
     loop {
+        if looked.elapsed() >= Duration::from_secs(30) {
+            looked = Instant::now();
+            if born.is_some() && stamp() != born {
+                break;
+            }
+        }
         if beat.elapsed() >= Duration::from_secs(2) {
             let lease = po_tui::labs::claim(HOST_SESSION, "Po Labs", false, "", true);
             if lease.is_ok_and(|l| l.session != HOST_SESSION) {
