@@ -375,7 +375,8 @@ fn task_tool_spec(profiles: &[Profile], parallel: usize, background: bool) -> To
             "enum": profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             "description": "Subagent to hand the task to"
         },
-        "task": {"type": "string", "description": "Complete, self-contained instruction"}
+        "task": {"type": "string", "description": "Complete, self-contained instruction"},
+        "resume": {"type": "string", "description": "Only after a subagent failed: the id its report gave, to go on from its conversation"}
     });
     if background {
         description.push_str(
@@ -605,6 +606,26 @@ impl SubagentProgress {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).get(call_id).cloned()
     }
 
+    /// A subagent that failed: its conversation is kept under its call, to be read again or
+    /// taken up by another subagent (`task` with `resume`), instead of being lost with it.
+    fn keep_failed(&self, call_id: &str, messages: &[Message]) {
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(call_id);
+        if let (Some(path), Ok(json)) = (self.file(&format!("failed-{call_id}")), serde_json::to_string(messages)) {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&path, json);
+        }
+        if let Some(path) = self.file(call_id) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// The conversation of a subagent that failed, kept by `keep_failed`.
+    fn failed(&self, call_id: &str) -> Option<Vec<Message>> {
+        serde_json::from_str(&std::fs::read_to_string(self.file(&format!("failed-{call_id}"))?).ok()?).ok()
+    }
+
     /// The conversation a subagent left on disk (a process that ended abruptly).
     fn on_disk(&self, call_id: &str) -> Option<Vec<Message>> {
         serde_json::from_str(&std::fs::read_to_string(self.file(call_id)?).ok()?).ok()
@@ -780,6 +801,49 @@ fn fit_request(model: &ModelSpec, room: u32, mut request: Completion) -> Complet
 }
 
 /// Makes a subagent work until it hands control back.
+/// What a subagent did, for the main agent: each call with how it ended, then its last words.
+fn subagent_digest(messages: &[Message]) -> String {
+    let mut lines = Vec::new();
+    let mut last_text = String::new();
+    for message in messages.iter().skip(1) {
+        for block in &message.content {
+            match block {
+                ContentBlock::ToolUse { name, input, .. } => {
+                    let arg = ["command", "path", "pattern", "query", "url"]
+                        .iter()
+                        .find_map(|k| input.get(k).and_then(Value::as_str))
+                        .unwrap_or("");
+                    let arg: String = arg.chars().take(100).collect();
+                    lines.push(format!("- {name} {arg}"));
+                }
+                ContentBlock::ToolResult { content, is_error, .. } => {
+                    let first: String = content.lines().next().unwrap_or("").chars().take(120).collect();
+                    if let Some(last) = lines.last_mut() {
+                        last.push_str(&format!(" -> {}{first}", if *is_error { "error: " } else { "" }));
+                    }
+                }
+                ContentBlock::Text { text } if message.role == po_core::Role::Assistant && !text.trim().is_empty() => {
+                    last_text = text.trim().to_owned();
+                }
+                _ => {}
+            }
+        }
+    }
+    if lines.len() > 40 {
+        let cut = lines.len() - 40;
+        lines.drain(..cut);
+        lines.insert(0, format!("(the first {cut} calls are left out)"));
+    }
+    if lines.is_empty() {
+        lines.push("(no tool call)".to_owned());
+    }
+    if !last_text.is_empty() {
+        let short: String = last_text.chars().take(1500).collect();
+        lines.push(format!("Its last words: {short}"));
+    }
+    lines.join("\n")
+}
+
 async fn run_subagent(job: SubagentJob) -> SubagentResult {
     let SubagentJob {
         call_id,
@@ -814,9 +878,15 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
     progress.keep(&call_id, &sub.messages);
     let mut calls = Vec::new();
     let mut last_text = String::new();
-    let fail = |text: String, calls: Vec<(Usage, f64)>, agent: String, model: ModelSpec| {
-        progress.done(&call_id);
-        SubagentResult { outcome: ToolOutcome::error(&call_id, text), agent, model, calls, paused: None }
+    // A failure does not lose what the subagent did: the main agent reads what it did and what
+    // it got, and its conversation is kept for another subagent to go on from (`resume`).
+    let fail = |text: String, messages: &[Message], calls: Vec<(Usage, f64)>, agent: String, model: ModelSpec| {
+        progress.keep_failed(&call_id, messages);
+        let report = format!(
+            "{text}\n\nWhat it did before failing:\n{}\n\nIts conversation is kept: call `task` again with the same agent and `resume: \"{call_id}\"` to have a subagent go on from there, or do the rest yourself.",
+            subagent_digest(messages)
+        );
+        SubagentResult { outcome: ToolOutcome::error(&call_id, report), agent, model, calls, paused: None }
     };
 
     for step in 0..TURN_STEPS {
@@ -867,7 +937,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             Ok(value) => value,
             Err(err) => {
                 notify(SubagentUpdate::Finished { id: call_id.clone(), ok: false });
-                return fail(format!("subagent {agent}: {err}"), calls, agent, model);
+                return fail(format!("subagent {agent}: {err}"), &sub.messages, calls, agent, model);
             }
         };
         calls.push((response.usage, started.elapsed().as_secs_f64()));
@@ -987,7 +1057,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
     progress.done(&call_id);
     notify(SubagentUpdate::Finished { id: call_id.clone(), ok: !last_text.is_empty() });
     if last_text.is_empty() {
-        return fail(format!("subagent {agent} produced no result"), calls, agent, model);
+        return fail(format!("subagent {agent} produced no result"), &sub.messages, calls, agent, model);
     }
     let outcome = ToolOutcome::ok(&call_id, last_text).with_display(po_i18n::t!("agent.display.subagent", agent = agent, model = model.display_name));
     SubagentResult { outcome, agent, model, calls, paused: None }
@@ -4073,9 +4143,22 @@ impl Agent {
                 self.settings.model_defaults.get(&m.id).and_then(|d| d.temperature)
             });
         }
+        // Going on from a subagent that failed: its conversation, then what to do now.
+        let resume_from = match input.get("resume").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()) {
+            Some(failed) => {
+                let Some(mut messages) = self.progress.failed(failed) else {
+                    return Err(ToolOutcome::error(id, format!("no failed subagent \"{failed}\" to go on from")));
+                };
+                messages.push(Message::user(format!(
+                    "[Your previous run stopped before its end. Go on from where you were, without redoing what is done: {task}]"
+                )));
+                Some(messages)
+            }
+            None => None,
+        };
         let job = SubagentJob {
             pause: None,
-            resume_from: None,
+            resume_from,
             progress: self.progress.clone(),
             call_id: id.to_owned(),
             agent: profile.name.clone(),
@@ -5171,6 +5254,27 @@ mod tests {
         agent.work_mode().set(WorkMode::Build);
         let holder = tempfile::tempdir().unwrap();
         (Harness { _dir: dir, agent, events: Vec::new() }, holder)
+    }
+
+    #[test]
+    fn a_failed_subagent_leaves_what_it_did_and_can_be_taken_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let progress = SubagentProgress { dir: Some(dir.path().to_path_buf()), ..Default::default() };
+        let did = vec![
+            Message::user("rename the module"),
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentBlock::ToolUse { id: "u1".into(), name: "edit".into(), input: json!({"path": "src/a.rs"}) }],
+            },
+            Message { role: Role::User, content: vec![ContentBlock::ToolResult { tool_use_id: "u1".into(), content: "edited".into(), is_error: false }] },
+            Message::assistant("a.rs done, b.rs next"),
+        ];
+        progress.keep("t9", &did);
+        progress.keep_failed("t9", &did);
+        assert!(progress.on_disk("t9").is_none(), "no longer running");
+        assert_eq!(progress.failed("t9").unwrap().len(), 4, "kept to go on from");
+        let digest = subagent_digest(&did);
+        assert!(digest.contains("edit src/a.rs -> edited") && digest.contains("b.rs next"), "{digest}");
     }
 
     #[test]
