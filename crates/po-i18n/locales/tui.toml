@@ -1357,3 +1357,15 @@ en = "the guardian could not answer ({err}); your message waits for the engine."
 [tui.guardian.forward]
 fr = "[Transmis par le gardien pendant la pause du moteur : {text}]"
 en = "[Passed on by the guardian during the engine's pause: {text}]"
+
+[tui.labs.key_test]
+fr = "t"
+en = "t"
+
+[tui.labs.test]
+fr = "Tester"
+en = "Test"
+
+[tui.labs.test_opened]
+fr = "essai ouvert dans une fenêtre à part : ton Po n'est pas touché"
+en = "change opened in a window of its own: your Po is not touched"

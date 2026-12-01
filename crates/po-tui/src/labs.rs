@@ -89,6 +89,13 @@ pub struct Trial {
     /// Then, the latest version, to go back to afterwards.
     #[serde(default)]
     pub tip: String,
+    /// The build of the change, set apart: tried in a window of its own ([Test]), installed only
+    /// once kept. Without it (an older trial), the change was installed at once.
+    #[serde(default)]
+    pub binary: Option<String>,
+    /// How to try it, written by Po Labs: what Po checks itself, what only the user can judge.
+    #[serde(default)]
+    pub test_plan: String,
 }
 
 impl Trial {
@@ -205,6 +212,19 @@ pub struct Notebook {
     /// The changes kept, oldest first.
     #[serde(default)]
     pub kept: Vec<Kept>,
+}
+
+/// This Po is the window where a change of Po Labs is tried: Po Labs itself stays off in it.
+pub fn test_session() -> bool {
+    std::env::var_os(TEST_MARK).is_some()
+}
+
+/// Set in the environment of a test window: the `head` of the change tried there.
+pub const TEST_MARK: &str = "PO_LABS_TEST";
+
+/// Where the builds of the changes on trial are set apart, each in a folder of its own.
+pub fn trials_dir() -> Option<PathBuf> {
+    Some(labs_dir()?.join("trials"))
 }
 
 /// The folder of Po Labs' files, shared by every Po open.
@@ -349,6 +369,8 @@ impl Notebook {
                 announced: String::new(),
                 contribution: None,
                 tip: String::new(),
+                binary: None,
+                test_plan: String::new(),
             },
         });
         self.revision += 1;
@@ -370,6 +392,8 @@ impl Notebook {
             announced: String::new(),
             contribution: Some(id),
             tip: tip.to_owned(),
+            binary: None,
+            test_plan: String::new(),
         });
         self.session = None;
         self.revision += 1;
@@ -634,18 +658,20 @@ pub fn installed_mark() -> String {
 /// What the user says about the change on trial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
+    Test,
     Keep,
     Undo,
     Revise,
 }
 
 impl Verdict {
-    pub const ALL: [Verdict; 3] = [Verdict::Keep, Verdict::Undo, Verdict::Revise];
+    pub const ALL: [Verdict; 4] = [Verdict::Test, Verdict::Keep, Verdict::Undo, Verdict::Revise];
 
     /// Its key on the card, in the interface language (o/n/m in French, y/n/e in English): a
     /// plain letter, only taken while the card is open and the input empty.
     pub fn key(self) -> char {
         let key = match self {
+            Verdict::Test => po_i18n::t!("tui.labs.key_test"),
             Verdict::Keep => po_i18n::t!("tui.labs.key_keep"),
             Verdict::Undo => po_i18n::t!("tui.labs.key_undo"),
             Verdict::Revise => po_i18n::t!("tui.labs.key_revise"),
@@ -659,6 +685,7 @@ impl Verdict {
 
     pub fn label(self) -> &'static str {
         match self {
+            Verdict::Test => po_i18n::t!("tui.labs.test"),
             Verdict::Keep => po_i18n::t!("tui.labs.keep"),
             Verdict::Undo => po_i18n::t!("tui.labs.undo"),
             Verdict::Revise => po_i18n::t!("tui.labs.revise"),

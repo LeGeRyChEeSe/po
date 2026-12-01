@@ -706,7 +706,7 @@ impl App {
             card_anim: None,
             press: None,
             mouse_debug: false,
-            labs: po_i18n::prefs::get_bool("labs").unwrap_or(false),
+            labs: po_i18n::prefs::get_bool("labs").unwrap_or(false) && !labs::test_session(),
             pending_command: None,
             stop_then: None,
             pending_plain: false,
@@ -1738,6 +1738,22 @@ pub trait Host {
         None
     }
 
+    /// A message sent by itself as soon as the screen is up (a Po Labs test window).
+    fn startup_prompt(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Opens the change on trial in a window of its own, its build and a session that knows how
+    /// to try it.
+    fn labs_test(&mut self, _trial: &labs::Trial) -> Result<(), String> {
+        Err(po_i18n::t!("tui.labs.no_source").to_owned())
+    }
+
+    /// The change on trial is kept: its build, set apart until now, is installed.
+    fn labs_install_trial(&mut self, _trial: &labs::Trial) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Before a message goes to the model: what the session needs first (its default model
     /// started). `None`: nothing to do. `quit` set on the output: the message cannot go now.
     async fn before_turn(&mut self, _agent: &mut Agent) -> Option<CommandOutput> {
@@ -2643,7 +2659,7 @@ fn labs_verdict(app: &mut App, verdict: labs::Verdict) {
             app.labs_revising = true;
             app.toast(po_i18n::t!("tui.labs.revise_hint"));
         }
-        labs::Verdict::Undo => {}
+        labs::Verdict::Undo | labs::Verdict::Test => {}
     }
     app.labs_book = book;
     app.labs_book_at = Some(std::time::Instant::now());
@@ -4639,6 +4655,9 @@ async fn event_loop(
     if let Some(command) = host.startup_command() {
         app.pending_command = Some(command);
     }
+    if let Some(prompt) = host.startup_prompt() {
+        app.pending_submit = Some(prompt);
+    }
     // A session saved in the middle of a paused turn: it goes on where it stopped.
     if agent.is_paused() {
         app.user_pause = true;
@@ -4905,6 +4924,22 @@ async fn event_loop(
                 continue;
             }
             match (verdict, book.trial.clone().filter(|_| book.awaiting_verdict())) {
+                // Tried in a window of its own, with its build: the user's Po is not touched.
+                (labs::Verdict::Test, Some(trial)) => match host.labs_test(&trial) {
+                    Ok(()) => app.toast(po_i18n::t!("tui.labs.test_opened")),
+                    Err(err) => app.error(err),
+                },
+                (labs::Verdict::Test, None) => {}
+                // Kept: its build, set apart until now, is installed (Po restarts on it).
+                (labs::Verdict::Keep, Some(trial)) if trial.binary.is_some() => match host.labs_install_trial(&trial) {
+                    Ok(()) => {
+                        labs_verdict(&mut app, verdict);
+                        if agent.session_slots() >= 2 {
+                            labs_start_draft(&mut app, agent, host, false);
+                        }
+                    }
+                    Err(err) => app.error(err),
+                },
                 (labs::Verdict::Undo, Some(trial)) => {
                     app.labs_notebook_open = false;
                     let work = host.labs_undo(&trial);
@@ -6617,6 +6652,7 @@ mod tests {
         assert_eq!(labs::Verdict::from_key('o'), Some(labs::Verdict::Keep));
         assert_eq!(labs::Verdict::from_key('N'), Some(labs::Verdict::Undo));
         assert_eq!(labs::Verdict::from_key('m'), Some(labs::Verdict::Revise));
+        assert_eq!(labs::Verdict::from_key('t'), Some(labs::Verdict::Test), "a change is tried apart");
         assert_eq!(labs::Verdict::from_key('y'), None);
     }
 

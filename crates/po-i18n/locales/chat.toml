@@ -819,3 +819,19 @@ en = "Stopping it failed ({err}): stop ComfyUI by hand."
 [guardian.forgotten]
 fr = "Gardien : le moteur est en pause depuis {minutes} min, mais ComfyUI ne tourne plus et les cartes sont vides depuis 5 min. Si la génération est finie, F4 (Reprendre la main) relance le moteur."
 en = "Guardian: the engine has been paused for {minutes} min, but ComfyUI is gone and the cards empty for 5 min. If the generation is over, F4 (Take back) starts the engine again."
+
+[labs.test.no_build]
+fr = "Ce changement n'a pas de version à tester à part (il date d'avant les fenêtres de test)."
+en = "This change has no build to try apart (it predates test windows)."
+
+[labs.test.windows_only]
+fr = "La fenêtre de test ne s'ouvre pour l'instant que sous Windows."
+en = "The test window only opens on Windows for now."
+
+[labs.test.start]
+fr = "Commence le test de ce changement."
+en = "Start testing this change."
+
+[labs.apply.set_apart]
+fr = "Po Labs : changement prêt à tester à part - {summary}"
+en = "Po Labs: change ready to try apart - {summary}"

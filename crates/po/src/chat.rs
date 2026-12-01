@@ -738,6 +738,10 @@ pub async fn run(
     system.push_str(&instructions.text);
     let labs_approver = approver.clone();
     let mut agent = Agent::new(router, registry, ctx, system, approver);
+    // A Po Labs test window: the model knows the change and how to try it.
+    if let Some(context) = crate::labs::test_context() {
+        agent.add_context(context);
+    }
     // What the host perceives, for the model to read when it changes.
     agent.awareness = aware;
     agent.set_senses(Arc::new(crate::senses::HostSenses::new(if headless {
@@ -1844,6 +1848,18 @@ impl po_tui::Host for PoHost {
         let a = &mut self.autosave;
         let mut id = a.id.clone();
         let _ = save_session(&a.store, agent, &a.workspace, a.mode, &mut id);
+    }
+
+    fn startup_prompt(&mut self) -> Option<String> {
+        crate::labs::test_context().map(|_| po_i18n::t!("labs.test.start").to_owned())
+    }
+
+    fn labs_test(&mut self, trial: &po_tui::labs::Trial) -> Result<(), String> {
+        crate::labs::open_test_window(trial)
+    }
+
+    fn labs_install_trial(&mut self, trial: &po_tui::labs::Trial) -> Result<(), String> {
+        crate::labs::install_trial(trial)
     }
 
     fn guard(&mut self, held_secs: u64) -> Vec<String> {

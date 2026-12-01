@@ -23,7 +23,67 @@ pub const TOOL: &str = "po_labs";
 
 /// Enabled in the interface preferences.
 pub fn enabled() -> bool {
-    po_i18n::prefs::get_bool("labs").unwrap_or(false)
+    // A window where a change is tried runs Po Labs' build: Po Labs stays off there.
+    po_i18n::prefs::get_bool("labs").unwrap_or(false) && !po_tui::labs::test_session()
+}
+
+/// The folder of a change's build and test window, by its `head`.
+fn trial_dir(head: &str) -> Option<PathBuf> {
+    Some(po_tui::labs::trials_dir()?.join(head.get(..12).unwrap_or(head)))
+}
+
+/// Opens the change on trial in a window of its own: its build, in a folder of its own, with a
+/// session that knows the change and how to try it ([`test_context`]).
+pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<(), String> {
+    let binary = trial.binary.as_deref().filter(|b| std::path::Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
+    let sandbox = trial_dir(&trial.head).ok_or("no folder for Po Labs")?.join("sandbox");
+    std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // `start` opens a console of its own; the change's build runs in it, told which change.
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "Po Labs - test", "/D"])
+            .arg(&sandbox)
+            .arg(binary)
+            .env(po_tui::labs::TEST_MARK, &trial.head)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (binary, sandbox);
+        Err(t!("labs.test.windows_only").to_owned())
+    }
+}
+
+/// In a test window: what the session's model is told, the change and its test plan.
+pub fn test_context() -> Option<String> {
+    let head = std::env::var(po_tui::labs::TEST_MARK).ok()?;
+    let book = po_tui::labs::Notebook::load();
+    let trial = book.trial.filter(|t| t.head == head)?;
+    Some(format!(
+        "[Po Labs test window] You run the build of a change Po Labs made, set apart: the user's own Po is untouched. \
+         The change: {}\nHow to try it:\n{}\n\
+         First, present the plan in a few lines. Then propose to run yourself what you can check (commands, a \
+         demonstration), and run it once the user agrees. Then tell the user precisely what to do for what only they \
+         can judge, one step at a time, and look at what they report. The verdict (keep, undo, revise) is given in \
+         their main Po session, on the Po Labs card.",
+        trial.summary,
+        if trial.test_plan.trim().is_empty() { "(no plan was written: find how to try it from the change)" } else { trial.test_plan.trim() }
+    ))
+}
+
+/// The change on trial is kept: its build, set apart until now, replaces the installed Po, and
+/// every Po open restarts on it.
+pub fn install_trial(trial: &po_tui::labs::Trial) -> Result<(), String> {
+    let binary = trial.binary.as_deref().filter(|b| std::path::Path::new(b).is_file()).ok_or_else(|| t!("labs.test.no_build").to_owned())?;
+    put_in_place(std::path::Path::new(binary), &installed_binary())?;
+    po_tui::labs::mark_installed(&trial.head);
+    po_tui::request_restart();
+    Ok(())
 }
 
 pub fn set_enabled(on: bool) -> std::io::Result<()> {
@@ -386,6 +446,41 @@ impl ApplyTool {
         put_in_place(&self.artifact, &self.install)
     }
 
+    /// The change, built: recorded in the workspace and its build set apart, to be tried in a
+    /// window of its own ([Test] on the Po Labs card). The user's Po is not touched until kept.
+    fn set_apart(&self, id: &str, summary: &str, ids: &[u32], visible: po_tui::labs::Visible, test_plan: &str) -> ToolOutcome {
+        if test_plan.is_empty() {
+            return ToolOutcome::error(id, "Give `test_plan`: how the change is tried (what you check yourself, then what only the user can do and judge). Then call po_apply again.");
+        }
+        let base = crate::labs_git::head(&self.source).unwrap_or_default();
+        let head = match crate::labs_git::commit(&self.source, summary) {
+            Ok(Some(head)) => head,
+            Ok(None) => base.clone(),
+            Err(err) => return ToolOutcome::error(id, format!("The change could not be recorded: {err}")),
+        };
+        let Some(dir) = trial_dir(&head) else { return ToolOutcome::error(id, "no folder for Po Labs") };
+        let binary = dir.join(self.artifact.file_name().unwrap_or_default());
+        if let Err(err) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&self.artifact, &binary).map(|_| ())) {
+            return ToolOutcome::error(id, format!("The build could not be set apart: {err}"));
+        }
+        sync_extensions(&self.source);
+        record_applied(summary);
+        let binary_text = binary.display().to_string();
+        let _ = po_tui::labs::Notebook::modify(|book| {
+            book.start_trial(ids, summary, &base, &head, visible, None);
+            if let Some(trial) = book.trial.as_mut() {
+                trial.binary = Some(binary_text.clone());
+                trial.test_plan = test_plan.to_owned();
+            }
+        });
+        ToolOutcome::ok(
+            id,
+            "Built and recorded, not installed: the user tries it in a window of its own ([Test] on the Po Labs card), \
+             with your test plan, then keeps, undoes or asks to revise it. Finish now with one or two sentences on what changed.",
+        )
+        .with_display(t!("labs.apply.set_apart", summary = summary))
+    }
+
     /// A change made of extensions of the catalog only: checked, recorded and installed, without
     /// a build; Po restarts to read them.
     fn apply_extensions(&self, id: &str, summary: &str, ids: &[u32], visible: po_tui::labs::Visible) -> ToolOutcome {
@@ -448,6 +543,17 @@ pub(crate) fn put_in_place(new: &std::path::Path, install: &std::path::Path) -> 
 /// binary (the one it replaced, else a new build); Po then restarts on it.
 pub async fn undo_trial(trial: &po_tui::labs::Trial) -> Result<(), String> {
     let source = workspace().ok_or_else(|| t!("tui.labs.no_source").to_owned())?;
+    // Tried apart, never installed: only the workspace goes back, and its build goes.
+    if trial.binary.is_some() {
+        if !trial.base.is_empty() {
+            crate::labs_git::revert(&source, &trial.base, &trial.head).map_err(|e| e.to_string())?;
+        }
+        if let Some(dir) = trial_dir(&trial.head) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        sync_extensions(&source);
+        return Ok(());
+    }
     let changed = crate::labs_git::changed_files(&source, &trial.base, &trial.head).unwrap_or_default();
     // Something came on top of the change (Po's source carried in): the binary set aside before
     // the trial is older than that, so a new build replaces it.
@@ -707,6 +813,7 @@ impl Tool for ApplyTool {
                 "type": "object",
                 "properties": {
                     "summary": {"type": "string", "description": "What changed, in one English sentence"},
+                    "test_plan": {"type": "string", "description": "How to try the change, in English: first what you can check yourself in a test window (commands, a demonstration), then the precise steps only the user can do and judge (what to do, what they should see)"},
                     "ids": {"type": "array", "items": {"type": "integer"}, "description": "The requests this change implements"},
                     "visible": {"type": "string", "enum": ["at_once", "next_turn", "tool_calls"], "description": "When the user can see the change at work: at_once (on screen as soon as Po restarts), next_turn (once they send a message), tool_calls (once tools are called, e.g. how tool calls look)"}
                 },
@@ -751,6 +858,10 @@ impl Tool for ApplyTool {
         if let Err(errors) = self.build().await {
             return ToolOutcome::error(id, format!("The build failed; nothing was installed. Fix these errors, then call po_apply again.\n{errors}"))
                 .with_display(t!("labs.apply.failed"));
+        }
+        // Tried apart: the build is set apart, never installed until the user keeps it.
+        if self.log {
+            return self.set_apart(id, &summary, &ids, visible, input["test_plan"].as_str().unwrap_or("").trim());
         }
         match self.install() {
             Ok(previous) => {

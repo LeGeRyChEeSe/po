@@ -1220,6 +1220,7 @@ fn labs_notebook(
                     x = 2;
                 }
                 let style = match verdict {
+                    crate::labs::Verdict::Test => colors.style(Color::Yellow, false).add_modifier(Modifier::BOLD),
                     crate::labs::Verdict::Keep => colors.style(Color::Green, false).add_modifier(Modifier::BOLD),
                     crate::labs::Verdict::Undo => colors.style(Color::Red, false),
                     crate::labs::Verdict::Revise => colors.style(Color::Cyan, false),
