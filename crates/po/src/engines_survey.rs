@@ -27,7 +27,8 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
         let mut ports: Vec<u16> = mine.iter().map(|m| m.port).collect();
         ports.sort_unstable();
         ports.dedup();
-        (ports, mine.iter().map(|m| m.id.clone()).collect())
+        // As people read them ("Qwen3.8 Flash Next"), or as the user named them.
+        (ports, mine.iter().map(|m| po_tui::model_label(&m.id)).collect())
     };
 
     if let Some(scanned) = &ours {
@@ -53,8 +54,9 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             if !ports.contains(&s.port) {
                 ports.push(s.port);
             }
-            if !live.contains(&s.model) {
-                live.push(s.model.clone());
+            let label = po_tui::model_label(&s.model);
+            if !live.contains(&label) {
+                live.push(label);
             }
         }
         if let Some(install) = &scanned.strata.install {

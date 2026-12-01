@@ -819,8 +819,10 @@ impl Service {
     async fn sessions(&self, project: Option<&str>) -> Vec<SessionInfo> {
         let mut out = Vec::new();
         let mut open_ids = Vec::new();
+        // Every session: those of Po's own folders (Po Labs' trials, a temporary folder) stay out.
+        let hidden = |workspace: &str| project.is_none() && crate::projects::technical(workspace);
         for (live, info) in self.live().await {
-            if live.kind == "labs" || project.is_some_and(|p| !same_folder(p, &live.workspace)) {
+            if live.kind == "labs" || project.is_some_and(|p| !same_folder(p, &live.workspace)) || hidden(&live.workspace) {
                 continue;
             }
             let saved = info["session"].as_str().map(str::to_owned);
@@ -849,7 +851,7 @@ impl Service {
             Some(p) => store.list_for(Path::new(p)),
             None => store.list(),
         };
-        for s in saved.into_iter().filter(|s| !open_ids.contains(&s.id)).take(60) {
+        for s in saved.into_iter().filter(|s| !open_ids.contains(&s.id) && !hidden(&s.workspace)).take(60) {
             out.push(SessionInfo {
                 key: format!("saved:{}", s.id),
                 live: false,
