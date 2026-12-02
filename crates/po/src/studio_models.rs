@@ -46,6 +46,7 @@ fn is_model_file(s: &str) -> bool {
 
 /// The model files a workflow names, with their folder (interface or API format).
 pub fn needed(workflow: &Value) -> Vec<Needed> {
+    let workflow = &crate::subgraph::flatten(workflow);
     let mut out: Vec<Needed> = Vec::new();
     let mut add = |file: &str, loader: &str, url: Option<String>| {
         let Some(kind) = kind_of_loader(loader) else { return };

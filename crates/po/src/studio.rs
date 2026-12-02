@@ -122,15 +122,26 @@ pub fn model_roots(config: &VideoConfig) -> Vec<(String, PathBuf)> {
 pub fn models(config: &VideoConfig) -> Vec<StudioModelGroup> {
     let mut groups: Vec<StudioModelGroup> = Vec::new();
     for (kind, dir) in model_roots(config) {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        let mut files: Vec<(String, u64)> = entries
-            .flatten()
-            .filter_map(|e| {
+        // ComfyUI reads its model folders with their subfolders.
+        let mut files: Vec<(String, u64)> = Vec::new();
+        let mut stack = vec![(dir.clone(), 0)];
+        while let Some((folder, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    if depth < 3 {
+                        stack.push((path, depth + 1));
+                    }
+                    continue;
+                }
                 let name = e.file_name().to_string_lossy().into_owned();
                 let lower = name.to_lowercase();
-                [".safetensors", ".gguf", ".pt", ".pth", ".ckpt", ".bin"].iter().any(|x| lower.ends_with(x)).then(|| (name, e.metadata().map_or(0, |m| m.len())))
-            })
-            .collect();
+                if [".safetensors", ".gguf", ".pt", ".pth", ".ckpt", ".bin", ".sft"].iter().any(|x| lower.ends_with(x)) {
+                    files.push((name, e.metadata().map_or(0, |m| m.len())));
+                }
+            }
+        }
         if files.is_empty() {
             continue;
         }
@@ -153,6 +164,7 @@ pub fn models(config: &VideoConfig) -> Vec<StudioModelGroup> {
 
 /// The model files a workflow names (its loaders' values), and those not on this PC.
 fn needed_models(workflow: &serde_json::Value, present: &[String]) -> (Vec<String>, Vec<String>) {
+    let workflow = &crate::subgraph::flatten(workflow);
     let mut named = Vec::new();
     let mut visit = |v: &serde_json::Value| {
         if let Some(s) = v.as_str() {
@@ -269,7 +281,7 @@ pub fn current_job() -> Option<po_wire::StudioJobInfo> {
     let log = po_tools::jobs::log_path(&id)?;
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
-    let video = text.lines().find_map(|l| l.strip_prefix("VIDEO: ")).map(str::to_owned);
+    let video = text.lines().find_map(|l| l.strip_prefix("RESULT: ").or_else(|| l.strip_prefix("VIDEO: "))).map(str::to_owned);
     let failed = text.lines().find(|l| l.contains("failed")).map(str::to_owned);
     let done = video.is_some() || failed.is_some();
     Some(po_wire::StudioJobInfo { id, step: last, video, error: failed, done })

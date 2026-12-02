@@ -95,11 +95,12 @@ fn mode(node: &Value) -> i64 {
 /// The workflow can start from an image without needing one: its image loader is bypassed until
 /// an image is given (ComfyUI's text-or-image templates).
 pub fn takes_image(workflow: &Value) -> bool {
-    workflow.get("nodes").and_then(Value::as_array).into_iter().flatten().any(|n| mode(n) == 4 && n.get("type").and_then(Value::as_str) == Some("LoadImage"))
+    crate::subgraph::flatten(workflow).get("nodes").and_then(Value::as_array).into_iter().flatten().any(|n| mode(n) == 4 && n.get("type").and_then(Value::as_str) == Some("LoadImage"))
 }
 
 /// `(id, class, node)` of every node, whatever the format (interface or API).
 fn nodes(workflow: &Value) -> Vec<(String, String, Value)> {
+    let workflow = &crate::subgraph::flatten(workflow);
     match workflow.get("nodes").and_then(Value::as_array) {
         Some(list) => list
             .iter()
@@ -118,10 +119,36 @@ fn nodes(workflow: &Value) -> Vec<(String, String, Value)> {
 /// before each generation, so that any workflow, whatever its nodes, is converted.
 static LEARNED: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> = std::sync::Mutex::new(None);
 
+/// The choices ComfyUI offers for an input (its model files, by their names there): "class/input".
+static CHOICES: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> = std::sync::Mutex::new(None);
+
+/// A model a workflow names by its file alone (`lightning.safetensors`) where ComfyUI has it in a
+/// subfolder (`qwen-image-lightning/lightning.safetensors`): ComfyUI's own name is put in.
+fn match_model_names(api: &mut serde_json::Map<String, Value>) {
+    let choices = CHOICES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(choices) = choices.as_ref() else { return };
+    for node in api.values_mut() {
+        let class = node.get("class_type").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let Some(inputs) = node.get_mut("inputs").and_then(Value::as_object_mut) else { continue };
+        for (name, value) in inputs.iter_mut() {
+            let Some(given) = value.as_str() else { continue };
+            let Some(offered) = choices.get(&format!("{class}/{name}")) else { continue };
+            if offered.iter().any(|o| o == given) {
+                continue;
+            }
+            let bare = given.rsplit(['/', '\\']).next().unwrap_or(given);
+            if let Some(found) = offered.iter().find(|o| o.rsplit(['/', '\\']).next() == Some(bare)) {
+                *value = json!(found);
+            }
+        }
+    }
+}
+
 /// Learns the widgets of every node from ComfyUI's `/object_info`.
 pub fn learn_widgets(info: &Value) {
     let Some(classes) = info.as_object() else { return };
     let mut learned = std::collections::HashMap::new();
+    let mut choices = std::collections::HashMap::new();
     for (class, node) in classes {
         let mut names = Vec::new();
         for part in ["required", "optional"] {
@@ -146,8 +173,18 @@ pub fn learn_widgets(info: &Value) {
             }
         }
         learned.insert(class.clone(), names);
+        for part in ["required", "optional"] {
+            for (name, spec) in node.pointer(&format!("/input/{part}")).and_then(Value::as_object).into_iter().flatten() {
+                let list = spec.get(0).and_then(Value::as_array).or_else(|| spec.get(1).and_then(|o| o.get("options")).and_then(Value::as_array));
+                let files: Vec<String> = list.into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                if !files.is_empty() {
+                    choices.insert(format!("{class}/{name}"), files);
+                }
+            }
+        }
     }
     *LEARNED.lock().unwrap_or_else(|e| e.into_inner()) = Some(learned);
+    *CHOICES.lock().unwrap_or_else(|e| e.into_inner()) = Some(choices);
 }
 
 /// The names of a node's widgets, in order, for the interface format (its values carry no names):
@@ -206,10 +243,18 @@ pub fn api_prompt_with(
     if let Some(nodes) = api.as_object_mut() {
         for node in nodes.values_mut() {
             let kind = node.get("class_type").and_then(Value::as_str).unwrap_or("").to_owned();
-            if !LATENT_VIDEO.contains(&kind.as_str()) {
+            let image = LATENT_IMAGE.contains(&kind.as_str());
+            if !LATENT_VIDEO.contains(&kind.as_str()) && !image {
                 continue;
             }
             let Some(inputs) = node.get_mut("inputs").and_then(Value::as_object_mut) else { continue };
+            if image {
+                if let Some((w, h)) = size {
+                    inputs.insert("width".into(), json!((w / 16).max(1) * 16));
+                    inputs.insert("height".into(), json!((h / 16).max(1) * 16));
+                }
+                continue;
+            }
             if let Some((w, h)) = size {
                 inputs.insert("width".into(), json!((w / 16).max(1) * 16));
                 inputs.insert("height".into(), json!((h / 16).max(1) * 16));
@@ -223,6 +268,8 @@ pub fn api_prompt_with(
 }
 
 fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image: Option<&str>, prefix: &str, seed: u64) -> Result<Value, String> {
+    let flat = crate::subgraph::flatten(workflow);
+    let workflow = &flat;
     let mut api = serde_json::Map::new();
     // Which text node feeds a `positive` input, which a `negative` one.
     let mut positive_nodes = Vec::new();
@@ -293,7 +340,8 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
             }
             let values = node.get("widgets_values").and_then(Value::as_array).cloned().unwrap_or_default();
             for (name, value) in names.iter().zip(values) {
-                if !name.is_empty() {
+                // A widget turned into a linked input keeps a stale value: the link wins.
+                if !name.is_empty() && !inputs.contains_key(name) {
                     inputs.insert(name.clone(), value);
                 }
             }
@@ -350,6 +398,7 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
     if positive_nodes.is_empty() {
         return Err("the workflow has no text node feeding a `positive` input: the prompt has nowhere to go".into());
     }
+    match_model_names(&mut api);
     Ok(Value::Object(api))
 }
 
@@ -386,6 +435,9 @@ pub struct Settings {
 }
 
 /// The latent video nodes, which carry the size and the length.
+/// The latent image nodes, which carry an image's size.
+const LATENT_IMAGE: &[&str] = &["EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage", "EmptyHunyuanImageLatent", "EmptyChromaRadianceLatentImage"];
+
 const LATENT_VIDEO: &[&str] = &["WanImageToVideo", "Wan22ImageToVideoLatent", "EmptyHunyuanLatentVideo", "WanFirstLastFrameToVideo", "EmptyLTXVLatentVideo"];
 
 pub fn settings(workflow: &Value) -> Settings {
@@ -398,6 +450,9 @@ pub fn settings(workflow: &Value) -> Settings {
             out.width = value("width", 0).map(|v| v as u32);
             out.height = value("height", 1).map(|v| v as u32);
             out.frames = value("length", 2).map(|v| v as u32);
+        } else if LATENT_IMAGE.contains(&kind.as_str()) {
+            out.width = value("width", 0).map(|v| v as u32);
+            out.height = value("height", 1).map(|v| v as u32);
         } else if kind == "CreateVideo" {
             out.fps = value("fps", 0).map(|v| v as f32);
         }
@@ -464,7 +519,7 @@ pub async fn run(spec_path: &str) -> Result<(), String> {
             // What made it, beside it: the Studio's gallery shows it.
             let about = json!({"prompt": spec.prompt, "negative": spec.negative, "workflow": spec.workflow, "image": spec.image, "sound": spec.sound, "seconds": began.elapsed().as_secs_f32()});
             let _ = std::fs::write(crate::studio::sidecar(&path), serde_json::to_string_pretty(&about).unwrap_or_default());
-            say(format!("VIDEO: {}", path.display()));
+            say(format!("RESULT: {}", path.display()));
             Ok(())
         }
         Err(why) => Err(format!("video generation failed: {why}")),
@@ -960,7 +1015,7 @@ impl po_tools::Tool for GenerateTool {
         po_core::ToolSpec::new(
             "generate",
             format!(
-                "Generates a video (with its sound if asked) on this PC with ComfyUI, from a text or an image. The user confirms each generation. It runs once your turn is over, \
+                "Generates a video (with its sound if asked) or an image, by the workflow chosen, on this PC with ComfyUI, from a text or an image. The user confirms each generation. It runs once your turn is over, \
                  as a job of its own: the local engine (you) pauses during it, so say what you have to say, then end your \
                  turn (`done`) without another call; you are told when the video is ready, with its path - read it to show it. \
                  A workflow \"from an image\" needs `image`: the one the user attached, else ask them for one first. Workflows: {}.",
@@ -1040,7 +1095,7 @@ impl po_tools::Tool for GenerateTool {
             format!(
                 "Kept: the generation ({workflow}) starts as soon as your turn is over, in the background; the local engine pauses \
                  meanwhile. Say now what you have to say, then end your turn (`done`) without another call. You are told when \
-                 it is over: the job's last line is `VIDEO: <path>` - read that path to show the video."
+                 it is over: the job's last line is `RESULT: <path>` (a video or an image) - read that path to show it."
             ),
         )
         .with_display(po_i18n::t!("video.kept", workflow = workflow))

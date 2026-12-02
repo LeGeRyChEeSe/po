@@ -19,6 +19,7 @@ mod engines_ops;
 mod studio;
 mod studio_models;
 mod sound;
+mod subgraph;
 mod support;
 mod manage;
 mod video;
