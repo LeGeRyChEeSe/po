@@ -11,10 +11,11 @@ use po_wire::EngineInfo;
 /// What was found, and how long it took (milliseconds).
 pub async fn survey() -> (Vec<EngineInfo>, u64) {
     let started = Instant::now();
-    let (ours, loaded, others) = tokio::join!(
+    let (ours, loaded, others, latest) = tokio::join!(
         async { tokio::task::spawn_blocking(ours).await.ok() },
         crate::running::loaded(),
         async { tokio::task::spawn_blocking(installed_others).await.unwrap_or_default() },
+        latest_releases(),
     );
     // A Strata configured on a port of its own: asked too.
     let strata_live = match &ours {
@@ -44,7 +45,6 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 loaded: live,
                 models: scanned.gguf.clone(),
                 recommended: true,
-                certified: certified("llama-cpp"),
                 ..Default::default()
             });
         }
@@ -71,11 +71,11 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 loaded: live,
                 models,
                 recommended: true,
-                certified: certified("strata"),
                 suggested: strata_suggested(&install.dir),
+                ..Default::default()
             });
         } else if !ports.is_empty() {
-            engines.push(EngineInfo { kind: "strata".into(), name: "Strata".into(), ports, loaded: live, recommended: true, certified: certified("strata"), ..Default::default() });
+            engines.push(EngineInfo { kind: "strata".into(), name: "Strata".into(), ports, loaded: live, recommended: true, ..Default::default() });
         }
     }
 
@@ -92,7 +92,73 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             engines.push(EngineInfo { kind: kind_of(name).into(), name: name.into(), ports, loaded: live, ..Default::default() });
         }
     }
+    // What Po recommends: the release checked, and whether the one installed is it.
+    for engine in engines.iter_mut().filter(|e| e.recommended) {
+        let key = if engine.kind == "strata" { "strata" } else { "llama-cpp" };
+        if let Some(c) = certified_release(key) {
+            engine.certified_ok = engine.version.as_deref().is_some_and(|v| v == c.matches || v.contains(&c.matches));
+            engine.certified = Some(c.release);
+        }
+        engine.latest = latest.get(key).cloned();
+    }
     (engines, started.elapsed().as_millis() as u64)
+}
+
+/// A recommended engine's checked release, from `certified.toml`.
+pub struct Certified {
+    pub release: String,
+    /// What the installed engine reports for it.
+    pub matches: String,
+    pub repo: String,
+}
+
+pub fn certified_release(key: &str) -> Option<Certified> {
+    let table: toml::Table = include_str!("certified.toml").parse().ok()?;
+    let entry = table.get(key)?;
+    Some(Certified {
+        release: entry.get("release")?.as_str()?.to_owned(),
+        matches: entry.get("match")?.as_str()?.to_owned(),
+        repo: entry.get("repo")?.as_str()?.to_owned(),
+    })
+}
+
+/// The latest stable release of each recommended engine, as GitHub names it ("latest" skips
+/// pre-releases and nightlies). Kept six hours in `%APPDATA%/po/engines-latest.json`; asked in the
+/// background of the survey, never more than a second and a half.
+async fn latest_releases() -> std::collections::HashMap<String, String> {
+    use std::collections::HashMap;
+    let file = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("po").join("engines-latest.json"));
+    let cached: Option<(u64, HashMap<String, String>)> = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Some((at, latest)) = &cached
+        && now.saturating_sub(*at) < 6 * 3600
+    {
+        return latest.clone();
+    }
+    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_millis(1500)).user_agent("po").build() else {
+        return cached.map(|c| c.1).unwrap_or_default();
+    };
+    let ask = |key: &'static str| {
+        let client = client.clone();
+        async move {
+            let repo = certified_release(key)?.repo;
+            let release: serde_json::Value = client.get(format!("https://api.github.com/repos/{repo}/releases/latest")).send().await.ok()?.json().await.ok()?;
+            let tag = release["tag_name"].as_str()?.to_owned();
+            // Strata's tags carry a "v" its own version does not.
+            Some((key.to_owned(), if key == "strata" { tag.trim_start_matches('v').to_owned() } else { tag }))
+        }
+    };
+    let (strata, llama) = tokio::join!(ask("strata"), ask("llama-cpp"));
+    let latest: HashMap<String, String> = strata.into_iter().chain(llama).collect();
+    if latest.is_empty() {
+        return cached.map(|c| c.1).unwrap_or_default();
+    }
+    if let Some(file) = file
+        && let Ok(text) = serde_json::to_string(&(now, &latest))
+    {
+        let _ = std::fs::write(file, text);
+    }
+    latest
 }
 
 /// The two engines Po drives, found as `/engines` finds them; the GGUF files by name only (their
@@ -118,12 +184,6 @@ fn ours() -> Ours {
     gguf.sort();
     gguf.dedup();
     Ours { llama, llama_version, strata, gguf }
-}
-
-/// The version of an engine checked with this release of Po (`certified.toml`).
-pub fn certified(key: &str) -> Option<String> {
-    let table: toml::Table = include_str!("certified.toml").parse().ok()?;
-    table.get(key)?.get("certified")?.as_str().map(str::to_owned)
 }
 
 /// The models Strata recommends, as its README lists them under "Models": each family with its
@@ -307,7 +367,12 @@ mod tests {
             suggested_in(readme),
             vec!["Qwen3.8-Flash-Next · ISTA-DASLab: Q2_0, IQ2_XS, IQ3_XXS".to_owned(), "Qwen3.6-35B-A3B · Unsloth: UD-Q4_K_XL, Q8_0".to_owned()]
         );
-        assert_eq!(certified("strata").as_deref(), Some("0.2.11"));
+        assert_eq!(certified_release("strata").map(|c| c.release).as_deref(), Some("0.2.11"));
+        let llama = certified_release("llama-cpp").unwrap();
+        assert_eq!(llama.release, "v1.1.0");
+        // The nightly installed here is not the release; the release's own binary is.
+        assert!(!"1.1.0-dev (build 12894, commit ba16f3f8c)".contains(&llama.matches));
+        assert!("1.1.0-dev (build 12774, commit 171527522)".contains(&llama.matches));
     }
 
     /// Run by hand on a PC: `cargo test -p po engines_survey -- --ignored --nocapture`.
@@ -316,7 +381,7 @@ mod tests {
     async fn the_survey_of_this_pc() {
         let (engines, millis) = survey().await;
         for e in &engines {
-            println!("{} {:?} {:?} ports {:?} loaded {:?} models {} certified {:?} suggested {:?}", e.name, e.version, e.path, e.ports, e.loaded, e.models.len(), e.certified, e.suggested);
+            println!("{} {:?} ports {:?} loaded {:?} models {} certified {:?} ok {} latest {:?}", e.name, e.version, e.ports, e.loaded, e.models.len(), e.certified, e.certified_ok, e.latest);
         }
         println!("{millis} ms");
         assert!(millis < 2000, "{millis} ms");

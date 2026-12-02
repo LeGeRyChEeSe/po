@@ -73,20 +73,18 @@ pub struct EngineRec {
     pub loaded: Vec<String>,
     pub models: Vec<String>,
     pub recommended: bool,
-    /// The version checked with this release of Po.
+    /// The stable release checked with this release of Po.
     pub certified: Option<String>,
-    /// Whether the installed version is the one checked.
-    pub is_certified: bool,
+    /// Whether the installed version is that release.
+    pub certified_ok: bool,
+    /// The latest stable release published.
+    pub latest: Option<String>,
     /// The models the engine itself recommends.
     pub suggested: Vec<String>,
 }
 
 impl From<po_wire::EngineInfo> for EngineRec {
     fn from(e: po_wire::EngineInfo) -> Self {
-        let is_certified = match (&e.version, &e.certified) {
-            (Some(v), Some(c)) => v == c || v.contains(&format!("build {c}")),
-            _ => false,
-        };
         Self {
             kind: e.kind,
             name: e.name,
@@ -97,7 +95,8 @@ impl From<po_wire::EngineInfo> for EngineRec {
             models: e.models,
             recommended: e.recommended,
             certified: e.certified,
-            is_certified,
+            certified_ok: e.certified_ok,
+            latest: e.latest,
             suggested: e.suggested,
         }
     }

@@ -142,8 +142,12 @@ pub struct EngineInfo {
     pub models: Vec<String>,
     /// Po installs, updates and drives it itself.
     pub recommended: bool,
-    /// The version checked with this release of Po (recommended engines only).
+    /// The stable release checked with this release of Po (recommended engines only): "v1.1.0".
     pub certified: Option<String>,
+    /// The installed version is that release.
+    pub certified_ok: bool,
+    /// The latest stable release published (GitHub), when known.
+    pub latest: Option<String>,
     /// The models the engine itself recommends (Strata's README): "Qwen3.8-Flash-Next · ISTA-DASLab:
     /// Q2_0, IQ2_XS, IQ3_XXS, IQ3_S".
     pub suggested: Vec<String>,

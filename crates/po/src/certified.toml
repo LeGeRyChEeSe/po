@@ -1,14 +1,21 @@
-# The engines Po recommends, and for each the version the maintainer checked with this release of
-# Po (Po's tests and a working session on real hardware). Changed at each release of Po: a newer
-# engine stays usable, Po only says it was not checked.
+# The engines Po recommends: for each, the stable release the maintainer checked with this release
+# of Po (Po's tests and a working session on real hardware). Po proposes stable releases only; a
+# nightly or a newer release stays usable, Po says it was not checked. Changed at each release of
+# Po.
 
 [strata]
 name = "Strata"
-certified = "0.2.11"
-releases = "https://github.com/Niko1221/Strata/releases"
+# The release checked: Po's daily engine since 0.2.11.
+release = "0.2.11"
+# What the installed engine reports for that release.
+match = "0.2.11"
+repo = "Niko1221/Strata"
 
 [llama-cpp]
 name = "llama.cpp"
-# The build number llama-server reports (`--version`).
-certified = "12894"
-releases = "https://github.com/ggml-org/llama.cpp/releases"
+# v1.1.0 is build 12774: `llama-server --version` says "1.1.0-dev (build 12774, ...)" for it too, so
+# the build number is what tells a release from a nightly. Checked on 2026-12-02 (CUDA 13.5,
+# Qwen3.5 9B, tool calls, 60 tokens/s).
+release = "v1.1.0"
+match = "build 12774"
+repo = "ggml-org/llama.cpp"
