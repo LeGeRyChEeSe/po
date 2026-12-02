@@ -30,6 +30,14 @@ en = """  po engines                     the llama.cpp versions Po installed
 fr = "Installation de {folder} ({size} Mo à télécharger, sommes de contrôle vérifiées)…"
 en = "Installing {folder} ({size} MB to download, checksums verified)…"
 
+[setup.install_llama]
+fr = "⬇ Installer llama.cpp {release} (vérifié avec Po)"
+en = "⬇ Install llama.cpp {release} (checked with Po)"
+
+[setup.install_llama_detail]
+fr = "dans le dossier de Po, rien d'autre ne change sur le PC · le moteur des fichiers GGUF"
+en = "in Po's folder, nothing else changes on the PC · the engine for GGUF files"
+
 [installs.busy]
 fr = "Une installation est déjà en cours."
 en = "An install is already running."

@@ -282,6 +282,11 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
         };
         items.push(item);
     }
+    // No llama.cpp on this PC: Po installs the version it checked, in its own folder.
+    if report.llama.located.is_none() && cfg!(windows) {
+        let release = crate::engines_survey::certified_release("llama-cpp").map(|c| c.release).unwrap_or_default();
+        items.push(Item::run(t!("setup.install_llama", release = release), "/engines llama install".to_owned()).detail(t!("setup.install_llama_detail")).then(cmd.to_owned()));
+    }
     // Worth downloading: the best the machine can run, when it is not on disk.
     let advice = crate::engines_ui::advice_for(local, report, None);
     if let Some(item) = advice.iter().find(|a| a.fit.usable() && !a.chosen_installed) {

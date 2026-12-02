@@ -727,6 +727,35 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
                 advice_lines(local, report, Some(kind), reply);
             }
         }
+        // llama.cpp on Windows: Po installs the version it checked (or `latest`) in its own folder.
+        Some("installer" | "install" | "obtenir" | "get") if kind == Kind::Llama && cfg!(windows) => {
+            let which = crate::engine_installs::Which::parse(words.get(2).copied());
+            let outcome = crate::engine_installs::install_llama(which, &|stage, done, total| {
+                let stage = match stage {
+                    po_local::install::Stage::Downloading => format!("{} {} / {} Mo", t!("installs.stage.downloading"), done >> 20, total >> 20),
+                    po_local::install::Stage::Verifying => t!("installs.stage.verifying").to_owned(),
+                    po_local::install::Stage::Extracting => t!("installs.stage.extracting").to_owned(),
+                    po_local::install::Stage::Testing => t!("installs.stage.testing").to_owned(),
+                    po_local::install::Stage::Activating => t!("installs.stage.activating").to_owned(),
+                    po_local::install::Stage::Done => t!("installs.stage.done").to_owned(),
+                };
+                po_tui::set_progress(Some(format!("llama.cpp · {stage}")));
+            })
+            .await;
+            po_tui::set_progress(None);
+            match outcome {
+                Ok(installed) => {
+                    reply.accent(t!("installs.installed", folder = installed.folder, path = installed.path.display()));
+                    detect(local, engines).await;
+                }
+                Err(error) => {
+                    reply.warn(error);
+                    if let Some(report) = engines.report.as_ref() {
+                        install_lines(kind, report, reply);
+                    }
+                }
+            }
+        }
         Some("installer" | "install" | "obtenir" | "get") => {
             if let Some(report) = engines.report.as_ref() {
                 install_lines(kind, report, reply);
