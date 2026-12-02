@@ -3021,6 +3021,7 @@ dependencies = [
  "dirs",
  "futures-util",
  "gix",
+ "image",
  "po-agent",
  "po-core",
  "po-i18n",
