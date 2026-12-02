@@ -1,0 +1,334 @@
+//! The Studio: what Po generates (videos now, images and sound to come), in one place - the
+//! gallery of what was made, the workflows and what each needs, the models on this PC, and
+//! ComfyUI's state. Read by the phone's Studio screen and the terminal's `/studio`.
+
+use std::path::{Path, PathBuf};
+
+use po_wire::{StudioInfo, StudioItemInfo, StudioModelGroup, StudioWorkflowInfo};
+
+use crate::video::{VideoConfig, load_config};
+
+/// What a generated file is, from its extension.
+pub fn kind_of(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "mp4" | "webm" | "mov" | "mkv" => "video",
+        "png" | "jpg" | "jpeg" | "webp" => "image",
+        "gif" => "image",
+        "wav" | "mp3" | "flac" | "ogg" | "m4a" => "audio",
+        _ => return None,
+    })
+}
+
+/// What Po wrote beside a file it generated: the prompt, the workflow, the image it started from.
+pub fn sidecar(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.po.json", path.display()))
+}
+
+/// The generated files, the latest first (at most `limit`).
+pub fn gallery(config: &VideoConfig, limit: usize) -> Vec<StudioItemInfo> {
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<(PathBuf, std::fs::Metadata)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth > 0 {
+                    walk(&path, depth - 1, out);
+                }
+            } else if kind_of(&path).is_some() {
+                out.push((path, meta));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(Path::new(&config.output_dir), 3, &mut found);
+    found.sort_by_key(|(_, m)| std::cmp::Reverse(m.modified().ok()));
+    found
+        .into_iter()
+        .take(limit)
+        .map(|(path, meta)| {
+            let about: serde_json::Value = std::fs::read_to_string(sidecar(&path)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            let text = |k: &str| about.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+            StudioItemInfo {
+                kind: kind_of(&path).unwrap_or("video").into(),
+                name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                bytes: meta.len(),
+                modified: meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()),
+                prompt: text("prompt"),
+                workflow: text("workflow"),
+                seconds: about.get("seconds").and_then(|v| v.as_f64()).map(|s| s as f32),
+                path: path.display().to_string(),
+            }
+        })
+        .collect()
+}
+
+/// A small JPEG of a generated file (its first frame for a video), kept once made.
+pub fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
+    let dir = dirs::config_dir().ok_or("no data folder")?.join("po").join("video").join("thumbs");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let key = path.display().to_string().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    let thumb = dir.join(format!("{key:016x}.jpg"));
+    if !thumb.is_file() {
+        let mut command = std::process::Command::new("ffmpeg");
+        command.args(["-v", "error", "-y", "-i"]).arg(path).args(["-vf", "scale=360:-2", "-frames:v", "1", "-q:v", "5"]).arg(&thumb);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let ok = command.output().map_err(|e| format!("ffmpeg: {e}"))?.status.success();
+        if !ok {
+            return Err(format!("{}: no thumbnail", path.display()));
+        }
+    }
+    std::fs::read(&thumb).map_err(|e| e.to_string())
+}
+
+/// The folders ComfyUI reads its models from: its own `models`, and the shared ones of
+/// `--extra-model-paths-config` (`base_path` and each kind's subfolder).
+pub fn model_roots(config: &VideoConfig) -> Vec<(String, PathBuf)> {
+    let mut roots: Vec<(String, PathBuf)> = Vec::new();
+    let own = Path::new(&config.comfy_dir).join("models");
+    if let Ok(entries) = std::fs::read_dir(&own) {
+        for entry in entries.flatten().filter(|e| e.path().is_dir()) {
+            roots.push((entry.file_name().to_string_lossy().into_owned(), entry.path()));
+        }
+    }
+    let yaml = config.extra_args.iter().position(|a| a == "--extra-model-paths-config").and_then(|i| config.extra_args.get(i + 1));
+    if let Some(text) = yaml.and_then(|p| std::fs::read_to_string(p).ok()) {
+        let mut base = None;
+        for line in text.lines() {
+            let line = line.trim();
+            let Some((key, value)) = line.split_once(':') else { continue };
+            let key = key.trim().trim_matches('\'').trim_matches('"');
+            let value = value.trim().trim_matches('\'').trim_matches('"');
+            if key == "base_path" {
+                base = Some(PathBuf::from(value));
+            } else if let Some(base) = &base
+                && !value.is_empty()
+                && !value.starts_with('|')
+                && key != "is_default"
+            {
+                roots.push((key.to_owned(), base.join(value.trim_end_matches('/'))));
+            }
+        }
+    }
+    roots
+}
+
+/// The model files by kind (diffusion models, text encoders, VAE, LoRA…), with their sizes.
+pub fn models(config: &VideoConfig) -> Vec<StudioModelGroup> {
+    let mut groups: Vec<StudioModelGroup> = Vec::new();
+    for (kind, dir) in model_roots(config) {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut files: Vec<(String, u64)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let lower = name.to_lowercase();
+                [".safetensors", ".gguf", ".pt", ".pth", ".ckpt", ".bin"].iter().any(|x| lower.ends_with(x)).then(|| (name, e.metadata().map_or(0, |m| m.len())))
+            })
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        files.sort();
+        match groups.iter_mut().find(|g| g.kind == kind) {
+            Some(group) => {
+                for (name, bytes) in files {
+                    if !group.files.contains(&name) {
+                        group.files.push(name);
+                        group.bytes += bytes;
+                    }
+                }
+            }
+            None => groups.push(StudioModelGroup { kind, bytes: files.iter().map(|f| f.1).sum(), files: files.into_iter().map(|f| f.0).collect() }),
+        }
+    }
+    groups.sort_by(|a, b| a.kind.cmp(&b.kind));
+    groups
+}
+
+/// The model files a workflow names (its loaders' values), and those not on this PC.
+fn needed_models(workflow: &serde_json::Value, present: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut named = Vec::new();
+    let mut visit = |v: &serde_json::Value| {
+        if let Some(s) = v.as_str() {
+            let lower = s.to_lowercase();
+            if [".safetensors", ".gguf", ".pt", ".pth", ".ckpt"].iter().any(|x| lower.ends_with(x)) && !named.contains(&s.to_owned()) {
+                named.push(s.to_owned());
+            }
+        }
+    };
+    if let Some(nodes) = workflow.get("nodes").and_then(|n| n.as_array()) {
+        for node in nodes {
+            for v in node.get("widgets_values").and_then(|w| w.as_array()).into_iter().flatten() {
+                visit(v);
+            }
+        }
+    } else if let Some(nodes) = workflow.as_object() {
+        for node in nodes.values() {
+            for v in node.get("inputs").and_then(|i| i.as_object()).into_iter().flat_map(|o| o.values()) {
+                visit(v);
+            }
+        }
+    }
+    let missing = named.iter().filter(|n| !present.iter().any(|p| p.eq_ignore_ascii_case(n.rsplit(['/', '\\']).next().unwrap_or(n)))).cloned().collect();
+    (named, missing)
+}
+
+/// What the workflow makes: video, image or sound, from its output nodes.
+fn output_kind(workflow: &serde_json::Value) -> &'static str {
+    let text = workflow.to_string();
+    if text.contains("SaveVideo") || text.contains("VHS_VideoCombine") || text.contains("CreateVideo") {
+        "video"
+    } else if text.contains("SaveAudio") {
+        "audio"
+    } else {
+        "image"
+    }
+}
+
+pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflowInfo> {
+    let Ok(entries) = std::fs::read_dir(&config.workflows_dir) else { return Vec::new() };
+    let mut out: Vec<StudioWorkflowInfo> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
+        .filter_map(|e| {
+            let workflow: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            let name = e.path().file_stem()?.to_string_lossy().into_owned();
+            let (models, missing) = needed_models(&workflow, present);
+            Some(StudioWorkflowInfo {
+                default: config.default_workflow.as_deref() == Some(name.as_str()),
+                needs_image: crate::video::needs_image(&workflow),
+                kind: output_kind(&workflow).into(),
+                models,
+                missing,
+                name,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.default.cmp(&a.default).then(a.name.cmp(&b.name)));
+    out
+}
+
+/// Everything the Studio shows.
+pub async fn info() -> StudioInfo {
+    let Some(config) = load_config() else {
+        return StudioInfo { set_up: false, ..StudioInfo::default() };
+    };
+    let running = reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{}/system_stats", config.port.unwrap_or(8188)))
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success());
+    let config2 = config.clone();
+    let (models, gallery) = tokio::task::spawn_blocking(move || (models(&config2), gallery(&config2, 60))).await.unwrap_or_default();
+    let present: Vec<String> = models.iter().flat_map(|g| g.files.iter().cloned()).collect();
+    let nodes = std::fs::read_dir(Path::new(&config.comfy_dir).join("custom_nodes"))
+        .map(|e| e.flatten().filter(|d| d.path().is_dir() && !d.file_name().to_string_lossy().starts_with("__")).map(|d| d.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    StudioInfo {
+        set_up: true,
+        comfy_dir: config.comfy_dir.clone(),
+        comfy_ready: Path::new(&config.python).is_file(),
+        comfy_running: running,
+        gpu: config.gpu.clone(),
+        output_dir: config.output_dir.clone(),
+        workflows: workflows(&config, &present),
+        models,
+        gallery,
+        nodes,
+        job: crate::studio::current_job(),
+    }
+}
+
+// ---- A generation started from the Studio (not from a session) ----
+
+static JOB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The job of the generation running, and its last line (`4/6 generating…`, `VIDEO: …`).
+pub fn current_job() -> Option<po_wire::StudioJobInfo> {
+    let id = JOB.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let log = po_tools::jobs::log_path(&id)?;
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
+    let video = text.lines().find_map(|l| l.strip_prefix("VIDEO: ")).map(str::to_owned);
+    let failed = text.lines().find(|l| l.contains("failed")).map(str::to_owned);
+    let done = video.is_some() || failed.is_some();
+    Some(po_wire::StudioJobInfo { id, step: last, video, error: failed, done })
+}
+
+/// Starts a generation from the Studio: the image comes from the PC (`image`) or the phone (`data`).
+pub fn generate(prompt: String, negative: Option<String>, workflow: Option<String>, image: Option<String>, data: Option<String>, name: Option<String>) -> Result<String, String> {
+    use base64::Engine;
+    let config = load_config().ok_or("no Studio set up (po video setup)")?;
+    if current_job().is_some_and(|j| !j.done) {
+        return Err(po_i18n::t!("studio.busy").to_owned());
+    }
+    let present: Vec<String> = models(&config).into_iter().flat_map(|g| g.files).collect();
+    let list = workflows(&config, &present);
+    let chosen = workflow.or_else(|| config.default_workflow.clone()).or_else(|| list.first().map(|w| w.name.clone())).ok_or("no workflow")?;
+    let info = list.iter().find(|w| w.name == chosen).ok_or_else(|| format!("no workflow {chosen}"))?;
+    let dir = dirs::config_dir().ok_or("no data folder")?.join("po").join("video");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let image = match (image, data) {
+        (Some(path), _) => Some(path),
+        (None, Some(data)) => {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+            let ext = name.as_deref().and_then(|n| Path::new(n).extension()).map_or("png".into(), |e| e.to_string_lossy().into_owned());
+            let path = dir.join(format!("{stamp}-input.{ext}"));
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            Some(path.display().to_string())
+        }
+        (None, None) => None,
+    };
+    if info.needs_image && image.is_none() {
+        return Err(po_i18n::t!("studio.needs_image", workflow = chosen).to_owned());
+    }
+    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen };
+    let spec_path = dir.join(format!("{stamp}.json"));
+    std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
+    let command = format!("\"{po}\" video run \"{}\"", spec_path.display());
+    let job = po_tools::jobs::start(&command, &dir, &format!("studio: {}", spec.prompt.chars().take(50).collect::<String>()), None)?;
+    *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.id.clone());
+    Ok(job.id)
+}
+
+/// Removes a generated file (and what Po wrote beside it), only under the output folder.
+pub fn remove(path: &str) -> Result<(), String> {
+    let config = load_config().ok_or("no Studio set up")?;
+    let file = Path::new(path);
+    let inside = file.canonicalize().ok().zip(Path::new(&config.output_dir).canonicalize().ok()).is_some_and(|(f, o)| f.starts_with(o));
+    if !inside || kind_of(file).is_none() {
+        return Err(format!("{path}: not a file of the Studio"));
+    }
+    std::fs::remove_file(file).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(sidecar(file));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workflow_says_what_it_makes_and_which_models_it_lacks() {
+        let workflow = serde_json::json!({"nodes": [
+            {"id": 2, "type": "UnetLoaderGGUF", "widgets_values": ["Wan-HIGH.gguf"]},
+            {"id": 4, "type": "CLIPLoader", "widgets_values": ["umt5.safetensors", "wan"]},
+            {"id": 13, "type": "SaveVideo", "widgets_values": ["video/x", "auto", "auto"]}
+        ]});
+        let (named, missing) = needed_models(&workflow, &["umt5.safetensors".into()]);
+        assert_eq!(named, vec!["Wan-HIGH.gguf", "umt5.safetensors"]);
+        assert_eq!(missing, vec!["Wan-HIGH.gguf"]);
+        assert_eq!(output_kind(&workflow), "video");
+        assert_eq!(kind_of(Path::new("a/b.MP4")), Some("video"));
+        assert_eq!(kind_of(Path::new("a/b.txt")), None);
+    }
+}

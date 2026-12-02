@@ -225,6 +225,78 @@ pub struct EngineInfo {
     pub installable: bool,
 }
 
+/// The Studio: what Po generates, the workflows, the models, ComfyUI's state.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioInfo {
+    /// ComfyUI is set up on the PC.
+    pub set_up: bool,
+    pub comfy_dir: String,
+    /// Its Python is there: it can start.
+    pub comfy_ready: bool,
+    /// It answers now.
+    pub comfy_running: bool,
+    pub gpu: Option<String>,
+    pub output_dir: String,
+    pub workflows: Vec<StudioWorkflowInfo>,
+    pub models: Vec<StudioModelGroup>,
+    /// What was generated, the latest first.
+    pub gallery: Vec<StudioItemInfo>,
+    /// ComfyUI's extra nodes.
+    pub nodes: Vec<String>,
+    /// The generation running from the Studio.
+    pub job: Option<StudioJobInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioWorkflowInfo {
+    pub name: String,
+    /// `video`, `image`, `audio`.
+    pub kind: String,
+    pub needs_image: bool,
+    pub default: bool,
+    /// The model files it names, and those not on the PC.
+    pub models: Vec<String>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioModelGroup {
+    /// `diffusion_models`, `text_encoders`, `vae`, `loras`…
+    pub kind: String,
+    pub files: Vec<String>,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioItemInfo {
+    pub path: String,
+    pub name: String,
+    /// `video`, `image`, `audio`.
+    pub kind: String,
+    pub bytes: u64,
+    /// Seconds since 1970.
+    pub modified: u64,
+    pub prompt: Option<String>,
+    pub workflow: Option<String>,
+    /// How long it took.
+    pub seconds: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioJobInfo {
+    pub id: String,
+    /// Its last line (`4/6 generating…`).
+    pub step: String,
+    pub video: Option<String>,
+    pub error: Option<String>,
+    pub done: bool,
+}
+
 /// A model Po recommends for this PC and can download itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -406,6 +478,29 @@ pub enum Request {
     EngineRemove { kind: String, folder: String },
     /// The models Po recommends for this PC and can download ([`Reply::ModelOffers`]).
     ModelOffers,
+    /// The Studio: gallery, workflows, models, ComfyUI ([`Reply::Studio`]).
+    Studio,
+    /// A small JPEG of a generated file (base64 in [`Reply::Done`]).
+    StudioThumb { path: String },
+    /// A generated file itself, to play it (base64 in [`Reply::Done`], at most [`MAX_UPLOAD`]).
+    StudioFile { path: String },
+    /// Generates from the Studio: the image is a file of the PC (`image`) or sent from the phone
+    /// (`data`, base64, named `name`).
+    StudioGenerate {
+        prompt: String,
+        #[serde(default)]
+        negative: Option<String>,
+        #[serde(default)]
+        workflow: Option<String>,
+        #[serde(default)]
+        image: Option<String>,
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Removes a generated file.
+    StudioRemove { path: String },
     /// Po downloads a recommended model (followed with [`Request::EngineTask`], kind `model`).
     ModelDownload {
         id: String,
@@ -622,6 +717,7 @@ pub enum Reply {
     RemoteProbe { probe: RemoteProbeInfo },
     EngineTask { task: Option<EngineTaskInfo> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
+    Studio { studio: Box<StudioInfo> },
     Remote { state: RemoteState },
     Sessions { sessions: Vec<SessionInfo> },
     Done { text: String },

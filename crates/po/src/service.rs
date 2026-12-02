@@ -1204,6 +1204,36 @@ impl Backend for Service {
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
             Request::EngineTask { kind } if kind == "model" => Reply::EngineTask { task: crate::engine_installs::model_task() },
             Request::EngineTask { .. } => Reply::EngineTask { task: crate::engine_installs::task() },
+            Request::Studio => Reply::Studio { studio: Box::new(crate::studio::info().await) },
+            Request::StudioThumb { path } => match tokio::task::spawn_blocking(move || crate::studio::thumbnail(Path::new(&path))).await {
+                Ok(Ok(bytes)) => {
+                    use base64::Engine;
+                    Reply::Done { text: base64::engine::general_purpose::STANDARD.encode(bytes) }
+                }
+                Ok(Err(message)) => Reply::Error { message },
+                Err(e) => Reply::Error { message: e.to_string() },
+            },
+            Request::StudioFile { path } => {
+                use base64::Engine;
+                let inside = crate::video::load_config().is_some_and(|c| Path::new(&path).starts_with(&c.output_dir));
+                match std::fs::metadata(&path) {
+                    _ if !inside => Reply::Error { message: format!("{path}: not a file of the Studio") },
+                    Ok(m) if m.len() > po_wire::MAX_UPLOAD as u64 => Reply::Error { message: t!("service.upload_too_big", max = po_wire::MAX_UPLOAD / (1024 * 1024)) },
+                    Ok(_) => match tokio::fs::read(&path).await {
+                        Ok(bytes) => Reply::Done { text: base64::engine::general_purpose::STANDARD.encode(bytes) },
+                        Err(e) => Reply::Error { message: e.to_string() },
+                    },
+                    Err(e) => Reply::Error { message: e.to_string() },
+                }
+            }
+            Request::StudioGenerate { prompt, negative, workflow, image, data, name } => match crate::studio::generate(prompt, negative, workflow, image, data, name) {
+                Ok(id) => Reply::Done { text: id },
+                Err(message) => Reply::Error { message },
+            },
+            Request::StudioRemove { path } => match crate::studio::remove(&path) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::ModelOffers => Reply::ModelOffers { offers: tokio::task::spawn_blocking(crate::engine_installs::offers).await.unwrap_or_default() },
             Request::ModelDownload { id, quant } => match crate::engine_installs::start_download(id, quant) {
                 Ok(()) => Reply::Done { text: String::new() },

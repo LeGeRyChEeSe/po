@@ -271,6 +271,7 @@ pub async fn run(spec_path: &str) -> Result<(), String> {
     let spec: Spec = serde_json::from_str(&std::fs::read_to_string(spec_path).map_err(|e| format!("{spec_path}: {e}"))?).map_err(|e| e.to_string())?;
     // The engine pauses: the card is ComfyUI's for the time of the generation.
     say("1/6 pausing the local engine (po hold)");
+    let began = std::time::Instant::now();
     let held = crate::background::hold(Some("video generation (ComfyUI)")).await;
     if let Err(why) = &held {
         say(format!("   the engine could not pause: {why}"));
@@ -282,6 +283,9 @@ pub async fn run(spec_path: &str) -> Result<(), String> {
     }
     match outcome {
         Ok(path) => {
+            // What made it, beside it: the Studio's gallery shows it.
+            let about = json!({"prompt": spec.prompt, "negative": spec.negative, "workflow": spec.workflow, "image": spec.image, "seconds": began.elapsed().as_secs_f32()});
+            let _ = std::fs::write(crate::studio::sidecar(&path), serde_json::to_string_pretty(&about).unwrap_or_default());
             say(format!("VIDEO: {}", path.display()));
             Ok(())
         }
@@ -481,12 +485,31 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         }
         "run" => run(rest).await,
         _ => {
-            let Some(config) = load_config() else {
+            let studio = crate::studio::info().await;
+            if !studio.set_up {
                 println!("{}", po_i18n::t!("video.no_setup"));
                 return Ok(());
-            };
-            for (name, image) in workflows(&config) {
-                println!("  {name}{}", if image { po_i18n::t!("video.needs_image") } else { "" });
+            }
+            let state = if studio.comfy_running { "ComfyUI ●" } else if studio.comfy_ready { "ComfyUI ○" } else { "ComfyUI ✗" };
+            println!("{state}  {}", studio.comfy_dir);
+            println!("
+Workflows :");
+            for w in &studio.workflows {
+                let mark = if w.default { "★" } else { " " };
+                println!("  {mark} {} [{}]{}", w.name, w.kind, if w.needs_image { po_i18n::t!("video.needs_image") } else { "" });
+                for missing in &w.missing {
+                    println!("      {}", po_i18n::t!("studio.missing", file = missing));
+                }
+            }
+            println!("
+{}", po_i18n::t!("studio.models"));
+            for g in &studio.models {
+                println!("  {:<22} {:>3} · {:.1} Go", g.kind, g.files.len(), g.bytes as f64 / 1e9);
+            }
+            println!("
+{}", po_i18n::t!("studio.gallery", n = studio.gallery.len()));
+            for item in studio.gallery.iter().take(5) {
+                println!("  {}  {}", item.name, item.prompt.as_deref().unwrap_or("").chars().take(70).collect::<String>());
             }
             Ok(())
         }

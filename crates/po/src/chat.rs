@@ -1392,6 +1392,18 @@ async fn turn(
     while let Ok(event) = rx.try_recv() {
         render(event, palette, &mut render_state);
     }
+    // The jobs the turn kept for its end (`bash` with `after_turn`, a video generation): now, as
+    // the other interfaces do.
+    if result.is_ok() {
+        for started in po_tools::jobs::start_deferred() {
+            match started {
+                Ok(job) => println!("{}  {}{}", palette.dim, po_i18n::t!("tools.bash.background", id = job.id, label = job.label), palette.reset),
+                Err(err) => eprintln!("{err}"),
+            }
+        }
+    } else {
+        po_tools::jobs::drop_deferred();
+    }
 
     result.map_err(|err| err.to_string())
 }

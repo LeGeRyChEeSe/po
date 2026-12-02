@@ -12,6 +12,26 @@ en = "Video generation is not set up on this PC: po video setup [workflows folde
 fr = " (à partir d'une image)"
 en = " (from an image)"
 
+[studio.busy]
+fr = "Une génération est déjà en cours."
+en = "A generation is already running."
+
+[studio.needs_image]
+fr = "{workflow} part d'une image : choisissez-en une."
+en = "{workflow} starts from an image: choose one."
+
+[studio.missing]
+fr = "manque : {file}"
+en = "missing: {file}"
+
+[studio.models]
+fr = "Modèles :"
+en = "Models:"
+
+[studio.gallery]
+fr = "Galerie ({n}) :"
+en = "Gallery ({n}):"
+
 [video.kept]
 fr = "génération vidéo ({workflow}) gardée pour la fin du tour"
 en = "video generation ({workflow}) kept for the end of the turn"

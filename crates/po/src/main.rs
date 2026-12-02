@@ -16,6 +16,7 @@ mod catalog;
 mod config;
 mod engine_installs;
 mod engines_ops;
+mod studio;
 mod video;
 mod engines_survey;
 mod engines_ui;
