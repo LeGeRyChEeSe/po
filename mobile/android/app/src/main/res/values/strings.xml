@@ -615,4 +615,12 @@
     <string name="st_models_note">Each file is checked against the SHA-256 Hugging Face publishes; a cut download goes on where it stopped.</string>
     <string name="st_models_download">Download %1$d file(s) · %2$s</string>
     <string name="st_models_progress">%1$s · %2$s / %3$s</string>
+    <string name="st_sound">Sound</string>
+    <string name="st_sound_off">Silent</string>
+    <string name="st_sound_on">With sound (MMAudio)</string>
+    <string name="st_sound_heard">What is heard (optional, in English)</string>
+    <string name="st_sound_hint">e.g. rain on a window, distant thunder</string>
+    <string name="st_add_sound">Add a sound</string>
+    <string name="st_add_sound_go">Add this sound</string>
+    <string name="st_sound_started">The sound is being added on the PC: the new video appears in the gallery.</string>
 </resources>

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct VideoConfig {
     /// ComfyUI's folder (the one holding `main.py`).
@@ -41,6 +41,9 @@ pub struct VideoConfig {
     pub max_used_mib: Option<u64>,
     /// The ComfyUI used before Po's (its folder and Python), to go back to it.
     pub outside_comfy_dir: Option<String>,
+    /// MMAudio's model for the sounds (a file of the mmaudio folder), and its guidance.
+    pub audio_model: Option<String>,
+    pub audio_cfg: Option<f32>,
     pub outside_python: Option<String>,
 }
 
@@ -49,7 +52,7 @@ impl VideoConfig {
         self.port.unwrap_or(8188)
     }
 
-    fn base(&self) -> String {
+    pub(crate) fn base(&self) -> String {
         format!("http://127.0.0.1:{}", self.port())
     }
 }
@@ -324,6 +327,12 @@ pub struct Spec {
     pub height: Option<u32>,
     #[serde(default)]
     pub seconds: Option<f32>,
+    /// A sound added after the video (MMAudio): what is heard, empty for the prompt itself.
+    #[serde(default)]
+    pub sound: Option<String>,
+    /// Only a sound, added to this video already made.
+    #[serde(default)]
+    pub sound_only: Option<String>,
 }
 
 /// A video workflow's own settings: its size, its length in frames, its frame rate.
@@ -361,12 +370,12 @@ pub fn frames_for(seconds: f32, fps: f32) -> u32 {
     (raw / 4) * 4 + 1
 }
 
-fn say(line: impl AsRef<str>) {
+pub(crate) fn say(line: impl AsRef<str>) {
     println!("{}", line.as_ref());
     let _ = std::io::Write::flush(&mut std::io::stdout());
 }
 
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build().unwrap_or_default()
 }
 
@@ -412,7 +421,7 @@ pub async fn run(spec_path: &str) -> Result<(), String> {
     match outcome {
         Ok(path) => {
             // What made it, beside it: the Studio's gallery shows it.
-            let about = json!({"prompt": spec.prompt, "negative": spec.negative, "workflow": spec.workflow, "image": spec.image, "seconds": began.elapsed().as_secs_f32()});
+            let about = json!({"prompt": spec.prompt, "negative": spec.negative, "workflow": spec.workflow, "image": spec.image, "sound": spec.sound, "seconds": began.elapsed().as_secs_f32()});
             let _ = std::fs::write(crate::studio::sidecar(&path), serde_json::to_string_pretty(&about).unwrap_or_default());
             say(format!("VIDEO: {}", path.display()));
             Ok(())
@@ -455,7 +464,29 @@ async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> 
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     }
-    let result = submit_and_wait(config, spec).await;
+    let result = match &spec.sound_only {
+        Some(video) => {
+            say("4/6 adding the sound (MMAudio)");
+            crate::sound::add(config, Path::new(video), spec).await
+        }
+        None => match submit_and_wait(config, spec).await {
+            Ok(video) if spec.sound.is_some() => {
+                say("4/6 adding the sound (MMAudio)");
+                match crate::sound::add(config, &video, spec).await {
+                    // The silent one goes: the video with its sound replaces it.
+                    Ok(with_sound) => {
+                        let _ = std::fs::remove_file(&video);
+                        Ok(with_sound)
+                    }
+                    Err(why) => {
+                        say(format!("   no sound: {why} - the video stays silent"));
+                        Ok(video)
+                    }
+                }
+            }
+            other => other,
+        },
+    };
     say("5/6 freeing ComfyUI's memory");
     let _ = client().post(format!("{}/free", config.base())).json(&json!({"unload_models": true, "free_memory": true})).send().await;
     stop_comfy(ours);
@@ -498,14 +529,22 @@ pub fn comfy_version(dir: &str) -> Option<String> {
 const NODE_PACKS: &[(&str, &str, &str)] = &[
     ("GGUF", "ComfyUI-GGUF", "https://github.com/city96/ComfyUI-GGUF"),
     ("VHS_", "ComfyUI-VideoHelperSuite", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"),
+    ("MMAudio", "ComfyUI-MMAudio", "https://github.com/kijai/ComfyUI-MMAudio"),
 ];
 
 /// The extra nodes a workflow needs, added to ComfyUI when missing (cloned, their requirements
 /// installed with ComfyUI's own Python). Done while ComfyUI is stopped: it loads them at start.
 async fn ensure_nodes(config: &VideoConfig, spec: &Spec) -> Result<(), String> {
-    let file = Path::new(&config.workflows_dir).join(format!("{}.json", spec.workflow));
-    let workflow: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let kinds: Vec<String> = nodes(&workflow).into_iter().map(|(_, k, _)| k).collect();
+    let mut kinds: Vec<String> = Vec::new();
+    if spec.sound_only.is_none() {
+        let file = Path::new(&config.workflows_dir).join(format!("{}.json", spec.workflow));
+        let workflow: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        kinds = nodes(&workflow).into_iter().map(|(_, k, _)| k).collect();
+    }
+    // The sound's pass: MMAudio, and VideoHelperSuite to read the video again.
+    if spec.sound.is_some() || spec.sound_only.is_some() {
+        kinds.extend(["MMAudioSampler".to_owned(), "VHS_LoadVideoPath".to_owned()]);
+    }
     let custom = Path::new(&config.comfy_dir).join("custom_nodes");
     for (marker, folder, repo) in NODE_PACKS {
         if !kinds.iter().any(|k| k.contains(marker)) {
@@ -593,6 +632,11 @@ async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, S
     let size = spec.width.zip(spec.height);
     let prompt = api_prompt_with(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed, size, spec.seconds)?;
     say(format!("4/6 generating ({})", spec.workflow));
+    queue(config, prompt).await
+}
+
+/// Gives ComfyUI a graph (API format) and waits for the video it writes.
+pub(crate) async fn queue(config: &VideoConfig, prompt: Value) -> Result<PathBuf, String> {
     let answer: Value = client()
         .post(format!("{}/prompt", config.base()))
         .json(&json!({"prompt": prompt}))
@@ -693,6 +737,27 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         "run" => run(rest).await,
         // The models a workflow lacks: where Po finds them; `fetch` downloads them; a file and
         // an address download that one from there.
+        // A sound added to a video already made (MMAudio), here and now.
+        "sound" => {
+            let (path, heard) = rest.split_once(' ').map_or((rest, ""), |(p, h)| (p, h.trim()));
+            if path.is_empty() {
+                return Err("po video sound <video> [what is heard]".into());
+            }
+            let config = load_config().ok_or("no Studio set up (po video setup)")?;
+            crate::sound::models(&config)?;
+            let about: Value = std::fs::read_to_string(crate::studio::sidecar(Path::new(path))).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            let spec = Spec {
+                prompt: about.get("prompt").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                sound: Some(heard.to_owned()),
+                sound_only: Some(path.to_owned()),
+                ..Default::default()
+            };
+            let dir = dirs::config_dir().ok_or("no data folder")?.join("po").join("video");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let spec_path = dir.join(format!("{}-sound.json", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            run(&spec_path.display().to_string()).await
+        }
         // (`models` shows; `fetch` downloads.)
         "models" | "fetch" => {
             let config = load_config().ok_or("no Studio set up (po video setup)")?;
@@ -834,7 +899,8 @@ impl po_tools::Tool for VideoTool {
                     "workflow": {"type": "string", "description": "Which workflow (the default one otherwise)"},
                     "seconds": {"type": "number", "description": "Length in seconds (the workflow's own otherwise, often 5)"},
                     "width": {"type": "integer", "description": "Width in pixels, with height (the workflow's own otherwise)"},
-                    "height": {"type": "integer"}
+                    "height": {"type": "integer"},
+                    "sound": {"type": "string", "description": "Add a sound after the video (MMAudio): what is heard, concrete, in English (sounds, not images); empty for the prompt itself. Omit for a silent video"}
                 },
                 "required": ["prompt"]
             }),
@@ -878,6 +944,8 @@ impl po_tools::Tool for VideoTool {
             width: number("width").map(|v| v as u32),
             height: number("height").map(|v| v as u32),
             seconds: number("seconds").map(|v| v as f32),
+            sound: input.get("sound").and_then(Value::as_str).map(str::to_owned),
+            sound_only: None,
         };
         let Some(dir) = dirs::config_dir().map(|d| d.join("po").join("video")) else { return ToolOutcome::error(id, "no data folder") };
         let _ = std::fs::create_dir_all(&dir);

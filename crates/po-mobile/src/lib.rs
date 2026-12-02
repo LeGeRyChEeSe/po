@@ -596,10 +596,16 @@ impl PoCore {
         width: Option<u32>,
         height: Option<u32>,
         seconds: Option<u32>,
+        sound: Option<String>,
     ) -> Result<String, CoreError> {
         use base64::Engine;
         let data = bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b));
-        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds }, 60)
+        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds, sound }, 60)
+    }
+
+    /// Adds a sound to a video of the gallery (MMAudio), on the PC.
+    pub fn studio_add_sound(&self, pc: String, path: String, sound: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::StudioAddSound { path, sound }, 30)
     }
 
     /// Adds a workflow to the Studio (ComfyUI JSON); the answer is its name.

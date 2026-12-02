@@ -256,8 +256,13 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
-    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String, size: Pair<UInt, UInt>?, seconds: UInt?) {
-        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name, size?.first, size?.second, seconds) }) { loadStudio(pc) }
+    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String, size: Pair<UInt, UInt>?, seconds: UInt?, sound: String?) {
+        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name, size?.first, size?.second, seconds, sound) }) { loadStudio(pc) }
+    }
+
+    /** Adds a sound to a video of the gallery (MMAudio, on the PC). */
+    fun studioAddSound(pc: String, path: String, sound: String?) {
+        work(null, { app.core.studioAddSound(pc, path, sound) }) { toast = app.getString(R.string.st_sound_started); loadStudio(pc) }
     }
 
     /** Adds a workflow to the Studio (a ComfyUI JSON file from the phone). */

@@ -285,6 +285,7 @@ pub fn generate(
     name: Option<String>,
     size: Option<(u32, u32)>,
     seconds: Option<f32>,
+    sound: Option<String>,
 ) -> Result<String, String> {
     use base64::Engine;
     let config = load_config().ok_or("no Studio set up (po video setup)")?;
@@ -312,12 +313,38 @@ pub fn generate(
     if info.needs_image && image.is_none() {
         return Err(po_i18n::t!("studio.needs_image", workflow = chosen).to_owned());
     }
-    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen, width: size.map(|s| s.0), height: size.map(|s| s.1), seconds };
+    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen, width: size.map(|s| s.0), height: size.map(|s| s.1), seconds, sound, sound_only: None };
+    launch(&spec, &dir, &stamp)
+}
+
+/// Adds a sound to a video of the gallery (MMAudio), as a job of its own.
+pub fn add_sound(path: &str, sound: Option<String>) -> Result<String, String> {
+    let config = load_config().ok_or("no Studio set up (po video setup)")?;
+    if current_job().is_some_and(|j| !j.done) {
+        return Err(po_i18n::t!("studio.busy").to_owned());
+    }
+    let file = Path::new(path);
+    let inside = file.canonicalize().ok().zip(Path::new(&config.output_dir).canonicalize().ok()).is_some_and(|(f, o)| f.starts_with(o));
+    if !inside || kind_of(file) != Some("video") {
+        return Err(format!("{path}: not a video of the Studio"));
+    }
+    crate::sound::models(&config)?;
+    let about: serde_json::Value = std::fs::read_to_string(sidecar(file)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let prompt = about.get("prompt").and_then(|p| p.as_str()).unwrap_or_default().to_owned();
+    let dir = dirs::config_dir().ok_or("no data folder")?.join("po").join("video");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let spec = crate::video::Spec { prompt, sound: Some(sound.unwrap_or_default()), sound_only: Some(path.to_owned()), ..Default::default() };
+    launch(&spec, &dir, &stamp)
+}
+
+fn launch(spec: &crate::video::Spec, dir: &Path, stamp: &str) -> Result<String, String> {
     let spec_path = dir.join(format!("{stamp}.json"));
     std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
     let command = format!("\"{po}\" video run \"{}\"", spec_path.display());
-    let job = po_tools::jobs::start(&command, &dir, &format!("studio: {}", spec.prompt.chars().take(50).collect::<String>()), None)?;
+    let what = if spec.sound_only.is_some() { "sound" } else { "studio" };
+    let job = po_tools::jobs::start(&command, dir, &format!("{what}: {}", spec.prompt.chars().take(50).collect::<String>()), None)?;
     *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.id.clone());
     Ok(job.id)
 }

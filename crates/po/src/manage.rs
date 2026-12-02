@@ -53,6 +53,8 @@ impl po_tools::Tool for StudioTool {
              `models` (the model files ComfyUI reads, by kind); \
              `gallery` (`limit`; what was generated, latest first, with its prompt); \
              `remove_item` (`path` of a generated file); \
+             `add_sound` (`path` of a video of the gallery, `sound`: what is heard, in English; MMAudio, as a job that pauses \
+             the local engine like a generation); \
              `install_comfy` (installs or updates ComfyUI to the latest stable, in the background; follow it with `task`); \
              `use_comfy` (`which`: \"po\" for Po's own, or \"own\" for the user's own ComfyUI); \
              `missing_models` (`name` of a workflow: the model files it lacks, where Po finds each on Hugging Face - exact \
@@ -64,7 +66,8 @@ impl po_tools::Tool for StudioTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "task"]},
+                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "add_sound", "task"]},
+                    "sound": {"type": "string", "description": "add_sound: what is heard"},
                     "file": {"type": "string", "description": "fetch_models: one model file the workflow names"},
                     "url": {"type": "string", "description": "fetch_models: where to take that file from"},
                     "name": {"type": "string", "description": "A workflow's name"},
@@ -165,6 +168,10 @@ impl po_tools::Tool for StudioTool {
                     let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
                     Ok(pretty(&crate::studio::gallery(config, limit)))
                 }
+            },
+            "add_sound" => match text(&input, "path") {
+                None => Err("which video? (`path`, from `gallery`)".into()),
+                Some(path) => crate::studio::add_sound(path, text(&input, "sound").map(str::to_owned)).map(|job| format!("the sound is being added (job {job}): the new video appears in the gallery when it is done")),
             },
             "remove_item" => match text(&input, "path") {
                 None => Err("which file? (`path`, from `gallery`)".into()),

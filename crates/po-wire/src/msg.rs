@@ -533,6 +533,15 @@ pub enum Request {
         /// Its length, in whole seconds.
         #[serde(default)]
         seconds: Option<u32>,
+        /// A sound added after it (MMAudio): what is heard, empty for the prompt itself.
+        #[serde(default)]
+        sound: Option<String>,
+    },
+    /// Adds a sound to a video of the gallery (MMAudio), as a job.
+    StudioAddSound {
+        path: String,
+        #[serde(default)]
+        sound: Option<String>,
     },
     /// What a support request for an engine's version would send ([`Reply::SupportDraft`]).
     SupportDraft {

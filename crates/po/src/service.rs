@@ -1266,7 +1266,11 @@ impl Backend for Service {
                 Ok(name) => Reply::Done { text: name },
                 Err(message) => Reply::Error { message },
             },
-            Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds } => match crate::studio::generate(prompt, negative, workflow, image, data, name, width.zip(height), seconds.map(|s| s as f32)) {
+            Request::StudioAddSound { path, sound } => match crate::studio::add_sound(&path, sound) {
+                Ok(id) => Reply::Done { text: id },
+                Err(message) => Reply::Error { message },
+            },
+            Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds, sound } => match crate::studio::generate(prompt, negative, workflow, image, data, name, width.zip(height), seconds.map(|s| s as f32), sound) {
                 Ok(id) => Reply::Done { text: id },
                 Err(message) => Reply::Error { message },
             },

@@ -200,6 +200,9 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
     // Length and size: the workflow's own unless chosen.
     var seconds by remember { mutableStateOf<UInt?>(null) }
     var size by remember { mutableStateOf<Pair<UInt, UInt>?>(null) }
+    // A sound added after the video (MMAudio): off, or on with what is heard (empty: the prompt).
+    var withSound by remember { mutableStateOf(false) }
+    var heard by remember { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         image = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
@@ -250,6 +253,17 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
                 }
             }
             Text(stringResource(R.string.st_longer_note), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Text(stringResource(R.string.st_sound), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioPill(stringResource(R.string.st_sound_off), !withSound) { withSound = false }
+                StudioPill(stringResource(R.string.st_sound_on), withSound) { withSound = true }
+            }
+            if (withSound) {
+                OutlinedTextField(
+                    heard, { heard = it }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    label = { Text(stringResource(R.string.st_sound_heard)) }, placeholder = { Text(stringResource(R.string.st_sound_hint)) },
+                )
+            }
         }
         item {
             OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text(stringResource(R.string.st_prompt)) })
@@ -275,7 +289,7 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
             Box(
                 Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp))
                     .background(if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .clickable(enabled = ready) { state.studioGenerate(pc, prompt.trim(), negative.trim().ifBlank { null }, workflow, image, imageName, size, seconds) },
+                    .clickable(enabled = ready) { state.studioGenerate(pc, prompt.trim(), negative.trim().ifBlank { null }, workflow, image, imageName, size, seconds, if (withSound) heard.trim() else null) },
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.st_go), color = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold) }
             Text(stringResource(R.string.st_engine_note), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 24.dp))
@@ -313,6 +327,8 @@ private fun PlayerDialog(state: AppState, pc: String, item: StudioItemRec, onClo
     var file by remember(item.path) { mutableStateOf<java.io.File?>(null) }
     var failed by remember(item.path) { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var sounding by remember { mutableStateOf(false) }
+    var heard by remember { mutableStateOf("") }
     LaunchedEffect(item.path) { state.studioFile(pc, item.path) { f -> file = f; failed = f == null } }
     AlertDialog(
         onDismissRequest = onClose,
@@ -338,6 +354,17 @@ private fun PlayerDialog(state: AppState, pc: String, item: StudioItemRec, onClo
                 item.prompt?.let { Text(it, fontSize = 13.sp) }
                 val facts = listOfNotNull(item.workflow, item.seconds?.let { "%.0f s".format(it) }, "%.1f Mo".format(item.bytes.toDouble() / 1_048_576.0))
                 Text(facts.joinToString(" \u00B7 "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (item.kind == "video") {
+                    if (!sounding) {
+                        StudioPill(stringResource(R.string.st_add_sound), false) { sounding = true }
+                    } else {
+                        OutlinedTextField(
+                            heard, { heard = it }, modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.st_sound_heard)) }, placeholder = { Text(stringResource(R.string.st_sound_hint)) },
+                        )
+                        StudioPill(stringResource(R.string.st_add_sound_go), true) { state.studioAddSound(pc, item.path, heard.trim()); onClose() }
+                    }
+                }
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },

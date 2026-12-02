@@ -616,4 +616,12 @@
     <string name="st_models_note">Chaque fichier est vérifié avec le SHA-256 publié par Hugging Face ; un téléchargement coupé reprend où il s\'est arrêté.</string>
     <string name="st_models_download">Télécharger %1$d fichier(s) · %2$s</string>
     <string name="st_models_progress">%1$s · %2$s / %3$s</string>
+    <string name="st_sound">Son</string>
+    <string name="st_sound_off">Muette</string>
+    <string name="st_sound_on">Avec le son (MMAudio)</string>
+    <string name="st_sound_heard">Ce qu\'on entend (facultatif, en anglais)</string>
+    <string name="st_sound_hint">ex. : rain on a window, distant thunder</string>
+    <string name="st_add_sound">Ajouter le son</string>
+    <string name="st_add_sound_go">Ajouter ce son</string>
+    <string name="st_sound_started">Le son est en cours d\'ajout sur le PC : la nouvelle vidéo apparaîtra dans la galerie.</string>
 </resources>
