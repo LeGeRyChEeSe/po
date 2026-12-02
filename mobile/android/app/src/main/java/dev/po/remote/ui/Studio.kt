@@ -373,7 +373,11 @@ private fun WorkflowsTab(state: AppState, pc: String, studio: StudioRec) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull() ?: return@rememberLauncherForActivityResult
-        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.removeSuffix(".json") ?: "workflow"
+        // The file's own name (the address may only carry a number).
+        val shown = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+        val name = (shown ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "workflow").removeSuffix(".json")
         state.studioImportWorkflow(pc, name, text)
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
