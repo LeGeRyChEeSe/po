@@ -255,6 +255,22 @@ pub struct StudioInfo {
     pub comfy_outside: Option<String>,
 }
 
+/// A model a workflow lacks: where it goes, where Po found it (Hugging Face) and its size.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioSourceInfo {
+    pub file: String,
+    /// Its kind (`vae`, `loras`...) and the folder it goes in.
+    pub kind: String,
+    pub folder: String,
+    /// The repository holding exactly that file, and its path there.
+    pub repo: Option<String>,
+    pub path: Option<String>,
+    pub bytes: u64,
+    /// Why it was not found.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StudioWorkflowInfo {
@@ -530,6 +546,17 @@ pub enum Request {
         #[serde(default)]
         extra: String,
     },
+    /// The models a workflow lacks, and where Po finds them ([`Reply::StudioSources`]).
+    StudioSources { workflow: String },
+    /// Downloads them in the background (followed with `EngineTask { kind: "studio-models" }`).
+    StudioFetchModels {
+        workflow: String,
+        /// One file of it from an address the user gives (when Po did not find it).
+        #[serde(default)]
+        file: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
+    },
     /// Adds a workflow to the Studio (ComfyUI JSON).
     StudioImportWorkflow { name: String, text: String },
     /// Removes a generated file.
@@ -759,6 +786,7 @@ pub enum Reply {
     EngineTask { task: Option<EngineTaskInfo> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
     SupportDraft { title: String, body: String, repo: String },
+    StudioSources { sources: Vec<StudioSourceInfo> },
     /// The issue (`new`: created, else commented on), or the page and code to connect Po to
     /// GitHub first (`login_url`, `login_code`).
     SupportSent {

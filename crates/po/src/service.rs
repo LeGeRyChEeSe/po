@@ -1203,6 +1203,18 @@ impl Backend for Service {
             }
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
             Request::EngineTask { kind } if kind == "model" => Reply::EngineTask { task: crate::engine_installs::model_task() },
+            Request::EngineTask { kind } if kind == "studio-models" => Reply::EngineTask { task: crate::studio_models::task() },
+            Request::StudioSources { workflow } => match crate::video::load_config() {
+                None => Reply::Error { message: "no Studio set up".into() },
+                Some(config) => match crate::studio_models::missing(&config, &workflow).await {
+                    Ok(sources) => Reply::StudioSources { sources },
+                    Err(message) => Reply::Error { message },
+                },
+            },
+            Request::StudioFetchModels { workflow, file, url } => match crate::studio_models::start_fetch(workflow, file.zip(url)) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineTask { kind } if kind == "comfyui" => Reply::EngineTask { task: crate::engine_installs::comfy_task() },
             Request::StudioInstallComfy => match crate::engine_installs::start_comfy_install() {
                 Ok(()) => Reply::Done { text: String::new() },

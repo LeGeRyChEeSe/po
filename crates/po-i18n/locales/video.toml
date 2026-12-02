@@ -47,3 +47,15 @@ en = "The Studio now uses Po's ComfyUI: {path}"
 [video.kept]
 fr = "génération vidéo ({workflow}) gardée pour la fin du tour"
 en = "video generation ({workflow}) kept for the end of the turn"
+
+[video.models_none]
+fr = "{workflow} a tous ses modèles."
+en = "{workflow} has all its models."
+
+[video.models_how]
+fr = "  po video fetch <workflow> les télécharge ; po video fetch <workflow> <fichier> <adresse> en prend un d'ailleurs."
+en = "  po video fetch <workflow> downloads them; po video fetch <workflow> <file> <address> takes one from elsewhere."
+
+[video.models_done]
+fr = "Modèles téléchargés et vérifiés."
+en = "Models downloaded and checked."

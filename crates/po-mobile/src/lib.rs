@@ -621,6 +621,23 @@ impl PoCore {
         self.done(&pc, Request::StudioRemove { path }, 20)
     }
 
+    /// The models a workflow lacks, and where Po finds them on Hugging Face.
+    pub fn studio_sources(&self, pc: String, workflow: String) -> Result<Vec<StudioSourceRec>, CoreError> {
+        match self.call(&pc, Request::StudioSources { workflow }, 120)? {
+            Reply::StudioSources { sources } => Ok(sources
+                .into_iter()
+                .map(|s| StudioSourceRec { file: s.file, kind: s.kind, folder: s.folder, repo: s.repo, bytes: s.bytes, error: s.error })
+                .collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Downloads them on the PC (or one `file` from the `url` the user gives); followed with
+    /// `engine_task(pc, "studio-models")`.
+    pub fn studio_fetch_models(&self, pc: String, workflow: String, file: Option<String>, url: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::StudioFetchModels { workflow, file, url }, 30)
+    }
+
     /// What a support request for an engine's version (`llama.cpp`, `strata`, `comfyui`) would send.
     pub fn support_draft(&self, pc: String, kind: String, extra: String) -> Result<SupportDraftRec, CoreError> {
         match self.call(&pc, Request::SupportDraft { kind, extra }, 60)? {

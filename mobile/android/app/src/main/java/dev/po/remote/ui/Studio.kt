@@ -1,5 +1,10 @@
 package dev.po.remote.ui
 
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.verticalScroll
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -380,6 +385,8 @@ private fun WorkflowsTab(state: AppState, pc: String, studio: StudioRec) {
         val name = (shown ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "workflow").removeSuffix(".json")
         state.studioImportWorkflow(pc, name, text)
     }
+    var fetching by remember { mutableStateOf<String?>(null) }
+    fetching?.let { name -> MissingModelsSheet(state, pc, name) { fetching = null; state.loadStudio(pc) } }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { StudioPill(stringResource(R.string.st_import), false) { open.launch(arrayOf("application/json", "text/plain", "*/*")) } }
         items(studio.workflows, key = { it.name }) { w ->
@@ -391,11 +398,92 @@ private fun WorkflowsTab(state: AppState, pc: String, studio: StudioRec) {
                     val lacking = m in w.missing
                     Text((if (lacking) "\u2717 " else "\u2713 ") + m, fontSize = 11.sp, color = if (lacking) LocalPo.current.warn else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (w.missing.isNotEmpty()) {
+                    Box(Modifier.padding(top = 8.dp)) { StudioPill(stringResource(R.string.st_find_models), false) { fetching = w.name } }
+                }
             }
         }
         item { Text(stringResource(R.string.st_workflows_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp)) }
     }
 }
+
+/**
+ * The models a workflow lacks: where Po found each (Hugging Face, exact name, checked) and its
+ * size, one button to download them all, followed as it goes; for one Po did not find, an
+ * address the user gives (Civitai...).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MissingModelsSheet(state: AppState, pc: String, workflow: String, onClose: () -> Unit) {
+    var sources by remember { mutableStateOf<List<uniffi.po_mobile.StudioSourceRec>?>(null) }
+    var task by remember { mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
+    var started by remember { mutableStateOf(false) }
+    val addresses = remember { mutableStateMapOf<String, String>() }
+    LaunchedEffect(workflow) { state.studioSources(pc, workflow) { sources = it ?: emptyList() } }
+    LaunchedEffect(started) {
+        while (started) {
+            state.engineTask(pc, "studio-models") { task = it }
+            kotlinx.coroutines.delay(800)
+            if (task?.stage == "done" || task?.stage == "failed") {
+                started = false
+                state.studioSources(pc, workflow) { sources = it ?: emptyList() }
+            }
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.st_models_of, workflow.replace('_', ' ')), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            val list = sources
+            when {
+                list == null -> {
+                    Text(stringResource(R.string.st_models_searching), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                }
+                list.isEmpty() -> Text(stringResource(R.string.st_models_all), color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
+                else -> {
+                    list.forEach { s ->
+                        CutCard(if (s.repo != null) MaterialTheme.colorScheme.outlineVariant else LocalPo.current.warn) {
+                            Text(s.file, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            if (s.repo != null) {
+                                Text(stringResource(R.string.st_models_found, s.repo!!, gb(s.bytes)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                Text(stringResource(R.string.st_models_not_found), fontSize = 12.sp, color = LocalPo.current.warn)
+                                OutlinedTextField(
+                                    addresses[s.file].orEmpty(), { addresses[s.file] = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    label = { Text(stringResource(R.string.st_models_address)) },
+                                )
+                                val url = addresses[s.file].orEmpty().trim()
+                                if (url.startsWith("http") && !started) {
+                                    Box(Modifier.padding(top = 6.dp)) {
+                                        StudioPill(stringResource(R.string.st_models_take), false) { state.studioFetchModels(pc, workflow, s.file, url) { started = true } }
+                                    }
+                                }
+                            }
+                            Text(stringResource(R.string.st_models_into, s.folder), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    val found = list.filter { it.repo != null }
+                    val t = task
+                    if (t != null && (started || t.stage == "failed")) {
+                        val fraction = if (t.totalBytes > 0u) (t.doneBytes.toDouble() / t.totalBytes.toDouble()).toFloat() else 0f
+                        Text(stringResource(R.string.st_models_progress, t.folder, gb(t.doneBytes), gb(t.totalBytes)), fontSize = 12.sp)
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        t.error?.let { Text(it, fontSize = 12.sp, color = if (t.stage == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } else if (found.isNotEmpty()) {
+                        Text(stringResource(R.string.st_models_note), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(
+                            Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primary)
+                                .clickable { state.studioFetchModels(pc, workflow, null, null) { started = true } },
+                            contentAlignment = Alignment.Center,
+                        ) { Text(stringResource(R.string.st_models_download, found.size, gb(found.sumOf { it.bytes })), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun gb(bytes: ULong): String = if (bytes >= 1_000_000_000uL) "%.1f Go".format(bytes.toDouble() / 1e9) else "${bytes / 1_000_000uL} Mo"
 
 @Composable
 private fun StudioPill(text: String, on: Boolean, onClick: () -> Unit) {

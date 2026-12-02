@@ -265,6 +265,16 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.studioImportWorkflow(pc, name, text) }) { toast = app.getString(R.string.st_imported, it); loadStudio(pc) }
     }
 
+    /** The models a workflow lacks, and where Po finds them. */
+    fun studioSources(pc: String, workflow: String, done: (List<uniffi.po_mobile.StudioSourceRec>?) -> Unit) {
+        work(null, { app.core.studioSources(pc, workflow) }, failed = { done(null) }, done = done)
+    }
+
+    /** Downloads them on the PC (or one file from an address). */
+    fun studioFetchModels(pc: String, workflow: String, file: String?, url: String?, done: () -> Unit) {
+        work(null, { app.core.studioFetchModels(pc, workflow, file, url) }) { done() }
+    }
+
     /** What a support request for an engine's version would send. */
     fun supportDraft(pc: String, kind: String, done: (uniffi.po_mobile.SupportDraftRec?) -> Unit) {
         work(null, { app.core.supportDraft(pc, kind, "") }, failed = { done(null) }, done = done)

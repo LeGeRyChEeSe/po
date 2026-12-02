@@ -29,7 +29,7 @@ fn answer(id: &str, done: Result<String, String>) -> ToolOutcome {
 
 pub struct StudioTool;
 
-const STUDIO_READS: &[&str] = &["status", "workflows", "models", "gallery", "task"];
+const STUDIO_READS: &[&str] = &["status", "workflows", "models", "gallery", "task", "missing_models"];
 
 #[async_trait::async_trait]
 impl po_tools::Tool for StudioTool {
@@ -55,11 +55,18 @@ impl po_tools::Tool for StudioTool {
              `remove_item` (`path` of a generated file); \
              `install_comfy` (installs or updates ComfyUI to the latest stable, in the background; follow it with `task`); \
              `use_comfy` (`which`: \"po\" for Po's own, or \"own\" for the user's own ComfyUI); \
-             `task` (how the ComfyUI install goes).",
+             `missing_models` (`name` of a workflow: the model files it lacks, where Po finds each on Hugging Face - exact \
+             name, checked - and its size, or why not); \
+             `fetch_models` (`name`: downloads them in the background, checked, into the folders ComfyUI reads; or `file` \
+             and `url`: that file from an address the user gives, e.g. Civitai; several GB: only when the user asked, \
+             after telling them the sizes); \
+             `task` (how the ComfyUI install and the models download go).",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "task"]},
+                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "task"]},
+                    "file": {"type": "string", "description": "fetch_models: one model file the workflow names"},
+                    "url": {"type": "string", "description": "fetch_models: where to take that file from"},
                     "name": {"type": "string", "description": "A workflow's name"},
                     "json": {"type": "string", "description": "add_workflow: the workflow itself"},
                     "path": {"type": "string", "description": "add_workflow: a workflow file; remove_item: a generated file"},
@@ -172,7 +179,22 @@ impl po_tools::Tool for StudioTool {
                 },
                 _ => Err("`which`: \"po\" or \"own\"".into()),
             },
-            "task" => Ok(crate::engine_installs::comfy_task().map(|t| pretty(&t)).unwrap_or_else(|| "no ComfyUI install running".into())),
+            "missing_models" => match (&config, text(&input, "name")) {
+                (None, _) => Err(needs_setup()),
+                (_, None) => Err("which workflow? (`name`)".into()),
+                (Some(config), Some(name)) => crate::studio_models::missing(config, name).await.map(|list| if list.is_empty() { format!("{name} has all its models") } else { pretty(&list) }),
+            },
+            "fetch_models" => match text(&input, "name") {
+                None => Err("which workflow? (`name`)".into()),
+                Some(name) => {
+                    let given = text(&input, "file").zip(text(&input, "url")).map(|(f, u)| (f.to_owned(), u.to_owned()));
+                    crate::studio_models::start_fetch(name.to_owned(), given).map(|()| "the download has started: follow it with `task`".into())
+                }
+            },
+            "task" => Ok(pretty(&json!({
+                "comfyui_install": crate::engine_installs::comfy_task(),
+                "models_download": crate::studio_models::task(),
+            }))),
             other => Err(format!("unknown action {other}")),
         };
         answer(id, done)

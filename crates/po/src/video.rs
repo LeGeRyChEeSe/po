@@ -691,6 +691,52 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             Ok(())
         }
         "run" => run(rest).await,
+        // The models a workflow lacks: where Po finds them; `fetch` downloads them; a file and
+        // an address download that one from there.
+        // (`models` shows; `fetch` downloads.)
+        "models" | "fetch" => {
+            let config = load_config().ok_or("no Studio set up (po video setup)")?;
+            let fetch = verb == "fetch";
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let Some(workflow) = words.first().map(|w| (*w).to_owned()).or_else(|| config.default_workflow.clone()) else {
+                return Err("which workflow?".into());
+            };
+            let given = (words.len() >= 3).then(|| (words[1].to_owned(), words[2].to_owned()));
+            if given.is_none() {
+                let list = crate::studio_models::missing(&config, &workflow).await?;
+                if list.is_empty() {
+                    println!("{}", po_i18n::t!("video.models_none", workflow = workflow));
+                    return Ok(());
+                }
+                for s in &list {
+                    match &s.repo {
+                        Some(repo) => println!("  {}  {} Mo  <- {repo}  -> {}", s.file, s.bytes >> 20, s.folder),
+                        None => println!("  {}  {}", s.file, s.error.clone().unwrap_or_default()),
+                    }
+                }
+                if !fetch {
+                    println!("{}", po_i18n::t!("video.models_how"));
+                    return Ok(());
+                }
+            }
+            crate::studio_models::start_fetch(workflow, given)?;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                let Some(t) = crate::studio_models::task() else { break };
+                print!("\r  {} {} / {} Mo   ", t.folder, t.done_bytes >> 20, t.total_bytes >> 20);
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                match t.stage.as_str() {
+                    "done" => {
+                        println!("
+{}", t.error.unwrap_or_else(|| po_i18n::t!("video.models_done").to_owned()));
+                        break;
+                    }
+                    "failed" => return Err(t.error.unwrap_or_default()),
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
         // ComfyUI installed by Po in its own folder (the latest stable portable build, checked).
         "install" => {
             let variant = po_local::install::comfy_variant(po_local::install::nvidia_driver());

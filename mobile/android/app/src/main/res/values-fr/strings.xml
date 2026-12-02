@@ -604,4 +604,16 @@
     <string name="sp_login">Po doit d\'abord être relié à GitHub (une seule fois) : ouvrez la page et saisissez le code %1$s.</string>
     <string name="sp_open_github">Ouvrir GitHub</string>
     <string name="sp_send_again">C\'est fait : envoyer la demande</string>
+    <string name="st_find_models">Trouver les modèles manquants</string>
+    <string name="st_models_of">Modèles de %1$s</string>
+    <string name="st_models_searching">Po cherche chaque fichier sur Hugging Face (nom exact uniquement)…</string>
+    <string name="st_models_all">Il ne manque rien.</string>
+    <string name="st_models_found">sur Hugging Face : %1$s · %2$s</string>
+    <string name="st_models_not_found">Introuvable sous ce nom sur Hugging Face. Collez son adresse de téléchargement (Civitai…) ou ajoutez-le à la main.</string>
+    <string name="st_models_address">Adresse de téléchargement</string>
+    <string name="st_models_take">Télécharger depuis cette adresse</string>
+    <string name="st_models_into">va dans %1$s</string>
+    <string name="st_models_note">Chaque fichier est vérifié avec le SHA-256 publié par Hugging Face ; un téléchargement coupé reprend où il s\'est arrêté.</string>
+    <string name="st_models_download">Télécharger %1$d fichier(s) · %2$s</string>
+    <string name="st_models_progress">%1$s · %2$s / %3$s</string>
 </resources>

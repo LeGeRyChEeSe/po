@@ -71,6 +71,85 @@ pub async fn files_of(repo: &str, file: &str) -> Result<Vec<RepoFile>, String> {
         .collect()
 }
 
+/// Downloads any address (a model page Hugging Face does not hold: Civitai...) to `target`,
+/// resumed when cut. No checksum is published there: the SHA-256 of what came is returned, for
+/// the user to compare.
+pub async fn download_url(url: &str, target: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<String, String> {
+    use futures_util::StreamExt;
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let partial = target.with_file_name(format!("{name}.partial"));
+    let mut hasher = sha2::Sha256::new();
+    let mut have = if partial.exists() { hash_existing(&partial, &mut hasher).map_err(|e| e.to_string())? } else { 0 };
+    let mut request = client().get(url);
+    if have > 0 {
+        request = request.header("Range", format!("bytes={have}-"));
+    }
+    let response = request.send().await.map_err(|e| format!("{name}: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("{name}: {} from {url}", response.status()));
+    }
+    if have > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        hasher = sha2::Sha256::new();
+        have = 0;
+    }
+    let kind = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+    if kind.starts_with("text/html") {
+        return Err(format!("{url} gives a web page, not a file: give the file's own download address"));
+    }
+    let total = have + response.content_length().unwrap_or(0);
+    let mut out = std::fs::OpenOptions::new().create(true).append(have > 0).write(true).truncate(have == 0).open(&partial).map_err(|e| e.to_string())?;
+    let mut done = have;
+    let mut stream = response.bytes_stream();
+    let mut last = std::time::Instant::now();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("{name}: {e} (it will go on from here next time)"))?;
+        hasher.update(&chunk);
+        out.write_all(&chunk).map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        if last.elapsed() > std::time::Duration::from_millis(500) {
+            progress(done, total);
+            last = std::time::Instant::now();
+        }
+    }
+    drop(out);
+    std::fs::rename(&partial, target).map_err(|e| e.to_string())?;
+    progress(done, done);
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Every file of a repository (its whole tree), with sizes and checksums when published.
+pub async fn tree(repo: &str) -> Result<Vec<RepoFile>, String> {
+    let url = format!("https://huggingface.co/api/models/{repo}/tree/main?recursive=true");
+    let response = client().get(&url).send().await.map_err(|e| format!("Hugging Face: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Hugging Face: {} for {repo}", response.status()));
+    }
+    let entries: Vec<TreeEntry> = response.json().await.map_err(|e| format!("Hugging Face: {e}"))?;
+    Ok(entries.into_iter().map(|e| RepoFile { sha256: e.lfs.map(|l| l.oid.to_lowercase()).unwrap_or_default(), path: e.path, size: e.size }).collect())
+}
+
+/// Repositories whose name matches `query`, the most downloaded first (`author` to keep one
+/// publisher's).
+pub async fn search(query: &str, author: Option<&str>, limit: usize) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct Found {
+        id: String,
+    }
+    let mut request = client().get("https://huggingface.co/api/models").query(&[("search", query), ("sort", "downloads"), ("limit", &limit.to_string())]);
+    if let Some(author) = author {
+        request = request.query(&[("author", author)]);
+    }
+    let response = request.send().await.map_err(|e| format!("Hugging Face: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Hugging Face: {}", response.status()));
+    }
+    let found: Vec<Found> = response.json().await.map_err(|e| format!("Hugging Face: {e}"))?;
+    Ok(found.into_iter().map(|f| f.id).collect())
+}
+
 /// Where models go: the first models folder the user gave llama.cpp, else Po's own.
 pub fn models_dir() -> PathBuf {
     let prefs = crate::prefs::LocalPrefs::load();
@@ -103,9 +182,15 @@ pub async fn download(
     into: &Path,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<PathBuf, String> {
+    download_into(repo, file, &into.join(repo.rsplit('/').next().unwrap_or(repo)), progress).await
+}
+
+/// Downloads every file of `repo:file` straight into `folder` (a ComfyUI models folder, where a
+/// workflow names the file alone); the path of the first. Resumed and checked as [`download`].
+pub async fn download_into(repo: &str, file: &str, folder: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<PathBuf, String> {
     use futures_util::StreamExt;
     let files = files_of(repo, file).await?;
-    let folder = into.join(repo.rsplit('/').next().unwrap_or(repo));
+    let folder = folder.to_path_buf();
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let total: u64 = files.iter().map(|f| f.size).sum();
     let mut done = 0u64;

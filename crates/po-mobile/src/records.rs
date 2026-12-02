@@ -296,6 +296,17 @@ impl From<po_wire::StudioInfo> for StudioRec {
     }
 }
 
+/// A model a workflow lacks: where it goes, where Po found it and its size (or why not).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioSourceRec {
+    pub file: String,
+    pub kind: String,
+    pub folder: String,
+    pub repo: Option<String>,
+    pub bytes: u64,
+    pub error: Option<String>,
+}
+
 /// What a support request would send.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SupportDraftRec {

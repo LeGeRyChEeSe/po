@@ -603,4 +603,16 @@
     <string name="sp_login">Po must be connected to GitHub first (once): open the page and enter the code %1$s.</string>
     <string name="sp_open_github">Open GitHub</string>
     <string name="sp_send_again">Done: send the request</string>
+    <string name="st_find_models">Find the missing models</string>
+    <string name="st_models_of">Models of %1$s</string>
+    <string name="st_models_searching">Po looks for each file on Hugging Face (exact name only)…</string>
+    <string name="st_models_all">Nothing is missing.</string>
+    <string name="st_models_found">on Hugging Face: %1$s · %2$s</string>
+    <string name="st_models_not_found">Not found on Hugging Face under this name. Paste its download address (Civitai…) or add it by hand.</string>
+    <string name="st_models_address">Download address</string>
+    <string name="st_models_take">Download from this address</string>
+    <string name="st_models_into">goes in %1$s</string>
+    <string name="st_models_note">Each file is checked against the SHA-256 Hugging Face publishes; a cut download goes on where it stopped.</string>
+    <string name="st_models_download">Download %1$d file(s) · %2$s</string>
+    <string name="st_models_progress">%1$s · %2$s / %3$s</string>
 </resources>
