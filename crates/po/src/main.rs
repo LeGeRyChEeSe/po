@@ -61,7 +61,10 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(&args)) {
+    let outcome = runtime.block_on(run(&args));
+    // A folder copied from a server: what changed since the last sending goes before Po ends.
+    crate::remote_project::flush();
+    match outcome {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("po: {err}");

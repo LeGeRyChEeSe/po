@@ -390,8 +390,14 @@ internal fun WhereLine(p: ProjectRec, full: Boolean = false) {
     val remote = p.remote
     if (remote != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val protocol = when {
+                remote.startsWith("ftps://") -> "FTPS"
+                remote.startsWith("ftp://") -> "FTP"
+                remote.startsWith("dav") -> "WebDAV"
+                else -> "SSH"
+            }
             Text(
-                "SSH", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+                protocol, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
             )
             Spacer(Modifier.width(6.dp))

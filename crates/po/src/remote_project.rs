@@ -72,8 +72,11 @@ pub fn current() -> Option<Arc<Remote>> {
 /// session opened for the phone has had those settled by the service before.
 pub async fn connect_here(interactive: bool) -> Result<(), String> {
     let Some(spec) = std::env::current_dir().ok().and_then(|d| spec_at(&d)) else { return Ok(()) };
-    if CURRENT.get().is_some() {
+    if CURRENT.get().is_some() || MIRRORED.get().is_some() {
         return Ok(());
+    }
+    if is_copied(&spec) {
+        return start_copy(&spec, interactive).await;
     }
     let remote = connect(&spec, interactive).await?;
     po_tools::shell::announce_remote_shell(remote.shell_description());
@@ -155,6 +158,113 @@ fn read_hidden(prompt: &str) -> Option<String> {
     (done && !text.is_empty()).then_some(text)
 }
 
+/// FTP, FTPS and WebDAV: no commands there, the session works on a copy (see
+/// [`po_remote::mirror`]).
+pub fn is_copied(spec: &Spec) -> bool {
+    matches!(spec.protocol, po_remote::Protocol::Ftp | po_remote::Protocol::Ftps | po_remote::Protocol::Webdav)
+}
+
+/// The server this session's folder is a copy of.
+static MIRRORED: OnceLock<Spec> = OnceLock::new();
+/// The copy, shared by its thread and the last sending when Po ends.
+static COPY: OnceLock<Arc<std::sync::Mutex<po_remote::mirror::Mirror>>> = OnceLock::new();
+
+/// Sends what changed in the copy now (Po is ending).
+pub fn flush() {
+    let (Some(copy), Ok(anchor)) = (COPY.get(), std::env::current_dir()) else { return };
+    let mut mirror = copy.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(round) = mirror.send() {
+        po_remote::mirror::log_round(&anchor, &round);
+    }
+}
+
+pub fn mirrored() -> Option<&'static Spec> {
+    MIRRORED.get()
+}
+
+/// Opens the server, fetches the copy into the anchor, then keeps sending what changes in it
+/// (every 4 s) and fetching what changes there (every minute), on a thread of its own.
+async fn start_copy(spec: &Spec, interactive: bool) -> Result<(), String> {
+    use po_i18n::t;
+    let anchor = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut secret: Option<String> = None;
+    let store = loop {
+        let (attempt, given) = (spec.clone(), secret.clone());
+        let opened = tokio::task::spawn_blocking(move || po_remote::mirror::open_store(&attempt, given.as_deref()))
+            .await
+            .map_err(|e| e.to_string())?;
+        match opened {
+            Ok(store) => break store,
+            Err(ConnectError::NeedSecret { host, refused }) if interactive => {
+                if refused {
+                    po_remote::secrets::forget(&spec.secret_key());
+                    println!("{}", t!("remote.password_refused", host = host));
+                }
+                let Some(given) = read_hidden(&t!("remote.password", host = host)) else {
+                    return Err(t!("remote.no_password").to_owned());
+                };
+                let remember = ask_yes(t!("remote.remember"));
+                po_remote::secrets::store(&spec.secret_key(), spec.user.as_deref().unwrap_or(""), &given, remember)?;
+                secret = Some(given);
+            }
+            Err(err) => return Err(t!("remote.failed", error = err.to_string()).to_owned()),
+        }
+    };
+    let root = spec.path.clone();
+    let place = anchor.clone();
+    let mirror = tokio::task::spawn_blocking(move || {
+        let mut mirror = po_remote::mirror::Mirror::new(store, &root, &place);
+        mirror.fetch().map(|round| (mirror, round))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(|(mirror, round)| {
+        po_remote::mirror::log_round(&anchor, &round);
+        mirror
+    })
+    .map_err(|e| t!("remote.failed", error = e.to_string()).to_owned())?;
+    let _ = MIRRORED.set(spec.clone());
+    let mirror = Arc::new(std::sync::Mutex::new(mirror));
+    let _ = COPY.set(mirror.clone());
+    std::thread::Builder::new()
+        .name("po-copy".into())
+        .spawn(move || {
+            let mut turns = 0u32;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                turns += 1;
+                let mut mirror = mirror.lock().unwrap_or_else(|e| e.into_inner());
+                if let Ok(round) = mirror.send() {
+                    po_remote::mirror::log_round(&anchor, &round);
+                }
+                if turns.is_multiple_of(15)
+                    && let Ok(round) = mirror.fetch()
+                {
+                    po_remote::mirror::log_round(&anchor, &round);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// What the model is told of a folder copied from a server.
+pub fn copy_environment(spec: &Spec, here: &Path) -> String {
+    format!(
+        "Environment:\n\
+         - workspace: {here} - a copy of {uri} ({protocol}). What you write in it is sent to the server within a few \
+         seconds; what changes on the server comes back within a minute. A file changed on both sides is not \
+         overwritten: the server's version appears beside it as `<name>.server`.\n\
+         - system: Windows (this PC); the server runs no commands: `bash` works on the copy, here.\n\
+         - `bash` tool: {shell}\n\
+         - commands already run at the root of the workspace: give the tools relative paths.",
+        here = here.display(),
+        uri = spec.uri(),
+        protocol = spec.protocol.name().to_uppercase(),
+        shell = po_tools::shell::detected_shell().description,
+    )
+}
+
 /// What the model is told of the machine it works on.
 pub fn environment(remote: &Remote) -> String {
     format!(
@@ -230,7 +340,7 @@ pub async fn command(argument: Option<&str>, identity: Option<&str>) -> Result<O
             if spec.protocol == po_remote::Protocol::Auto {
                 spec.protocol = po_remote::Protocol::Ssh;
             }
-            if spec.protocol != po_remote::Protocol::Ssh {
+            if spec.protocol == po_remote::Protocol::Smb {
                 return Err(t!("remote.ssh_only", protocol = spec.protocol.name()).to_owned());
             }
             if let Some(key) = identity {
@@ -334,9 +444,9 @@ pub async fn connect_for_phone(
     use po_i18n::t;
     let spec = spec_from(info)?;
     match spec.protocol {
-        po_remote::Protocol::Ssh => {}
         po_remote::Protocol::Smb => return Err(t!("remote.smb_as_share").to_owned()),
-        other => return Err(t!("remote.not_yet", protocol = other.name()).to_owned()),
+        _ if is_copied(&spec) => return connect_copy_for_phone(spec, secret, remember, add, name).await,
+        _ => {}
     }
     let access = Access { secret: secret.clone(), trust };
     let remote = match po_remote::open_project(&spec, access).await {
@@ -378,6 +488,40 @@ pub async fn connect_for_phone(
     Ok(state)
 }
 
+/// FTP, FTPS, WebDAV from the phone: logged in once to check, added as a project to copy.
+async fn connect_copy_for_phone(spec: Spec, secret: Option<String>, remember: bool, add: bool, name: Option<String>) -> Result<RemoteState, String> {
+    let (attempt, given) = (spec.clone(), secret.clone());
+    let opened = tokio::task::spawn_blocking(move || po_remote::mirror::open_store(&attempt, given.as_deref())).await.map_err(|e| e.to_string())?;
+    match opened {
+        Ok(_) => {}
+        Err(ConnectError::NeedSecret { host, refused }) => {
+            if refused && secret.is_none() {
+                po_remote::secrets::forget(&spec.secret_key());
+            }
+            return Ok(RemoteState { status: if refused { "refused" } else { "secret" }.into(), host, ..RemoteState::default() });
+        }
+        Err(err) => return Err(err.to_string()),
+    }
+    if let Some(secret) = &secret {
+        po_remote::secrets::store(&spec.secret_key(), spec.user.as_deref().unwrap_or(""), secret, remember)?;
+    }
+    let root = if spec.path.is_empty() { "/".to_owned() } else { spec.path.clone() };
+    let mut state = RemoteState {
+        status: "ok".into(),
+        host: spec.label(),
+        root: Some(root.clone()),
+        system: Some(format!("{} · {}", spec.protocol.name().to_uppercase(), spec.host)),
+        ..RemoteState::default()
+    };
+    if add {
+        let anchor = prepare(&spec)?;
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| folder_of(&root));
+        let project = crate::projects::add(&anchor.display().to_string(), Some(&name), false, false)?;
+        state.project = Some(project.path);
+    }
+    Ok(state)
+}
+
 fn folder_of(path: &str) -> String {
     path.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/").to_owned()
 }
@@ -385,6 +529,20 @@ fn folder_of(path: &str) -> String {
 /// The folders in `path` of the machine (its home without), `..` first to go up.
 pub async fn browse_for_phone(info: &RemoteSpecInfo, path: Option<&str>) -> Result<Vec<PlaceInfo>, String> {
     let spec = spec_from(info)?;
+    if is_copied(&spec) {
+        let at = path.map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned).unwrap_or_else(|| if spec.path.is_empty() { "/".into() } else { spec.path.clone() });
+        let names = tokio::task::spawn_blocking({
+            let (spec, at) = (spec.clone(), at.clone());
+            move || -> Result<Vec<String>, String> {
+                let mut store = po_remote::mirror::open_store(&spec, None).map_err(|e| e.to_string())?;
+                po_remote::mirror::folders(store.as_mut(), &at).map_err(|e| e.to_string())
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let here = format!("/{}", at.trim_matches('/'));
+        return Ok(places_of(&here, names));
+    }
     let remote = match kept(&spec) {
         Some(remote) => remote,
         None => {
@@ -395,6 +553,11 @@ pub async fn browse_for_phone(info: &RemoteSpecInfo, path: Option<&str>) -> Resu
     };
     let at = path.map(str::trim).filter(|p| !p.is_empty()).unwrap_or(&remote.root).to_owned();
     let (here, names) = po_remote::ssh::folders(remote.host.as_ref(), &at).await?;
+    Ok(places_of(&here, names))
+}
+
+/// A folder's subfolders for the phone's picker, `..` first to go up.
+fn places_of(here: &str, names: Vec<String>) -> Vec<PlaceInfo> {
     let mut places = Vec::new();
     if here != "/" {
         let parent = here.trim_end_matches('/').rsplit_once('/').map(|(p, _)| if p.is_empty() { "/" } else { p }).unwrap_or("/");
@@ -402,13 +565,14 @@ pub async fn browse_for_phone(info: &RemoteSpecInfo, path: Option<&str>) -> Resu
     }
     let base = here.trim_end_matches('/');
     places.extend(names.into_iter().map(|name| PlaceInfo { path: format!("{base}/{name}"), name, file: false }));
-    Ok(places)
+    places
 }
 
 /// How a project on another machine is shown: `atlas:/home/alex/bots`.
 pub fn shown(dir: &Path) -> Option<(String, String)> {
     let spec = spec_at(dir)?;
-    Some((format!("{}:{}", spec.label(), spec.path), folder_of(&spec.path)))
+    let shown = if is_copied(&spec) { spec.uri() } else { format!("{}:{}", spec.label(), spec.path) };
+    Some((shown, folder_of(&spec.path)))
 }
 
 #[cfg(test)]

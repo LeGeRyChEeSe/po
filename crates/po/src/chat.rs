@@ -389,6 +389,9 @@ pub fn environment(workspace: &std::path::Path) -> String {
     if let Some(remote) = crate::remote_project::current() {
         return crate::remote_project::environment(&remote);
     }
+    if let Some(spec) = crate::remote_project::mirrored() {
+        return crate::remote_project::copy_environment(spec, workspace);
+    }
     let os = match std::env::consts::OS {
         "windows" => "Windows",
         "macos" => "macOS",

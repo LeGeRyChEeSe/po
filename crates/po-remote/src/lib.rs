@@ -6,6 +6,7 @@
 //! in the Windows Credential Manager ([`secrets`]). [`probe`] tells what a machine offers.
 
 pub mod address;
+pub mod mirror;
 pub mod probe;
 pub mod secrets;
 pub mod ssh;

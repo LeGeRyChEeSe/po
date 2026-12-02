@@ -156,7 +156,7 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
         }
         when (protocol) {
             "smb" -> Text(stringResource(R.string.rm_smb_hint), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            "ftp", "ftps", "webdav" -> Text(stringResource(R.string.rm_not_yet), fontSize = 13.sp, color = LocalPo.current.warn)
+            "ftp", "ftps", "webdav" -> Text(stringResource(R.string.rm_copied), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             "sftp", "scp" -> Text(stringResource(R.string.rm_over_ssh), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(

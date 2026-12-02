@@ -59,8 +59,8 @@ fr = "{name} oublié : mot de passe et clé acceptée retirés"
 en = "{name} forgotten: password and accepted key removed"
 
 [remote.ssh_only]
-fr = "{protocol} : un dossier distant s'ouvre en SSH depuis le terminal ; un partage Windows (SMB) s'ouvre comme un dossier de ce PC"
-en = "{protocol}: a remote folder opens over SSH from the terminal; a Windows share (SMB) opens as a folder of this PC"
+fr = "{protocol} : un partage Windows s'ouvre comme un dossier de ce PC (\\\\serveur\\partage), pas avec po remote"
+en = "{protocol}: a Windows share opens as a folder of this PC (\\\\server\\share), not with po remote"
 
 [remote.connecting]
 fr = "Connexion à {host}…"

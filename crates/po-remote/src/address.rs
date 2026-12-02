@@ -49,7 +49,7 @@ impl Protocol {
         match self {
             Protocol::Auto | Protocol::Ssh => 22,
             Protocol::Ftp => 21,
-            Protocol::Ftps => 990,
+            Protocol::Ftps => 21,
             Protocol::Smb => 445,
             Protocol::Webdav => 443,
         }

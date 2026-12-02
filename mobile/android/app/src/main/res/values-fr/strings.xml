@@ -504,7 +504,7 @@
     <string name="rm_auto">Auto</string>
     <string name="rm_jump">SSH par un tunnel</string>
     <string name="rm_smb_hint">Un partage Windows s\'ouvre comme un dossier du PC : Se connecter vous y mène.</string>
-    <string name="rm_not_yet">Pas encore disponible pour un projet : utilisez SSH si la machine le propose.</string>
+    <string name="rm_copied">Aucune commande ne tourne là-bas : la session travaille sur une copie sur le PC, renvoyée au serveur en quelques secondes. Un fichier changé des deux côtés n'est jamais écrasé.</string>
     <string name="rm_over_ssh">Passe par SSH : le PC se connecte en SSH et travaille là-bas.</string>
     <string name="rm_more">Plus d\'options</string>
     <string name="rm_less">Moins d\'options</string>

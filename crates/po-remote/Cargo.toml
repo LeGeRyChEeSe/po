@@ -17,6 +17,11 @@ tracing.workspace = true
 # SSH in Rust, on the `ring` crypto Po already builds (no OpenSSL, no aws-lc). Pinned: its API
 # changes between minor versions.
 russh = { version = "=0.65.4", default-features = false, features = ["ring", "flate2", "rsa"] }
+# FTP and FTPS (TLS on ring, as the rest of Po), and WebDAV over HTTP: blocking, on the copy's own thread.
+suppaftp = { version = "13.1", features = ["rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+reqwest = { workspace = true, features = ["blocking"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Security_Credentials"] }

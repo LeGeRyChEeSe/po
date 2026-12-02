@@ -503,7 +503,7 @@
     <string name="rm_auto">Auto</string>
     <string name="rm_jump">SSH through a tunnel</string>
     <string name="rm_smb_hint">A Windows share opens as a folder of the PC: Connect takes you to it.</string>
-    <string name="rm_not_yet">Not available for a project yet: use SSH if the machine offers it.</string>
+    <string name="rm_copied">No commands run there: the session works on a copy on the PC, sent back to the server within seconds. A file changed on both sides is never overwritten.</string>
     <string name="rm_over_ssh">Goes through SSH: the PC connects over SSH and works there.</string>
     <string name="rm_more">More options</string>
     <string name="rm_less">Fewer options</string>
