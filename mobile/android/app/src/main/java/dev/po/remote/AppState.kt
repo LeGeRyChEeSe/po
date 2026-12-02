@@ -223,6 +223,19 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.engineUse(pc, kind, folder) }) { toast = it; loadEngines(pc) }
     }
 
+    /** The models Po recommends for this PC and can download (`null` while asked, empty when none). */
+    fun modelOffers(pc: String, done: (List<uniffi.po_mobile.ModelOfferRec>) -> Unit) {
+        app.io.execute {
+            val offers = runCatching { app.core.modelOffers(pc) }.getOrDefault(emptyList())
+            ui { done(offers) }
+        }
+    }
+
+    /** Po downloads a recommended model; followed with `engineTask(pc, "model")`. */
+    fun modelDownload(pc: String, id: String, quant: String?, started: () -> Unit) {
+        work(null, { app.core.modelDownload(pc, id, quant) }) { started() }
+    }
+
     fun engineRemove(pc: String, kind: String, folder: String) {
         work(null, { app.core.engineRemove(pc, kind, folder) }) { toast = it; loadEngines(pc) }
     }

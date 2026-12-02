@@ -560,6 +560,19 @@ impl PoCore {
         self.done(&pc, Request::EngineUse { kind, folder }, 20)
     }
 
+    /// The models Po recommends for this PC and can download.
+    pub fn model_offers(&self, pc: String) -> Result<Vec<ModelOfferRec>, CoreError> {
+        match self.call(&pc, Request::ModelOffers, 30)? {
+            Reply::ModelOffers { offers } => Ok(offers.into_iter().map(ModelOfferRec::from).collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Po downloads a recommended model (followed with `engine_task(pc, "model")`).
+    pub fn model_download(&self, pc: String, id: String, quant: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::ModelDownload { id, quant }, 60)
+    }
+
     /// Removes a version Po installed (never the one in use).
     pub fn engine_remove(&self, pc: String, kind: String, folder: String) -> Result<String, CoreError> {
         self.done(&pc, Request::EngineRemove { kind, folder }, 60)

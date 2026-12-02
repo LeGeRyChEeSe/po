@@ -189,6 +189,24 @@ pub struct EngineInstallRec {
     pub active: bool,
 }
 
+/// A model Po recommends for this PC and can download.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ModelOfferRec {
+    pub id: String,
+    pub name: String,
+    pub quant: String,
+    pub bytes: u64,
+    pub fit: String,
+    pub about: String,
+    pub installed: bool,
+}
+
+impl From<po_wire::ModelOfferInfo> for ModelOfferRec {
+    fn from(o: po_wire::ModelOfferInfo) -> Self {
+        Self { id: o.id, name: o.name, quant: o.quant, bytes: o.bytes, fit: o.fit, about: o.about, installed: o.installed }
+    }
+}
+
 /// An install running on the PC.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EngineTaskRec {

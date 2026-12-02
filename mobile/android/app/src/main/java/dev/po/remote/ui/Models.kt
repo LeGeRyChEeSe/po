@@ -142,6 +142,7 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (Mo
             } else {
                 LazyColumn(Modifier.heightIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(list, key = { it.id }) { m -> ModelChoiceCard(m) { onPick(m) } }
+                    item { ModelOffers(state, pc) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
             }
@@ -250,4 +251,63 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
         }
     }
     if (choosing) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = { choosing = false; state.loadModel(pc, it.id) }) { choosing = false }
+}
+
+
+/**
+ * The models Po recommends for this PC and is not holding yet: each with the quantization advised
+ * here, its size and how it would run; a touch downloads it on the PC (checked, resumable), the
+ * download followed as it goes.
+ */
+@Composable
+private fun ModelOffers(state: AppState, pc: String) {
+    var offers by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<uniffi.po_mobile.ModelOfferRec>?>(null) }
+    var task by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
+    var following by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var asking by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uniffi.po_mobile.ModelOfferRec?>(null) }
+    LaunchedEffect(pc) {
+        state.modelOffers(pc) { offers = it }
+        state.engineTask(pc, "model") { t -> task = t; following = t != null && t.stage != "done" && t.stage != "failed" }
+    }
+    LaunchedEffect(following) {
+        while (following) {
+            kotlinx.coroutines.delay(1000)
+            state.engineTask(pc, "model") { t ->
+                task = t
+                if (t == null || t.stage == "done" || t.stage == "failed") {
+                    following = false
+                    state.loadModelChoices(pc)
+                    state.modelOffers(pc) { offers = it }
+                }
+            }
+        }
+    }
+    val toFetch = offers.orEmpty().filter { !it.installed }
+    val running = task
+    if (toFetch.isEmpty() && running == null) return
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.md_to_download), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        if (running != null && (following || running.stage == "failed")) {
+            val fraction = if (running.totalBytes > 0u) (running.doneBytes.toFloat() / running.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+            Text("${running.folder} \u00B7 ${running.doneBytes / 1_048_576u} / ${running.totalBytes / 1_048_576u} Mo", fontSize = 12.sp)
+            if (running.stage != "failed") androidx.compose.material3.LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            running.error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+        }
+        if (!following) toFetch.forEach { o ->
+            CutCard(MaterialTheme.colorScheme.outlineVariant, onClick = { asking = o }) {
+                Text(o.name, fontWeight = FontWeight.SemiBold)
+                Text("${o.quant} \u00B7 ${"%.1f".format(o.bytes.toDouble() / 1e9)} Go \u00B7 ${o.fit}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (o.about.isNotBlank()) Text(o.about, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    asking?.let { o ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text(stringResource(R.string.md_download_title, o.name)) },
+            text = { Text(stringResource(R.string.md_download_text, o.quant, "%.1f".format(o.bytes.toDouble() / 1e9))) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { asking = null; state.modelDownload(pc, o.id, o.quant) { following = true } }) { Text(stringResource(R.string.md_download)) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { asking = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 }

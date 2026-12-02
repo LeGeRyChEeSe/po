@@ -1202,7 +1202,13 @@ impl Backend for Service {
                 }
             }
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
+            Request::EngineTask { kind } if kind == "model" => Reply::EngineTask { task: crate::engine_installs::model_task() },
             Request::EngineTask { .. } => Reply::EngineTask { task: crate::engine_installs::task() },
+            Request::ModelOffers => Reply::ModelOffers { offers: tokio::task::spawn_blocking(crate::engine_installs::offers).await.unwrap_or_default() },
+            Request::ModelDownload { id, quant } => match crate::engine_installs::start_download(id, quant) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineUse { folder, .. } => match crate::engine_installs::use_from_phone(folder.as_deref()) {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },

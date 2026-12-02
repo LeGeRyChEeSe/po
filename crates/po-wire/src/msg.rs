@@ -225,6 +225,24 @@ pub struct EngineInfo {
     pub installable: bool,
 }
 
+/// A model Po recommends for this PC and can download itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelOfferInfo {
+    /// The card's id (`qwen3.8-27b`) and its name.
+    pub id: String,
+    pub name: String,
+    /// The quantization advised for this PC, and its size.
+    pub quant: String,
+    pub bytes: u64,
+    /// How it would run here, in the user's words ("fully on the card").
+    pub fit: String,
+    /// One line about the model.
+    pub about: String,
+    /// Already on the PC.
+    pub installed: bool,
+}
+
 /// A version of an engine Po installed itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -386,6 +404,14 @@ pub enum Request {
     },
     /// Removes a version Po installed (never the one in use).
     EngineRemove { kind: String, folder: String },
+    /// The models Po recommends for this PC and can download ([`Reply::ModelOffers`]).
+    ModelOffers,
+    /// Po downloads a recommended model (followed with [`Request::EngineTask`], kind `model`).
+    ModelDownload {
+        id: String,
+        #[serde(default)]
+        quant: Option<String>,
+    },
     /// Loads a model in the background (the user's default one without `id`): followed in
     /// [`MachineUsage::load`].
     LoadModel {
@@ -595,6 +621,7 @@ pub enum Reply {
     Places { places: Vec<PlaceInfo> },
     RemoteProbe { probe: RemoteProbeInfo },
     EngineTask { task: Option<EngineTaskInfo> },
+    ModelOffers { offers: Vec<ModelOfferInfo> },
     Remote { state: RemoteState },
     Sessions { sessions: Vec<SessionInfo> },
     Done { text: String },

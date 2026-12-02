@@ -540,4 +540,8 @@
     <string name="en_stage_activating">Putting it in use</string>
     <string name="en_stage_done">Installed</string>
     <string name="en_stage_failed">Install failed</string>
+    <string name="md_to_download">To download (recommended for this PC)</string>
+    <string name="md_download_title">Download %1$s?</string>
+    <string name="md_download_text">The PC downloads it (%1$s, %2$s GB), checks every file and puts it in its models folder. A cut download goes on from where it stopped.</string>
+    <string name="md_download">Download</string>
 </resources>

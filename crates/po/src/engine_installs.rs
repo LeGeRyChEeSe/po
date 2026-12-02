@@ -273,3 +273,83 @@ pub async fn models_command(argument: Option<&str>) -> Result<(), String> {
         }
     }
 }
+
+/// The GGUF file names in the user's models folders (a few levels down).
+fn gguf_on_pc() -> Vec<String> {
+    fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && depth > 0 {
+                walk(&path, depth - 1, out);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf")) {
+                out.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut dirs: Vec<std::path::PathBuf> = po_local::prefs::LocalPrefs::load().llama_models_dirs().into_iter().map(Into::into).collect();
+    dirs.push(po_local::fetch::models_dir());
+    for dir in dirs {
+        walk(&dir, 3, &mut out);
+    }
+    out
+}
+
+/// The llama.cpp models Po recommends for this PC, with the quantization advised here.
+pub fn offers() -> Vec<po_wire::ModelOfferInfo> {
+    use po_local::recommend;
+    let capacity = recommend::Capacity::of(&po_local::Hardware::detect());
+    let on_pc = gguf_on_pc();
+    recommend::advise(&capacity, &on_pc, false)
+        .into_iter()
+        .filter(|a| a.card.engine == recommend::Engine::LlamaCpp && a.fit.usable())
+        .map(|a| po_wire::ModelOfferInfo {
+            id: a.card.id.into(),
+            name: a.card.name.into(),
+            quant: a.quant.name.into(),
+            bytes: a.quant.bytes,
+            fit: a.fit.label().into(),
+            about: po_i18n::text(a.card.about_key).to_owned(),
+            installed: a.chosen_installed,
+        })
+        .collect()
+}
+
+/// Starts downloading a model in the background of the service (followed as kind `model`).
+pub fn start_download(id: String, quant: Option<String>) -> Result<(), String> {
+    let (card, q) = model_to_fetch(Some(&id), quant.as_deref())?;
+    {
+        let mut task = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner());
+        if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
+            return Err(t!("installs.busy").to_owned());
+        }
+        *task = Some(po_wire::EngineTaskInfo { kind: "model".into(), folder: format!("{} {}", card.name, q.name), stage: "downloading".into(), total_bytes: q.bytes, ..Default::default() });
+    }
+    tokio::spawn(async move {
+        let outcome = download_model(Some(&id), quant.as_deref(), &|done, total| {
+            if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.done_bytes = done;
+                t.total_bytes = total;
+            }
+        })
+        .await;
+        if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            match outcome {
+                Ok(_) => t.stage = "done".into(),
+                Err(error) => {
+                    t.stage = "failed".into();
+                    t.error = Some(error);
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+static MODEL_TASK: std::sync::Mutex<Option<po_wire::EngineTaskInfo>> = std::sync::Mutex::new(None);
+
+/// Where the model download stands.
+pub fn model_task() -> Option<po_wire::EngineTaskInfo> {
+    MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
