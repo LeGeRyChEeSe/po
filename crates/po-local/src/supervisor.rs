@@ -289,7 +289,23 @@ pub fn llama_progress(tail: &[String]) -> Option<String> {
 
 /// Starts a process detached from Po's console, its output into `log`, below normal priority
 /// when asked. `kill_on_drop`: if Po disappears, the server must not stay behind holding VRAM.
+/// Variables of Po's environment a server must not inherit: llama-server reads `LLAMA_ARG_*` as
+/// its options (`LLAMA_ARG_HOST=0.0.0.0` would open it to the network, `LLAMA_ARG_PORT` move it)
+/// and `LLAMA_API_KEY` would lock Po out. What Po passes on the command line is what runs.
+pub fn foreign_variables() -> Vec<std::ffi::OsString> {
+    std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| {
+            let k = k.to_string_lossy().to_ascii_uppercase();
+            k.starts_with("LLAMA_ARG_") || k == "LLAMA_API_KEY" || k.starts_with("LLAMA_API_KEY_")
+        })
+        .collect()
+}
+
 fn spawn_logged(mut command: tokio::process::Command, log: &Path, low_priority: bool) -> Result<tokio::process::Child, SupervisorError> {
+    for key in foreign_variables() {
+        command.env_remove(key);
+    }
     let out = std::fs::File::create(log).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
     let err = out.try_clone().map_err(|e| SupervisorError::Spawn(e.to_string()))?;
     command.stdin(std::process::Stdio::null()).stdout(out).stderr(err).kill_on_drop(false);
@@ -1325,5 +1341,17 @@ mod tests {
         assert_eq!(drive_to_mnt(Path::new(r"D:\AI\models")).as_deref(), Some("/mnt/d/AI/models"));
         assert_eq!(drive_to_mnt(Path::new("C:/a b/c")).as_deref(), Some("/mnt/c/a b/c"));
         assert_eq!(drive_to_mnt(Path::new("/already/linux")), None);
+    }
+
+    #[test]
+    fn options_set_in_the_environment_never_reach_a_server() {
+        // SAFETY: a variable of this test's own name space, removed after.
+        unsafe { std::env::set_var("LLAMA_ARG_HOST", "0.0.0.0") };
+        unsafe { std::env::set_var("LLAMA_API_KEY", "x") };
+        let foreign: Vec<String> = foreign_variables().into_iter().map(|k| k.to_string_lossy().to_ascii_uppercase()).collect();
+        unsafe { std::env::remove_var("LLAMA_ARG_HOST") };
+        unsafe { std::env::remove_var("LLAMA_API_KEY") };
+        assert!(foreign.contains(&"LLAMA_ARG_HOST".to_owned()) && foreign.contains(&"LLAMA_API_KEY".to_owned()), "{foreign:?}");
+        assert!(!foreign.iter().any(|k| k == "PATH" || k == "SYSTEMROOT"));
     }
 }
