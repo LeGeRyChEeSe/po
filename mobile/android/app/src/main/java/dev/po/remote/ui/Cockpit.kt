@@ -351,6 +351,11 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
                 Tile("Po Labs", PoIcons.Flask, labsColor(), Modifier.weight(1f), dot = labs?.state?.trial?.awaitingVerdict == true) { onLabs() }
                 Tile(stringResource(R.string.cp_pc), PoIcons.Hardware, LocalPo.current.warn, Modifier.weight(1f)) { onClose(); state.openHardware(pc?.id) }
             }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tile(stringResource(R.string.st_title), PoIcons.Studio, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onClose(); state.go(Screen.Studio) }
+                Spacer(Modifier.weight(1f))
+            }
             // The conversations: a list, not tiles.
             Overline(stringResource(R.string.cp_conversations), modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
             LazyColumn(Modifier.weight(1f)) {

@@ -55,6 +55,7 @@ sealed class Screen {
     data class Project(val pc: String, val path: String, val name: String) : Screen()
     data class Conversation(val pc: String, val key: String) : Screen()
     data object Settings : Screen()
+    data object Studio : Screen()
 }
 
 /** A file sent to the PC, waiting in the input to go with the next message. */
@@ -221,6 +222,46 @@ class AppState(private val app: PoApp) : Listener {
     /** Uses a version Po installed, or the engine found on the PC again (`folder` null). */
     fun engineUse(pc: String, kind: String, folder: String?) {
         work(null, { app.core.engineUse(pc, kind, folder) }) { toast = it; loadEngines(pc) }
+    }
+
+    /** The Studio of the PC (gallery, workflows, models, ComfyUI); null until read. */
+    var studio by mutableStateOf<uniffi.po_mobile.StudioRec?>(null)
+    private val studioThumbs = android.util.LruCache<String, android.graphics.Bitmap>(80)
+
+    fun loadStudio(pc: String) {
+        app.io.execute {
+            val result = runCatching { app.core.studio(pc) }
+            ui { result.onSuccess { studio = it }.onFailure { error = describe(it) } }
+        }
+    }
+
+    fun studioThumb(pc: String, path: String, done: (android.graphics.Bitmap?) -> Unit) {
+        studioThumbs.get(path)?.let { done(it); return }
+        app.io.execute {
+            val bitmap = runCatching { app.core.studioThumb(pc, path).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
+            ui {
+                if (bitmap != null) studioThumbs.put(path, bitmap)
+                done(bitmap)
+            }
+        }
+    }
+
+    /** A generated file, put in the app's cache to be played; null when the PC cannot give it. */
+    fun studioFile(pc: String, path: String, done: (java.io.File?) -> Unit) {
+        app.io.execute {
+            val file = runCatching {
+                java.io.File(app.cacheDir, "studio-${path.hashCode().toUInt()}.${path.substringAfterLast('.')}").apply { if (!exists()) writeBytes(app.core.studioFile(pc, path)) }
+            }.getOrNull()
+            ui { done(file) }
+        }
+    }
+
+    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String) {
+        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name) }) { loadStudio(pc) }
+    }
+
+    fun studioRemove(pc: String, path: String) {
+        work(null, { app.core.studioRemove(pc, path) }) { loadStudio(pc) }
     }
 
     /** The models Po recommends for this PC and can download (`null` while asked, empty when none). */

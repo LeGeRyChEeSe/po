@@ -560,6 +560,49 @@ impl PoCore {
         self.done(&pc, Request::EngineUse { kind, folder }, 20)
     }
 
+    /// The Studio: gallery, workflows, models, ComfyUI's state.
+    pub fn studio(&self, pc: String) -> Result<StudioRec, CoreError> {
+        match self.call(&pc, Request::Studio, 30)? {
+            Reply::Studio { studio } => Ok((*studio).into()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// A small JPEG of a generated file.
+    pub fn studio_thumb(&self, pc: String, path: String) -> Result<Vec<u8>, CoreError> {
+        use base64::Engine;
+        let text = self.done(&pc, Request::StudioThumb { path }, 60)?;
+        base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| CoreError::Pc { reason: e.to_string() })
+    }
+
+    /// A generated file itself, to play it.
+    pub fn studio_file(&self, pc: String, path: String) -> Result<Vec<u8>, CoreError> {
+        use base64::Engine;
+        let text = self.done(&pc, Request::StudioFile { path }, 120)?;
+        base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| CoreError::Pc { reason: e.to_string() })
+    }
+
+    /// Generates from the Studio; the image is a file of the PC or bytes from the phone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn studio_generate(
+        &self,
+        pc: String,
+        prompt: String,
+        negative: Option<String>,
+        workflow: Option<String>,
+        image: Option<String>,
+        bytes: Option<Vec<u8>>,
+        name: Option<String>,
+    ) -> Result<String, CoreError> {
+        use base64::Engine;
+        let data = bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name }, 60)
+    }
+
+    pub fn studio_remove(&self, pc: String, path: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::StudioRemove { path }, 20)
+    }
+
     /// The models Po recommends for this PC and can download.
     pub fn model_offers(&self, pc: String) -> Result<Vec<ModelOfferRec>, CoreError> {
         match self.call(&pc, Request::ModelOffers, 30)? {

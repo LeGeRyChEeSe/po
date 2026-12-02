@@ -189,6 +189,86 @@ pub struct EngineInstallRec {
     pub active: bool,
 }
 
+/// The Studio (see [`po_wire::StudioInfo`]).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioRec {
+    pub set_up: bool,
+    pub comfy_dir: String,
+    pub comfy_ready: bool,
+    pub comfy_running: bool,
+    pub gpu: Option<String>,
+    pub output_dir: String,
+    pub workflows: Vec<StudioWorkflowRec>,
+    pub models: Vec<StudioModelGroupRec>,
+    pub gallery: Vec<StudioItemRec>,
+    pub nodes: Vec<String>,
+    pub job: Option<StudioJobRec>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioWorkflowRec {
+    pub name: String,
+    pub kind: String,
+    pub needs_image: bool,
+    pub default: bool,
+    pub models: Vec<String>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioModelGroupRec {
+    pub kind: String,
+    pub files: Vec<String>,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioItemRec {
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+    pub bytes: u64,
+    pub modified: u64,
+    pub prompt: Option<String>,
+    pub workflow: Option<String>,
+    pub seconds: Option<f32>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioJobRec {
+    pub id: String,
+    pub step: String,
+    pub video: Option<String>,
+    pub error: Option<String>,
+    pub done: bool,
+}
+
+impl From<po_wire::StudioInfo> for StudioRec {
+    fn from(s: po_wire::StudioInfo) -> Self {
+        Self {
+            set_up: s.set_up,
+            comfy_dir: s.comfy_dir,
+            comfy_ready: s.comfy_ready,
+            comfy_running: s.comfy_running,
+            gpu: s.gpu,
+            output_dir: s.output_dir,
+            workflows: s
+                .workflows
+                .into_iter()
+                .map(|w| StudioWorkflowRec { name: w.name, kind: w.kind, needs_image: w.needs_image, default: w.default, models: w.models, missing: w.missing })
+                .collect(),
+            models: s.models.into_iter().map(|g| StudioModelGroupRec { kind: g.kind, files: g.files, bytes: g.bytes }).collect(),
+            gallery: s
+                .gallery
+                .into_iter()
+                .map(|i| StudioItemRec { path: i.path, name: i.name, kind: i.kind, bytes: i.bytes, modified: i.modified, prompt: i.prompt, workflow: i.workflow, seconds: i.seconds })
+                .collect(),
+            nodes: s.nodes,
+            job: s.job.map(|j| StudioJobRec { id: j.id, step: j.step, video: j.video, error: j.error, done: j.done }),
+        }
+    }
+}
+
 /// A model Po recommends for this PC and can download.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ModelOfferRec {
