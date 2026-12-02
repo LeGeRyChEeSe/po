@@ -141,7 +141,8 @@ fun ProjectsScreen(state: AppState) {
             pcs.forEach { state.refreshProjects(it.id) }
         }
     }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Ground {
+    Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
@@ -201,6 +202,7 @@ fun ProjectsScreen(state: AppState) {
                 }
             }
         }
+    }
     }
     adding?.let { pc -> AddProjectSheet(state, pc) { adding = null } }
     editing?.let { (pc, p) -> EditProjectSheet(state, pc, p) { editing = null } }

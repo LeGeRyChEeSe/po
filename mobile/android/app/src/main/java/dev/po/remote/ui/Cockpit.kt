@@ -95,7 +95,8 @@ fun CockpitScreen(state: AppState) {
     val labs = state.labsOverview
     val labsVerdict = labs?.state?.trial?.awaitingVerdict == true
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Ground {
+    Box(Modifier.fillMaxSize()) {
         DotSky()
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // The top row: the menu (a tap, or a finger dragged to the right on this row).
@@ -201,6 +202,7 @@ fun CockpitScreen(state: AppState) {
             Text(stringResource(R.string.cp_new), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
         }
         SideMenu(state, menu, onClose = { menu = false }, onLabs = { menu = false; labsOpen = true })
+    }
     }
     val overview = state.labsOverview
     if (labsOpen && overview != null) LabsSheet(state, overview.state, { labsOpen = false }, overview)
@@ -313,13 +315,13 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
     }
     AnimatedVisibility(open, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
         val pc = state.pcs.firstOrNull { it.reachable }
-        Column(
+        Surface(
             Modifier.fillMaxHeight().fillMaxWidth(0.86f)
-                .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .pointerInput(Unit) { detectHorizontalDragGestures { _, dx -> if (dx < -18) onClose() } }
-                .statusBarsPadding().navigationBarsPadding().padding(16.dp),
+                .pointerInput(Unit) { detectHorizontalDragGestures { _, dx -> if (dx < -18) onClose() } },
+            shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+            color = MaterialTheme.colorScheme.surface,
         ) {
+        Column(Modifier.statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Mascot(30.dp)
                 Spacer(Modifier.width(10.dp))
@@ -370,6 +372,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
                 Text(stringResource(R.string.settings), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 Text(state.account.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
     }
 }
