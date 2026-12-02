@@ -16,6 +16,7 @@ mod catalog;
 mod config;
 mod engine_installs;
 mod engines_ops;
+mod video;
 mod engines_survey;
 mod engines_ui;
 mod friction;
@@ -167,6 +168,8 @@ async fn run(args: &[String]) -> Result<(), String> {
         Some("service") => service::command(extra.as_deref()).await,
         // The engines Po installs itself: list, install (checked or latest stable), use, back, remove.
         Some("engines" | "moteurs") => crate::engine_installs::command(extra.as_deref()).await,
+        // Video generation through ComfyUI: setup, list, run (a job the video tool starts).
+        Some("video" | "vidéo") => crate::video::command(extra.as_deref()).await,
         // A recommended model, downloaded and checked: `po models download [model] [quant]`.
         Some("models" | "modeles" | "modèles") => crate::engine_installs::models_command(extra.as_deref()).await,
         // A folder of another machine: its anchor here, and a session opened in it.

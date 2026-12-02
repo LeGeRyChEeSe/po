@@ -1,0 +1,17 @@
+# Video generation through ComfyUI.
+
+[video.setup_written]
+fr = "Réglages de la génération vidéo écrits : {path}"
+en = "Video generation set up: {path}"
+
+[video.no_setup]
+fr = "La génération vidéo n'est pas réglée sur ce PC : po video setup [dossier des workflows]"
+en = "Video generation is not set up on this PC: po video setup [workflows folder]"
+
+[video.needs_image]
+fr = " (à partir d'une image)"
+en = " (from an image)"
+
+[video.kept]
+fr = "génération vidéo ({workflow}) gardée pour la fin du tour"
+en = "video generation ({workflow}) kept for the end of the turn"

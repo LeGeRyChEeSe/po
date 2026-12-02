@@ -1,0 +1,617 @@
+//! Video generation, native to Po, through ComfyUI on this PC.
+//!
+//! The model asks with the `video` tool (the user always confirms it). Nothing runs during the
+//! model's turn: the generation is a job of its own, started once the turn is over, that
+//! survives the session. It pauses the local engine (`po hold`), waits until the card is truly
+//! free, starts ComfyUI, sends the workflow with the prompt and the image, waits for the video,
+//! frees ComfyUI's memory and stops it, then starts the model that ran again (`po release`).
+//! The session is told when it is over, with the video's path, and shows it.
+//!
+//! The setup (`%APPDATA%\po\video.toml`): where ComfyUI is, the Python that runs it, its output
+//! folder, the workflows, and the card it uses.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct VideoConfig {
+    /// ComfyUI's folder (the one holding `main.py`).
+    pub comfy_dir: String,
+    /// The Python that runs it (its virtual environment's).
+    pub python: String,
+    /// Where it writes the videos.
+    pub output_dir: String,
+    /// The workflows (ComfyUI JSON, as saved from its interface or as API).
+    pub workflows_dir: String,
+    /// The one used when none is named.
+    pub default_workflow: Option<String>,
+    /// `CUDA_VISIBLE_DEVICES` for ComfyUI.
+    pub cuda_device: Option<String>,
+    /// Part of the card's name ComfyUI uses (`4070`): it must be free before a generation.
+    pub gpu: Option<String>,
+    /// More arguments for `main.py`.
+    pub extra_args: Vec<String>,
+    pub port: Option<u16>,
+    /// A generation longer than this is given up (seconds).
+    pub timeout_secs: Option<u64>,
+    /// The card counts as free under this much used memory (MiB).
+    pub max_used_mib: Option<u64>,
+}
+
+impl VideoConfig {
+    fn port(&self) -> u16 {
+        self.port.unwrap_or(8188)
+    }
+
+    fn base(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port())
+    }
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("po").join("video.toml"))
+}
+
+pub fn load_config() -> Option<VideoConfig> {
+    toml::from_str(&std::fs::read_to_string(config_path()?).ok()?).ok()
+}
+
+/// The workflows of the setup: their names, and whether each needs an image (image to video).
+pub fn workflows(config: &VideoConfig) -> Vec<(String, bool)> {
+    let Ok(entries) = std::fs::read_dir(&config.workflows_dir) else { return Vec::new() };
+    let mut out: Vec<(String, bool)> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
+        .filter_map(|e| {
+            let text = std::fs::read_to_string(e.path()).ok()?;
+            let workflow: Value = serde_json::from_str(&text).ok()?;
+            Some((e.path().file_stem()?.to_string_lossy().into_owned(), needs_image(&workflow)))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A workflow that loads an image is an image-to-video one.
+pub fn needs_image(workflow: &Value) -> bool {
+    nodes(workflow).iter().any(|(_, kind, _)| kind == "LoadImage")
+}
+
+/// `(id, class, node)` of every node, whatever the format (interface or API).
+fn nodes(workflow: &Value) -> Vec<(String, String, Value)> {
+    match workflow.get("nodes").and_then(Value::as_array) {
+        Some(list) => list
+            .iter()
+            .filter_map(|n| Some((n.get("id")?.to_string(), n.get("type")?.as_str()?.to_owned(), n.clone())))
+            .collect(),
+        None => workflow
+            .as_object()
+            .map(|o| o.iter().filter_map(|(id, n)| Some((id.clone(), n.get("class_type")?.as_str()?.to_owned(), n.clone()))).collect())
+            .unwrap_or_default(),
+    }
+}
+
+/// The names of a node's widgets, in order, for the interface format (its values carry no names).
+fn widget_names(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "LoadImage" => &["image"],
+        "UnetLoaderGGUF" => &["unet_name"],
+        "UNETLoader" => &["unet_name", "weight_dtype"],
+        "CLIPLoader" => &["clip_name", "type"],
+        "CLIPLoaderGGUF" => &["clip_name", "type"],
+        "VAELoader" => &["vae_name"],
+        "CLIPTextEncode" => &["text"],
+        "WanImageToVideo" => &["width", "height", "length", "batch_size"],
+        "EmptyHunyuanLatentVideo" => &["width", "height", "length", "batch_size"],
+        "CreateVideo" => &["fps"],
+        "SaveVideo" => &["filename_prefix", "format", "codec"],
+        "VAEDecode" => &[],
+        "ModelSamplingSD3" => &["shift"],
+        "LoraLoaderModelOnly" => &["lora_name", "strength_model"],
+        // `control_after_generate` (index 2) is the interface's, not a value of the node.
+        "KSamplerAdvanced" => &["add_noise", "noise_seed", "", "steps", "cfg", "sampler_name", "scheduler", "start_at_step", "end_at_step", "return_with_leftover_noise"],
+        "KSampler" => &["seed", "", "steps", "cfg", "sampler_name", "scheduler", "denoise"],
+        _ => return None,
+    })
+}
+
+/// The workflow as ComfyUI's API takes it, with the prompt, the negative one, the image, the
+/// output prefix and a new seed put in.
+pub fn api_prompt(workflow: &Value, prompt: &str, negative: Option<&str>, image: Option<&str>, prefix: &str, seed: u64) -> Result<Value, String> {
+    let mut api = serde_json::Map::new();
+    // Which text node feeds a `positive` input, which a `negative` one.
+    let mut positive_nodes = Vec::new();
+    let mut negative_nodes = Vec::new();
+    if let Some(list) = workflow.get("nodes").and_then(Value::as_array) {
+        let links: std::collections::HashMap<i64, (i64, i64)> = workflow
+            .get("links")
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .filter_map(|x| {
+                        // [id, origin, origin_slot, target, target_slot, type] or an object.
+                        match x {
+                            Value::Array(a) => Some((a.first()?.as_i64()?, (a.get(1)?.as_i64()?, a.get(2)?.as_i64()?))),
+                            Value::Object(o) => Some((o.get("id")?.as_i64()?, (o.get("origin_id")?.as_i64()?, o.get("origin_slot")?.as_i64()?))),
+                            _ => None,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for node in list {
+            let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+            if matches!(kind, "Note" | "MarkdownNote" | "Reroute") {
+                continue;
+            }
+            let id = node.get("id").map(Value::to_string).ok_or("a node without id")?;
+            let names = widget_names(kind).ok_or_else(|| format!("the workflow uses a node Po does not know yet: {kind}"))?;
+            let mut inputs = serde_json::Map::new();
+            for input in node.get("inputs").and_then(Value::as_array).into_iter().flatten() {
+                let Some(link) = input.get("link").and_then(Value::as_i64) else { continue };
+                let Some((origin, slot)) = links.get(&link) else { continue };
+                let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+                inputs.insert(name.to_owned(), json!([origin.to_string(), slot]));
+                if name == "positive" {
+                    positive_nodes.push(origin.to_string());
+                } else if name == "negative" {
+                    negative_nodes.push(origin.to_string());
+                }
+            }
+            let values = node.get("widgets_values").and_then(Value::as_array).cloned().unwrap_or_default();
+            for (name, value) in names.iter().zip(values) {
+                if !name.is_empty() {
+                    inputs.insert((*name).to_owned(), value);
+                }
+            }
+            api.insert(id, json!({"class_type": kind, "inputs": inputs}));
+        }
+    } else {
+        api = workflow.as_object().cloned().ok_or("not a ComfyUI workflow")?;
+        for (id, node) in &api {
+            for (name, value) in node.get("inputs").and_then(Value::as_object).into_iter().flatten() {
+                if let Some(origin) = value.as_array().and_then(|a| a.first()).and_then(Value::as_str) {
+                    if name == "positive" {
+                        positive_nodes.push(origin.to_owned());
+                    } else if name == "negative" {
+                        negative_nodes.push(origin.to_owned());
+                    }
+                }
+            }
+            let _ = id;
+        }
+    }
+    // What the user gives goes in.
+    let mut first_sampler = true;
+    for (id, node) in api.iter_mut() {
+        let kind = node.get("class_type").and_then(Value::as_str).unwrap_or("").to_owned();
+        let inputs = node.get_mut("inputs").and_then(Value::as_object_mut).ok_or("a node without inputs")?;
+        match kind.as_str() {
+            "CLIPTextEncode" if positive_nodes.contains(id) => {
+                inputs.insert("text".into(), json!(prompt));
+            }
+            "CLIPTextEncode" if negative_nodes.contains(id) => {
+                if let Some(negative) = negative {
+                    inputs.insert("text".into(), json!(negative));
+                }
+            }
+            "LoadImage" => match image {
+                Some(image) => {
+                    inputs.insert("image".into(), json!(image));
+                }
+                None => return Err("this workflow starts from an image: none was given".into()),
+            },
+            "SaveVideo" | "SaveAnimatedWEBP" | "VHS_VideoCombine" => {
+                inputs.insert("filename_prefix".into(), json!(prefix));
+            }
+            "KSamplerAdvanced" if first_sampler && inputs.get("add_noise").and_then(Value::as_str) == Some("enable") => {
+                inputs.insert("noise_seed".into(), json!(seed));
+                first_sampler = false;
+            }
+            "KSampler" => {
+                inputs.insert("seed".into(), json!(seed));
+            }
+            _ => {}
+        }
+    }
+    if positive_nodes.is_empty() {
+        return Err("the workflow has no text node feeding a `positive` input: the prompt has nowhere to go".into());
+    }
+    Ok(Value::Object(api))
+}
+
+/// What a generation is asked for: written by the tool, read by `po video run`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Spec {
+    pub prompt: String,
+    pub negative: Option<String>,
+    /// The image to start from (absolute path), for an image-to-video workflow.
+    pub image: Option<String>,
+    pub workflow: String,
+}
+
+fn say(line: impl AsRef<str>) {
+    println!("{}", line.as_ref());
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build().unwrap_or_default()
+}
+
+async fn comfy_up(config: &VideoConfig) -> bool {
+    client().get(format!("{}/system_stats", config.base())).timeout(std::time::Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success())
+}
+
+/// The memory used on the card ComfyUI takes (MiB), by `nvidia-smi`.
+fn card_used_mib(config: &VideoConfig) -> Option<u64> {
+    let mut command = std::process::Command::new("nvidia-smi");
+    command.args(["--query-gpu=name,memory.used", "--format=csv,noheader,nounits"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let text = String::from_utf8_lossy(&command.output().ok()?.stdout).into_owned();
+    let wanted = config.gpu.as_deref().unwrap_or("").to_lowercase();
+    text.lines()
+        .filter_map(|l| l.rsplit_once(',').map(|(name, used)| (name.trim().to_lowercase(), used.trim().parse::<u64>().ok())))
+        .filter(|(name, _)| wanted.is_empty() || name.contains(&wanted))
+        .filter_map(|(_, used)| used)
+        .max()
+}
+
+/// The generation itself (`po video run <spec>`): every step said as it goes; the engine is
+/// started again whatever happens.
+pub async fn run(spec_path: &str) -> Result<(), String> {
+    let config = load_config().ok_or("no video setup (po video setup)")?;
+    let spec: Spec = serde_json::from_str(&std::fs::read_to_string(spec_path).map_err(|e| format!("{spec_path}: {e}"))?).map_err(|e| e.to_string())?;
+    // The engine pauses: the card is ComfyUI's for the time of the generation.
+    say("1/6 pausing the local engine (po hold)");
+    let held = crate::background::hold(Some("video generation (ComfyUI)")).await;
+    if let Err(why) = &held {
+        say(format!("   the engine could not pause: {why}"));
+    }
+    let outcome = generate(&config, &spec).await;
+    say("6/6 starting the model again (po release)");
+    if held.is_ok() {
+        let _ = crate::background::release(None).await;
+    }
+    match outcome {
+        Ok(path) => {
+            say(format!("VIDEO: {}", path.display()));
+            Ok(())
+        }
+        Err(why) => Err(format!("video generation failed: {why}")),
+    }
+}
+
+async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> {
+    // Out of memory is avoided before it can happen: the card must be free, nothing else loaded.
+    say("2/6 waiting for the card to be free");
+    let limit = config.max_used_mib.unwrap_or(1500);
+    let started = std::time::Instant::now();
+    loop {
+        match card_used_mib(config) {
+            Some(used) if used <= limit => break,
+            Some(used) if started.elapsed() > std::time::Duration::from_secs(120) => {
+                return Err(format!("the card still has {used} MiB in use after 2 minutes: another model is loaded there - nothing was generated"));
+            }
+            None if started.elapsed() > std::time::Duration::from_secs(5) => break,
+            _ => tokio::time::sleep(std::time::Duration::from_secs(3)).await,
+        }
+    }
+    let loaded: Vec<String> = crate::running::loaded().await.into_iter().map(|m| format!("{} ({}, port {})", m.label, m.engine, m.port)).collect();
+    if !loaded.is_empty() {
+        return Err(format!("a model is still loaded ({}): nothing was generated", loaded.join(", ")));
+    }
+    say("3/6 starting ComfyUI");
+    let mut ours = None;
+    if !comfy_up(config).await {
+        ours = Some(start_comfy(config)?);
+        let started = std::time::Instant::now();
+        while !comfy_up(config).await {
+            if started.elapsed() > std::time::Duration::from_secs(300) {
+                stop_comfy(ours.take());
+                return Err("ComfyUI did not answer within 5 minutes (see %APPDATA%\\po\\video\\comfy.log)".into());
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    }
+    let result = submit_and_wait(config, spec).await;
+    say("5/6 freeing ComfyUI's memory");
+    let _ = client().post(format!("{}/free", config.base())).json(&json!({"unload_models": true, "free_memory": true})).send().await;
+    stop_comfy(ours);
+    result
+}
+
+fn start_comfy(config: &VideoConfig) -> Result<std::process::Child, String> {
+    let log_dir = dirs::config_dir().ok_or("no data folder")?.join("po").join("video");
+    std::fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+    let log = std::fs::File::create(log_dir.join("comfy.log")).map_err(|e| e.to_string())?;
+    let mut command = std::process::Command::new(&config.python);
+    command
+        .current_dir(&config.comfy_dir)
+        .arg("main.py")
+        .args(["--listen", "127.0.0.1", "--port", &config.port().to_string(), "--output-directory", &config.output_dir])
+        .args(&config.extra_args)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+        .stderr(log);
+    if let Some(device) = &config.cuda_device {
+        command.env("CUDA_VISIBLE_DEVICES", device);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.spawn().map_err(|e| format!("{}: {e}", config.python))
+}
+
+/// Stops the ComfyUI Po started (and what it started), never another one.
+fn stop_comfy(child: Option<std::process::Child>) {
+    let Some(mut child) = child else { return };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &child.id().to_string()]).creation_flags(0x0800_0000).output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> {
+    let file = Path::new(&config.workflows_dir).join(format!("{}.json", spec.workflow));
+    let workflow: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?).map_err(|e| e.to_string())?;
+    // The image goes into ComfyUI's input folder, which `LoadImage` reads.
+    let image = match &spec.image {
+        Some(source) => {
+            let name = format!("po_{}", Path::new(source).file_name().map_or("image.png".into(), |n| n.to_string_lossy().into_owned()));
+            let input = Path::new(&config.comfy_dir).join("input");
+            std::fs::create_dir_all(&input).map_err(|e| e.to_string())?;
+            std::fs::copy(source, input.join(&name)).map_err(|e| format!("{source}: {e}"))?;
+            Some(name)
+        }
+        None => None,
+    };
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64 % 1_000_000_000_000);
+    let prefix = format!("po/{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let prompt = api_prompt(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed)?;
+    say(format!("4/6 generating ({})", spec.workflow));
+    let answer: Value = client()
+        .post(format!("{}/prompt", config.base()))
+        .json(&json!({"prompt": prompt}))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let id = answer.get("prompt_id").and_then(Value::as_str).ok_or_else(|| format!("ComfyUI refused the workflow: {}", answer.to_string().chars().take(600).collect::<String>()))?.to_owned();
+    let started = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(config.timeout_secs.unwrap_or(1800));
+    loop {
+        if started.elapsed() > limit {
+            let _ = client().post(format!("{}/interrupt", config.base())).send().await;
+            return Err(format!("no video after {} s: given up", limit.as_secs()));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let Ok(response) = client().get(format!("{}/history/{id}", config.base())).send().await else { continue };
+        let Ok(history) = response.json::<Value>().await else { continue };
+        let Some(entry) = history.get(&id) else { continue };
+        let status = entry.pointer("/status/status_str").and_then(Value::as_str).unwrap_or("");
+        if status == "error" {
+            return Err(format!("ComfyUI: {}", entry.pointer("/status/messages").map(|m| m.to_string()).unwrap_or_default().chars().take(800).collect::<String>()));
+        }
+        let outputs = entry.get("outputs").and_then(Value::as_object);
+        for files in outputs.into_iter().flat_map(|o| o.values()) {
+            for key in ["videos", "gifs", "images"] {
+                for file in files.get(key).and_then(Value::as_array).into_iter().flatten() {
+                    let name = file.get("filename").and_then(Value::as_str).unwrap_or("");
+                    let lower = name.to_lowercase();
+                    if [".mp4", ".webm", ".mov", ".gif", ".webp"].iter().any(|x| lower.ends_with(x)) {
+                        let sub = file.get("subfolder").and_then(Value::as_str).unwrap_or("");
+                        return Ok(Path::new(&config.output_dir).join(sub).join(name));
+                    }
+                }
+            }
+        }
+        if entry.pointer("/status/completed").and_then(Value::as_bool) == Some(true) {
+            return Err("ComfyUI finished without a video in its outputs".into());
+        }
+    }
+}
+
+/// `po video setup [workflows folder]`: finds ComfyUI on this PC and writes the setup.
+pub fn setup(workflows: Option<&str>) -> Result<String, String> {
+    let home = dirs::home_dir().ok_or("no home folder")?;
+    let mut found = None;
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for base in [home.join("ComfyUI-Installs"), home.join("ComfyUI"), PathBuf::from("C:\\ComfyUI")] {
+        let Ok(entries) = std::fs::read_dir(&base) else { continue };
+        for entry in entries.flatten().map(|e| e.path()).chain(std::iter::once(base.clone())) {
+            for dir in [entry.join("ComfyUI"), entry.clone()] {
+                if dir.join("main.py").is_file() && !candidates.contains(&dir) {
+                    candidates.push(dir.clone());
+                    found.get_or_insert(dir);
+                }
+            }
+        }
+    }
+    let _ = found;
+    let python_of = |dir: &Path| [dir.join(".venv").join("Scripts").join("python.exe"), dir.join("venv").join("Scripts").join("python.exe")].into_iter().find(|p| p.is_file());
+    // The install that has its Python (a bare copy of ComfyUI cannot run).
+    let (comfy, python) = candidates
+        .iter()
+        .find_map(|dir| python_of(dir).map(|p| (dir.clone(), p)))
+        .ok_or("no ComfyUI with its Python was found (set comfy_dir and python in video.toml)")?;
+    let mut extra_args = vec!["--reserve-vram".to_owned(), "1.5".to_owned()];
+    if let Some(shared) = dirs::config_dir().map(|d| d.join("Comfy Desktop").join("shared_model_paths.yaml")).filter(|p| p.is_file()) {
+        extra_args.push("--extra-model-paths-config".into());
+        extra_args.push(shared.display().to_string());
+    }
+    let workflows_dir = workflows.map(PathBuf::from).unwrap_or_else(|| dirs::config_dir().unwrap_or_default().join("po").join("workflows"));
+    std::fs::create_dir_all(&workflows_dir).map_err(|e| e.to_string())?;
+    let config = VideoConfig {
+        comfy_dir: comfy.display().to_string(),
+        python: python.display().to_string(),
+        output_dir: home.join("Videos").join("comfyui").display().to_string(),
+        workflows_dir: workflows_dir.display().to_string(),
+        extra_args,
+        ..VideoConfig::default()
+    };
+    let path = config_path().ok_or("no data folder")?;
+    std::fs::write(&path, toml::to_string_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
+/// `po video …`: `setup [workflows folder]`, `list`, `run <spec>`.
+pub async fn command(argument: Option<&str>) -> Result<(), String> {
+    let argument = argument.unwrap_or("").trim();
+    let (verb, rest) = argument.split_once(' ').map_or((argument, ""), |(v, r)| (v, r.trim()));
+    match verb {
+        "setup" => {
+            let path = setup((!rest.is_empty()).then_some(rest))?;
+            println!("{}", po_i18n::t!("video.setup_written", path = path));
+            Ok(())
+        }
+        "run" => run(rest).await,
+        _ => {
+            let Some(config) = load_config() else {
+                println!("{}", po_i18n::t!("video.no_setup"));
+                return Ok(());
+            };
+            for (name, image) in workflows(&config) {
+                println!("  {name}{}", if image { po_i18n::t!("video.needs_image") } else { "" });
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---- The tool the model calls ----
+
+pub struct VideoTool;
+
+#[async_trait::async_trait]
+impl po_tools::Tool for VideoTool {
+    fn name(&self) -> &str {
+        "video"
+    }
+
+    fn spec(&self) -> po_core::ToolSpec {
+        let list = load_config().map(|c| workflows(&c)).unwrap_or_default();
+        let names: Vec<String> = list.iter().map(|(n, image)| if *image { format!("{n} (from an image)") } else { n.clone() }).collect();
+        po_core::ToolSpec::new(
+            "video",
+            format!(
+                "Generates a video on this PC with ComfyUI. The user confirms each generation. It runs once your turn is over, \
+                 as a job of its own: the local engine (you) pauses during it, so say what you have to say, then end your \
+                 turn (`done`) without another call; you are told when the video is ready, with its path - read it to show it. \
+                 A workflow \"from an image\" needs `image`: the one the user attached, else ask them for one first. Workflows: {}.",
+                if names.is_empty() { "none set up (po video setup)".to_owned() } else { names.join(", ") }
+            ),
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "What the video shows, in English, concrete (subject, motion, camera, light)"},
+                    "negative": {"type": "string", "description": "What to avoid (optional)"},
+                    "image": {"type": "string", "description": "The image to start from (a path), for a workflow from an image"},
+                    "workflow": {"type": "string", "description": "Which workflow (the default one otherwise)"}
+                },
+                "required": ["prompt"]
+            }),
+        )
+    }
+
+    fn permission(&self, _input: &Value) -> po_core::tool::Permission {
+        // A generation takes the card for minutes and pauses the engine: always the user's call.
+        po_core::tool::Permission::Ask
+    }
+
+    async fn run(&self, id: &str, input: Value, ctx: &po_tools::ToolContext) -> po_core::ToolOutcome {
+        use po_core::ToolOutcome;
+        let Some(config) = load_config() else {
+            return ToolOutcome::error(id, "no video setup on this PC: the user runs `po video setup` first");
+        };
+        let Some(prompt) = input.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
+            return ToolOutcome::error(id, "`prompt` is missing: what should the video show?");
+        };
+        let list = workflows(&config);
+        let wanted = input.get("workflow").and_then(Value::as_str).map(str::to_owned).or_else(|| config.default_workflow.clone()).or_else(|| list.first().map(|w| w.0.clone()));
+        let Some((workflow, from_image)) = wanted.as_ref().and_then(|w| list.iter().find(|(n, _)| n == w || n.to_lowercase().contains(&w.to_lowercase())).cloned()) else {
+            return ToolOutcome::error(id, format!("no such workflow: {} - there are: {}", wanted.unwrap_or_default(), list.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(", ")));
+        };
+        let image = match input.get("image").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
+            Some(path) => match ctx.workspace.resolve_for_read(path) {
+                Ok(resolved) if resolved.is_file() => Some(resolved.display().to_string()),
+                _ => return ToolOutcome::error(id, format!("{path}: no such image")),
+            },
+            None => None,
+        };
+        if from_image && image.is_none() {
+            return ToolOutcome::error(id, format!("{workflow} starts from an image: ask the user for one (they can attach it), then call again with `image`"));
+        }
+        let spec = Spec { prompt: prompt.to_owned(), negative: input.get("negative").and_then(Value::as_str).map(str::to_owned), image, workflow: workflow.clone() };
+        let Some(dir) = dirs::config_dir().map(|d| d.join("po").join("video")) else { return ToolOutcome::error(id, "no data folder") };
+        let _ = std::fs::create_dir_all(&dir);
+        let spec_path = dir.join(format!("{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+        if let Err(e) = std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).unwrap_or_default()) {
+            return ToolOutcome::error(id, e.to_string());
+        }
+        let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
+        let command = format!("\"{po}\" video run \"{}\"", spec_path.display());
+        let label = format!("video: {}", prompt.chars().take(50).collect::<String>());
+        if !po_tools::jobs::defer(&command, ctx.workspace.root(), &label) {
+            return ToolOutcome::ok(id, "This generation is already kept: it starts when your turn is over. End your turn now (`done`).");
+        }
+        ToolOutcome::ok(
+            id,
+            format!(
+                "Kept: the generation ({workflow}) starts as soon as your turn is over, in the background; the local engine pauses \
+                 meanwhile. Say now what you have to say, then end your turn (`done`) without another call. You are told when \
+                 it is over: the job's last line is `VIDEO: <path>` - read that path to show the video."
+            ),
+        )
+        .with_display(po_i18n::t!("video.kept", workflow = workflow))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A workflow as ComfyUI's interface saves it: the prompt, the image, the prefix and the seed
+    /// go where they belong, the negative text stays, and every value keeps its name.
+    #[test]
+    fn an_interface_workflow_becomes_an_api_prompt_with_the_users_text_and_image() {
+        let workflow = json!({
+            "nodes": [
+                {"id": 1, "type": "LoadImage", "widgets_values": ["old.png", "image"], "inputs": []},
+                {"id": 6, "type": "CLIPTextEncode", "widgets_values": ["old positive"], "inputs": [{"name": "clip", "link": 1}]},
+                {"id": 7, "type": "CLIPTextEncode", "widgets_values": ["blurry"], "inputs": [{"name": "clip", "link": 2}]},
+                {"id": 4, "type": "CLIPLoader", "widgets_values": ["umt5.safetensors", "wan"], "inputs": []},
+                {"id": 8, "type": "WanImageToVideo", "widgets_values": [640, 640, 81, 1], "inputs": [{"name": "positive", "link": 3}, {"name": "negative", "link": 4}, {"name": "start_image", "link": 6}]},
+                {"id": 9, "type": "KSamplerAdvanced", "widgets_values": ["enable", 42, "randomize", 4, 1, "euler", "simple", 0, 2, "enable"], "inputs": []},
+                {"id": 13, "type": "SaveVideo", "widgets_values": ["video/old", "auto", "auto"], "inputs": []},
+                {"id": 20, "type": "Note", "widgets_values": ["just a note"]}
+            ],
+            "links": [[1, 4, 0, 6, 0, "CLIP"], [2, 4, 0, 7, 0, "CLIP"], [3, 6, 0, 8, 0, "CONDITIONING"], [4, 7, 0, 8, 1, "CONDITIONING"], [6, 1, 0, 8, 2, "IMAGE"]]
+        });
+        assert!(needs_image(&workflow));
+        let api = api_prompt(&workflow, "a cat walking", None, Some("po_cat.png"), "po/x", 7).unwrap();
+        assert_eq!(api["6"]["inputs"]["text"], "a cat walking");
+        assert_eq!(api["7"]["inputs"]["text"], "blurry");
+        assert_eq!(api["1"]["inputs"]["image"], "po_cat.png");
+        assert_eq!(api["13"]["inputs"]["filename_prefix"], "po/x");
+        assert_eq!(api["9"]["inputs"]["noise_seed"], 7);
+        assert_eq!(api["9"]["inputs"]["steps"], 4, "control_after_generate is skipped, the values keep their names");
+        assert_eq!(api["8"]["inputs"]["positive"], json!(["6", 0]));
+        assert!(api.get("20").is_none(), "notes are not nodes");
+        assert!(api_prompt(&workflow, "x", None, None, "p", 1).unwrap_err().contains("image"));
+    }
+}

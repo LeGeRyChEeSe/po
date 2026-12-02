@@ -749,6 +749,10 @@ pub async fn run(
             .collect();
     }
     stopwatch.lap("MCP");
+    // Video generation through ComfyUI, once set up on this PC (`po video setup`).
+    if crate::video::load_config().is_some() {
+        registry.register(Arc::new(crate::video::VideoTool));
+    }
     extras.skills = po_tools::skills::discover(&workspace_dir);
     if !extras.skills.is_empty() {
         registry.register(Arc::new(po_tools::skills::SkillTool::new(extras.skills.clone())));
