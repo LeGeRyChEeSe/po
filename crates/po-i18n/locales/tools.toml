@@ -8,6 +8,10 @@ en = "read {path} ({n} lines)"
 fr = "{kind} {path}"
 en = "{kind} {path}"
 
+[tools.read.video_sheet]
+fr = "vidéo {path} (planche de 12 images)"
+en = "video {path} (sheet of 12 frames)"
+
 [tools.media.image]
 fr = "image"
 en = "image"

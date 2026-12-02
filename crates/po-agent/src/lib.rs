@@ -3707,9 +3707,10 @@ impl Agent {
             if let Some(diff) = &outcome.diff {
                 sink(AgentEvent::ToolDiff { diff: diff.clone() });
             }
-            // An image the model looked at (a screenshot, a diagram): the user sees it too.
+            // An image the model looked at (a screenshot, a diagram), or a video (watched, or seen
+            // through a sheet of its frames): the user sees it too.
             if let Some(path) = read
-                && outcome.attachments.iter().any(|b| matches!(b, ContentBlock::Image { media_type, .. } if media_type.starts_with("image/")))
+                && outcome.attachments.iter().any(|b| matches!(b, ContentBlock::Image { media_type, .. } if media_type.starts_with("image/") || media_type.starts_with("video/")))
             {
                 sink(AgentEvent::Image { path: self.ctx.workspace.root().join(path).display().to_string() });
             }

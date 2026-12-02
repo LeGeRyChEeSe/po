@@ -1455,6 +1455,7 @@ private fun ImageRow(state: AppState, path: String) {
     val name = path.substringAfterLast('/').substringAfterLast('\\').replace(STAMP, "")
     val static = shown as? android.graphics.Bitmap
     val animated = shown as? android.graphics.drawable.AnimatedImageDrawable
+    (shown as? java.io.File)?.let { VideoRow(it, name); return }
     if (static == null && animated == null) {
         AttachedChip(name)
         return
@@ -1487,6 +1488,28 @@ private fun ImageRow(state: AppState, path: String) {
     if (full) when {
         static != null -> ImageViewer(static, name) { full = false }
         animated != null -> ImageViewer(animated, name) { full = false }
+    }
+}
+
+/** A video of the conversation: it plays in the thread, looping and silent; a touch pauses it or plays it again. */
+@Composable
+private fun VideoRow(file: java.io.File, name: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { context ->
+                android.widget.VideoView(context).apply {
+                    setVideoPath(file.absolutePath)
+                    setOnPreparedListener { player ->
+                        player.isLooping = true
+                        player.setVolume(0f, 0f)
+                        start()
+                    }
+                    setOnClickListener { if (isPlaying) pause() else start() }
+                }
+            },
+            modifier = Modifier.widthIn(max = 300.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(12.dp)),
+        )
+        Text(name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

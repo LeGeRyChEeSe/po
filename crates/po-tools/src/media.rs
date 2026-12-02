@@ -87,9 +87,88 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// What a video is, as `ffprobe` tells it: `12.4 s, 1280x720, h264, 24 fps`. `None` without
+/// ffprobe or for a file it cannot read.
+pub fn describe_video(path: &std::path::Path) -> Option<String> {
+    let mut command = std::process::Command::new("ffprobe");
+    command.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name,r_frame_rate:format=duration", "-of", "default=noprint_wrappers=1"]).arg(path);
+    no_window(&mut command);
+    let output = command.output().ok().filter(|o| o.status.success())?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{key}="))).map(str::trim).filter(|v| !v.is_empty() && *v != "N/A");
+    let mut parts = Vec::new();
+    if let Some(duration) = field("duration").and_then(|d| d.parse::<f64>().ok()) {
+        parts.push(format!("{duration:.1} s"));
+    }
+    if let (Some(w), Some(h)) = (field("width"), field("height")) {
+        parts.push(format!("{w}x{h}"));
+    }
+    if let Some(codec) = field("codec_name") {
+        parts.push(codec.to_owned());
+    }
+    if let Some((n, d)) = field("r_frame_rate").and_then(|r| r.split_once('/')).and_then(|(n, d)| Some((n.parse::<f64>().ok()?, d.parse::<f64>().ok()?)))
+        && d > 0.0
+    {
+        parts.push(format!("{:.0} fps", n / d));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// A sheet of 12 frames taken evenly through a video (4 by 3, 320 pixels wide each), as JPEG:
+/// what a model that cannot watch video can still look at. `None` without ffmpeg.
+pub fn contact_sheet(path: &std::path::Path) -> Option<Vec<u8>> {
+    let duration = describe_seconds(path).unwrap_or(10.0).max(0.5);
+    // One frame every twelfth of the video.
+    let rate = 12.0 / duration;
+    let out = std::env::temp_dir().join(format!("po-sheet-{}-{}.jpg", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+    let mut command = std::process::Command::new("ffmpeg");
+    command
+        .args(["-v", "error", "-y", "-i"])
+        .arg(path)
+        .args(["-vf", &format!("fps={rate:.4},scale=320:-2,tile=4x3"), "-frames:v", "1", "-q:v", "4"])
+        .arg(&out);
+    no_window(&mut command);
+    let ok = command.output().ok().is_some_and(|o| o.status.success());
+    let bytes = if ok { std::fs::read(&out).ok() } else { None };
+    let _ = std::fs::remove_file(&out);
+    bytes
+}
+
+fn describe_seconds(path: &std::path::Path) -> Option<f64> {
+    let mut command = std::process::Command::new("ffprobe");
+    command.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"]).arg(path);
+    no_window(&mut command);
+    let output = command.output().ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+fn no_window(_command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _command.creation_flags(0x0800_0000);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real video made by ffmpeg: described, and its sheet of frames is a JPEG.
+    #[test]
+    fn a_video_is_described_and_shown_as_a_sheet_of_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let mut make = std::process::Command::new("ffmpeg");
+        make.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=24", "-pix_fmt", "yuv420p"]).arg(&video);
+        if !make.output().is_ok_and(|o| o.status.success()) {
+            return; // no ffmpeg on this machine
+        }
+        let about = describe_video(&video).unwrap();
+        assert!(about.starts_with("3.0 s, 320x240") && about.contains("24 fps"), "{about}");
+        let sheet = contact_sheet(&video).unwrap();
+        assert_eq!(&sheet[..2], &[0xFF, 0xD8], "a JPEG");
+    }
 
     #[test]
     fn media_is_recognized_by_extension() {

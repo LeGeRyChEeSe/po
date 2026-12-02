@@ -975,13 +975,23 @@ class AppState(private val app: PoApp) : Listener {
         images.get(path)?.let { done(it); return }
         val (pc, key) = open ?: return done(null)
         app.io.execute {
-            val shown = runCatching { decodeImage(app.core.image(pc, key, path), path.endsWith(".gif")) }.getOrNull()
+            val shown = runCatching {
+                val bytes = app.core.image(pc, key, path)
+                if (isVideo(path)) {
+                    // A video is played from a file of the app's cache, kept while the app runs.
+                    java.io.File(app.cacheDir, "video-${path.hashCode().toUInt()}.${path.substringAfterLast('.')}").apply { writeBytes(bytes) }
+                } else {
+                    decodeImage(bytes, path.endsWith(".gif"))
+                }
+            }.getOrNull()
             ui {
                 if (shown != null) images.put(path, shown)
                 done(shown)
             }
         }
     }
+
+    private fun isVideo(path: String) = path.substringAfterLast('.').lowercase() in setOf("mp4", "m4v", "webm", "mov")
 
     private fun decodeImage(bytes: ByteArray, gif: Boolean): Any? {
         // API 28 (Android 9): a GIF is read frame by frame, so it plays instead of looking frozen.

@@ -1015,7 +1015,7 @@ impl Service {
         let is_image = Path::new(path)
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp"));
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "mp4" | "m4v" | "webm" | "mov"));
         if !is_image {
             return Err(t!("service.image_refused").to_owned());
         }

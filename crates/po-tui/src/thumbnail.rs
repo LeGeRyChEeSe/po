@@ -104,6 +104,10 @@ fn decode(path: &Path, max_cols: u32) -> Option<Preview> {
     if std::fs::metadata(path).ok()?.len() > 40 * 1024 * 1024 {
         return None;
     }
+    // A video plays as an animated thumbnail: its first seconds made into a small GIF by ffmpeg.
+    if is_video(path) {
+        return video_preview(path, max_cols);
+    }
     let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     // An animated GIF is decoded frame by frame: a still file keeps its single thumbnail.
     if matches!(reader.format(), Some(image::ImageFormat::Gif))
@@ -113,6 +117,27 @@ fn decode(path: &Path, max_cols: u32) -> Option<Preview> {
     }
     let image = reader.decode().ok()?.into_rgb8();
     Some(Preview { still: from_rgb(&image, max_cols)?, animation: None })
+}
+
+fn is_video(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "mp4" | "m4v" | "webm" | "mov" | "mkv" | "avi"))
+}
+
+/// The first six seconds of a video, eight frames a second, as the frames of a GIF; `None`
+/// without ffmpeg.
+fn video_preview(path: &Path, max_cols: u32) -> Option<Preview> {
+    let gif = std::env::temp_dir().join(format!("po-preview-{}-{}.gif", std::process::id(), path.to_string_lossy().bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)))));
+    let mut command = std::process::Command::new("ffmpeg");
+    command.args(["-v", "error", "-y", "-t", "6", "-i"]).arg(path).args(["-vf", "fps=8,scale=240:-2:flags=lanczos"]).arg(&gif);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let made = command.output().ok().is_some_and(|o| o.status.success());
+    let preview = if made { decode_gif(&gif, max_cols) } else { None };
+    let _ = std::fs::remove_file(&gif);
+    preview
 }
 
 fn decode_gif(path: &Path, max_cols: u32) -> Option<Preview> {
@@ -252,6 +277,24 @@ mod tests {
         assert_eq!((p.cols, p.rows), (40, 10));
         assert_eq!(p.cells[0].0, [255, 0, 0], "left is red");
         assert_eq!(p.cells[39].0, [0, 0, 255], "right is blue");
+    }
+
+    /// A real video made by ffmpeg plays in the terminal as an animated thumbnail.
+    #[test]
+    fn a_video_plays_as_an_animated_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", "-pix_fmt", "yuv420p"])
+            .arg(&video)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !made {
+            return;
+        }
+        let path = video.to_string_lossy();
+        assert!(is_animated(&path, 40), "frames to play");
+        assert!(pixels(&path, 40).is_some());
     }
 
     #[test]

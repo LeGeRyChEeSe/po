@@ -117,6 +117,26 @@ async fn read_media(
     mime: &str,
     ctx: &ToolContext,
 ) -> ToolOutcome {
+    // A video the model cannot watch: what it is, and a sheet of frames when it can see images,
+    // rather than a refusal (on this PC: ffmpeg is here, not on a remote machine).
+    if kind == crate::media::Kind::Video && !ctx.media.accepts(kind) && ctx.workspace.remote().is_none() {
+        let (owned, video) = (resolved.to_path_buf(), resolved.to_path_buf());
+        let about = tokio::task::spawn_blocking(move || crate::media::describe_video(&owned)).await.ok().flatten();
+        if let Some(about) = about {
+            if ctx.media.image
+                && let Some(sheet) = tokio::task::spawn_blocking(move || crate::media::contact_sheet(&video)).await.ok().flatten()
+            {
+                return ToolOutcome::ok(
+                    id,
+                    format!("video {path} ({about}). This model cannot watch video: a sheet of 12 frames taken evenly through it (left to right, top to bottom) is attached instead."),
+                )
+                .with_display(po_i18n::t!("tools.read.video_sheet", path = path))
+                .with_attachment(po_core::ContentBlock::Image { media_type: "image/jpeg".into(), data: crate::media::base64(&sheet) });
+            }
+            return ToolOutcome::ok(id, format!("video {path} ({about}). This model can read neither video nor images: only this description is available."))
+                .with_display(po_i18n::t!("tools.read.media", kind = kind_name(kind), path = path));
+        }
+    }
     if !ctx.media.accepts(kind) {
         return ToolOutcome::error(
             id,
@@ -523,6 +543,28 @@ mod tests {
         write_file(&ctx, "clip.mp4", "ABC").await;
         let video = ReadTool.run("r", json!({"path": "clip.mp4"}), &ctx).await;
         assert!(video.is_error && video.content.contains("video"), "no video for a model that can only see");
+    }
+
+    /// A real video for a model that sees images only: a sheet of its frames comes instead.
+    #[tokio::test]
+    async fn a_video_comes_as_a_sheet_of_frames_to_a_model_that_only_sees() {
+        let (dir, mut ctx) = context();
+        let video = dir.path().join("clip.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", "-pix_fmt", "yuv420p"])
+            .arg(&video)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !made {
+            return;
+        }
+        ctx.media.image = true;
+        let read = ReadTool.run("r", json!({"path": "clip.mp4"}), &ctx).await;
+        assert!(!read.is_error && read.content.contains("sheet of 12 frames"), "{}", read.content);
+        assert!(matches!(&read.attachments[..], [po_core::ContentBlock::Image { media_type, .. }] if media_type == "image/jpeg"));
+        ctx.media.image = false;
+        let blind = ReadTool.run("r", json!({"path": "clip.mp4"}), &ctx).await;
+        assert!(!blind.is_error && blind.content.contains("2.0 s, 160x120") && blind.attachments.is_empty(), "{}", blind.content);
     }
 
     #[tokio::test]
