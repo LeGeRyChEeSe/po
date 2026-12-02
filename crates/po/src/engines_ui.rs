@@ -316,6 +316,7 @@ fn llama_origin(origin: llama::Origin) -> &'static str {
         llama::Origin::Usual => t!("engines.origin.usual"),
         llama::Origin::NextToModels => t!("engines.origin.next_to_models"),
         llama::Origin::Wsl => t!("engines.origin.wsl"),
+        llama::Origin::Po => t!("engines.origin.po"),
     }
 }
 

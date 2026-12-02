@@ -37,11 +37,15 @@ pub struct EnginePrefs {
     /// Folders of models added for this engine.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models_dirs: Vec<String>,
+    /// `po`: the version Po installed is used, before any other found; nothing: found as usual
+    /// (Po's own version only when no other is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl EnginePrefs {
     pub fn is_empty(&self) -> bool {
-        self.search_dir.is_none() && self.more_search_dirs.is_empty() && self.executable.is_none() && self.models_dirs.is_empty()
+        self.search_dir.is_none() && self.more_search_dirs.is_empty() && self.executable.is_none() && self.models_dirs.is_empty() && self.source.is_none()
     }
 
     /// Every folder the engine is searched in first, in the order given.

@@ -542,6 +542,29 @@ impl PoCore {
         }
     }
 
+    /// Po installs an engine itself (the version it checked, or the latest stable one).
+    pub fn engine_install(&self, pc: String, kind: String, latest: bool) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineInstall { kind, latest }, 60)
+    }
+
+    /// Where the install of an engine stands (`None`: none ran since the PC started).
+    pub fn engine_task(&self, pc: String, kind: String) -> Result<Option<EngineTaskRec>, CoreError> {
+        match self.call(&pc, Request::EngineTask { kind }, 15)? {
+            Reply::EngineTask { task } => Ok(task.map(EngineTaskRec::from)),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Uses a version Po installed, or the engine found on the PC again (`folder` none).
+    pub fn engine_use(&self, pc: String, kind: String, folder: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineUse { kind, folder }, 20)
+    }
+
+    /// Removes a version Po installed (never the one in use).
+    pub fn engine_remove(&self, pc: String, kind: String, folder: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineRemove { kind, folder }, 60)
+    }
+
     /// The folders in `path` on the PC, or where to start.
     pub fn browse(&self, pc: String, path: Option<String>, images: bool) -> Result<Vec<PlaceRec>, CoreError> {
         match self.call(&pc, Request::Browse { path, images }, 20)? {

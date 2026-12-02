@@ -205,6 +205,28 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
+    /** Po installs an engine itself (the checked version, or the latest stable with `latest`); followed by [engineTask]. */
+    fun engineInstall(pc: String, kind: String, latest: Boolean, started: () -> Unit) {
+        work(null, { app.core.engineInstall(pc, kind, latest) }) { started() }
+    }
+
+    /** Where the PC's install stands (`null`: none, or the PC did not answer). */
+    fun engineTask(pc: String, kind: String, done: (uniffi.po_mobile.EngineTaskRec?) -> Unit) {
+        app.io.execute {
+            val task = runCatching { app.core.engineTask(pc, kind) }.getOrNull()
+            ui { done(task) }
+        }
+    }
+
+    /** Uses a version Po installed, or the engine found on the PC again (`folder` null). */
+    fun engineUse(pc: String, kind: String, folder: String?) {
+        work(null, { app.core.engineUse(pc, kind, folder) }) { toast = it; loadEngines(pc) }
+    }
+
+    fun engineRemove(pc: String, kind: String, folder: String) {
+        work(null, { app.core.engineRemove(pc, kind, folder) }) { toast = it; loadEngines(pc) }
+    }
+
     fun refreshUsage(targetPc: String? = null) {
         val pc = targetPc ?: hardwarePc ?: open?.first ?: pcs.firstOrNull { it.reachable }?.id ?: return
         app.io.execute {

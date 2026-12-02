@@ -22,6 +22,8 @@ pub enum Origin {
     Usual,
     NextToModels,
     Wsl,
+    /// Installed by Po, in its own folder.
+    Po,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +39,10 @@ pub struct Choice {
     pub search_dir: Option<PathBuf>,
     /// More folders, searched after `search_dir`.
     pub more_dirs: Vec<PathBuf>,
+    /// The server of the version Po installed and uses.
+    pub managed: Option<PathBuf>,
+    /// The user chose Po's version: it comes before any other found.
+    pub prefer_managed: bool,
 }
 
 impl Choice {
@@ -46,6 +52,8 @@ impl Choice {
             executable: prefs.llama_executable().map(PathBuf::from),
             search_dir: engine.search_dir.clone().map(PathBuf::from),
             more_dirs: engine.more_search_dirs.iter().map(PathBuf::from).collect(),
+            managed: crate::install::active_server(crate::install::LLAMA),
+            prefer_managed: engine.source.as_deref() == Some("po"),
         }
     }
 }
@@ -173,6 +181,12 @@ pub fn detect(choice: &Choice, env: &Env) -> Detection {
         detection.located = found(path.clone(), Origin::EnvVar);
         return detection;
     }
+    if choice.prefer_managed
+        && let Some(path) = choice.managed.as_ref().filter(|p| p.is_file())
+    {
+        detection.located = found(path.clone(), Origin::Po);
+        return detection;
+    }
     if let Some(path) = &choice.executable {
         if path.is_file() {
             detection.located = found(path.clone(), Origin::UserPath);
@@ -217,6 +231,11 @@ pub fn detect(choice: &Choice, env: &Env) -> Detection {
             detection.located = found(path, origin);
             return detection;
         }
+    }
+    // Po's own version when nothing else is installed (a PC Po set up from nothing).
+    if let Some(path) = choice.managed.as_ref().filter(|p| p.is_file()) {
+        detection.located = found(path.clone(), Origin::Po);
+        return detection;
     }
     if env.wsl
         && let Some(path) = crate::supervisor::find_binary_in_wsl()

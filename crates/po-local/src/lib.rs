@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod gguf;
 pub mod hardware;
 pub mod hold;
+pub mod install;
 pub mod kvstore;
 pub mod llama;
 pub mod placement;

@@ -504,7 +504,7 @@
     <string name="rm_auto">Auto</string>
     <string name="rm_jump">SSH par un tunnel</string>
     <string name="rm_smb_hint">Un partage Windows s\'ouvre comme un dossier du PC : Se connecter vous y mène.</string>
-    <string name="rm_copied">Aucune commande ne tourne là-bas : la session travaille sur une copie sur le PC, renvoyée au serveur en quelques secondes. Un fichier changé des deux côtés n'est jamais écrasé.</string>
+    <string name="rm_copied">Aucune commande ne tourne là-bas : la session travaille sur une copie sur le PC, renvoyée au serveur en quelques secondes. Un fichier changé des deux côtés n\'est jamais écrasé.</string>
     <string name="rm_over_ssh">Passe par SSH : le PC se connecte en SSH et travaille là-bas.</string>
     <string name="rm_more">Plus d\'options</string>
     <string name="rm_less">Moins d\'options</string>
@@ -524,4 +524,21 @@
     <string name="rm_nothing_found">rien ne répond</string>
     <string name="rm_through">par %1$s</string>
     <string name="rm_add_here">Ajouter ce dossier</string>
+    <string name="en_po_title">Installé par Po (dans son propre dossier)</string>
+    <string name="en_po_size">%1$d Mo</string>
+    <string name="en_po_use">Utiliser</string>
+    <string name="en_po_remove">Supprimer</string>
+    <string name="en_po_used">Po utilise sa propre version, avant celle installée sur le PC.</string>
+    <string name="en_po_outside">Reprendre celle du PC</string>
+    <string name="en_po_not_used">Po utilise celle trouvée sur le PC ; sa propre version est prête.</string>
+    <string name="en_po_use_po">Utiliser la version de Po</string>
+    <string name="en_po_install">Installer la version vérifiée avec Po (%1$s)</string>
+    <string name="en_po_install_latest">Installer la dernière stable (%1$s, pas encore vérifiée avec Po)</string>
+    <string name="en_stage_downloading">Téléchargement</string>
+    <string name="en_stage_verifying">Vérification des sommes de contrôle</string>
+    <string name="en_stage_extracting">Décompression</string>
+    <string name="en_stage_testing">Essai du moteur</string>
+    <string name="en_stage_activating">Mise en service</string>
+    <string name="en_stage_done">Installé</string>
+    <string name="en_stage_failed">Échec de l\'installation</string>
 </resources>

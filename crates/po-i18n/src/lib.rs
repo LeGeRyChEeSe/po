@@ -47,6 +47,7 @@ const CATALOGS: &[(&str, &str)] = &[
     ("roles", include_str!("../locales/roles.toml")),
     ("friction", include_str!("../locales/friction.toml")),
     ("remote", include_str!("../locales/remote.toml")),
+    ("installs", include_str!("../locales/installs.toml")),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

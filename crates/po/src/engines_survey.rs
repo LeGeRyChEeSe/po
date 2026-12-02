@@ -35,7 +35,8 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
     if let Some(scanned) = &ours {
         // llama.cpp: its binary, and every GGUF file Po found (it can run any of them).
         let (ports, live) = serving("llama.cpp");
-        if scanned.llama.located.is_some() || !ports.is_empty() {
+        // Shown on Windows even when absent: Po can install it.
+        if scanned.llama.located.is_some() || !ports.is_empty() || cfg!(windows) {
             engines.push(EngineInfo {
                 kind: "llama.cpp".into(),
                 name: "llama.cpp".into(),
@@ -45,6 +46,19 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 loaded: live,
                 models: scanned.gguf.clone(),
                 recommended: true,
+                installs: po_local::install::installs(po_local::install::LLAMA)
+                    .into_iter()
+                    .map(|i| po_wire::EngineInstallInfo {
+                        folder: i.folder,
+                        release: i.receipt.release,
+                        build: i.receipt.build,
+                        backend: i.receipt.backend,
+                        bytes: i.bytes,
+                        active: i.active,
+                    })
+                    .collect(),
+                uses_po: matches!(scanned.llama.located.as_ref().map(|l| l.origin), Some(po_local::llama::Origin::Po)),
+                installable: cfg!(windows),
                 ..Default::default()
             });
         }
@@ -110,6 +124,8 @@ pub struct Certified {
     /// What the installed engine reports for it.
     pub matches: String,
     pub repo: String,
+    /// The SHA-256 of its files the maintainer checked, by file name.
+    pub sha256: Vec<(String, String)>,
 }
 
 pub fn certified_release(key: &str) -> Option<Certified> {
@@ -119,6 +135,11 @@ pub fn certified_release(key: &str) -> Option<Certified> {
         release: entry.get("release")?.as_str()?.to_owned(),
         matches: entry.get("match")?.as_str()?.to_owned(),
         repo: entry.get("repo")?.as_str()?.to_owned(),
+        sha256: entry
+            .get("sha256")
+            .and_then(|t| t.as_table())
+            .map(|t| t.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
+            .unwrap_or_default(),
     })
 }
 

@@ -170,6 +170,40 @@ pub struct EngineRec {
     pub latest: Option<String>,
     /// The models the engine itself recommends.
     pub suggested: Vec<String>,
+    /// The versions Po installed itself, the one in use first.
+    pub installs: Vec<EngineInstallRec>,
+    /// Po's own version is used before any other found.
+    pub uses_po: bool,
+    /// Po can install this engine itself.
+    pub installable: bool,
+}
+
+/// A version of an engine Po installed itself.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EngineInstallRec {
+    pub folder: String,
+    pub release: String,
+    pub build: String,
+    pub backend: String,
+    pub bytes: u64,
+    pub active: bool,
+}
+
+/// An install running on the PC.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EngineTaskRec {
+    pub kind: String,
+    pub folder: String,
+    pub stage: String,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub error: Option<String>,
+}
+
+impl From<po_wire::EngineTaskInfo> for EngineTaskRec {
+    fn from(t: po_wire::EngineTaskInfo) -> Self {
+        Self { kind: t.kind, folder: t.folder, stage: t.stage, done_bytes: t.done_bytes, total_bytes: t.total_bytes, error: t.error }
+    }
 }
 
 impl From<po_wire::EngineInfo> for EngineRec {
@@ -187,6 +221,13 @@ impl From<po_wire::EngineInfo> for EngineRec {
             certified_ok: e.certified_ok,
             latest: e.latest,
             suggested: e.suggested,
+            installs: e
+                .installs
+                .into_iter()
+                .map(|i| EngineInstallRec { folder: i.folder, release: i.release, build: i.build, backend: i.backend, bytes: i.bytes, active: i.active })
+                .collect(),
+            uses_po: e.uses_po,
+            installable: e.installable,
         }
     }
 }

@@ -1,0 +1,79 @@
+# The engines Po installs itself: `po engines …` and the phone's Engines screen.
+
+[installs.none]
+fr = "Aucun moteur installé par Po pour le moment."
+en = "No engine installed by Po yet."
+
+[installs.used_po]
+fr = "Po utilise sa version (●) avant toute autre installée sur ce PC."
+en = "Po uses its own version (●) before any other installed on this PC."
+
+[installs.used_outside]
+fr = "Po utilise le llama.cpp qu'il trouve sur ce PC ; sa propre version seulement s'il n'y en a pas d'autre."
+en = "Po uses the llama.cpp it finds on this PC; its own version only when there is no other."
+
+[installs.usage]
+fr = """  po engines                     les versions de llama.cpp installées par Po
+  po engines install [latest]    installe la version vérifiée avec Po (ou la dernière stable)
+  po engines use <version>       utilise une version installée
+  po engines back                revient à la version utilisée avant
+  po engines remove <version>    supprime une version (pas celle utilisée)
+  po engines outside             revient au llama.cpp trouvé sur ce PC"""
+en = """  po engines                     the llama.cpp versions Po installed
+  po engines install [latest]    installs the version checked with Po (or the latest stable)
+  po engines use <version>       uses an installed version
+  po engines back                goes back to the version used before
+  po engines remove <version>    removes a version (not the one in use)
+  po engines outside             goes back to the llama.cpp found on this PC"""
+
+[installs.planned]
+fr = "Installation de {folder} ({size} Mo à télécharger, sommes de contrôle vérifiées)…"
+en = "Installing {folder} ({size} MB to download, checksums verified)…"
+
+[installs.busy]
+fr = "Une installation est déjà en cours."
+en = "An install is already running."
+
+[installs.not_this]
+fr = "Po n'installe pas encore ce moteur lui-même."
+en = "Po does not install this engine itself yet."
+
+[installs.already]
+fr = "{folder} est déjà installé : rien à télécharger."
+en = "{folder} is already installed: nothing to download."
+
+[installs.installed]
+fr = "{folder} installé et utilisé par Po : {path}"
+en = "{folder} installed and used by Po: {path}"
+
+[installs.now_used]
+fr = "Po utilise maintenant {folder}."
+en = "Po now uses {folder}."
+
+[installs.removed]
+fr = "{folder} supprimé."
+en = "{folder} removed."
+
+[installs.stage.downloading]
+fr = "téléchargement"
+en = "downloading"
+
+[installs.stage.verifying]
+fr = "vérification des sommes de contrôle"
+en = "verifying checksums"
+
+[installs.stage.extracting]
+fr = "décompression"
+en = "unpacking"
+
+[installs.stage.testing]
+fr = "essai du moteur (version, cartes vues)"
+en = "trying the engine (version, cards seen)"
+
+[installs.stage.activating]
+fr = "mise en service"
+en = "putting it in use"
+
+[installs.stage.done]
+fr = "terminé"
+en = "done"

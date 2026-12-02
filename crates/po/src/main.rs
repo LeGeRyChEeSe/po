@@ -14,6 +14,7 @@ mod chat;
 mod commands;
 mod catalog;
 mod config;
+mod engine_installs;
 mod engines_ops;
 mod engines_survey;
 mod engines_ui;
@@ -164,6 +165,8 @@ async fn run(args: &[String]) -> Result<(), String> {
             chat::run(&mut terminal, budget, assume_yes, prompt, resume, headless).await
         }
         Some("service") => service::command(extra.as_deref()).await,
+        // The engines Po installs itself: list, install (checked or latest stable), use, back, remove.
+        Some("engines" | "moteurs") => crate::engine_installs::command(extra.as_deref()).await,
         // A folder of another machine: its anchor here, and a session opened in it.
         Some("remote" | "distant") => match crate::remote_project::command(extra.as_deref(), identity.as_deref()).await? {
             Some(anchor) => {

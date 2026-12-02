@@ -72,6 +72,10 @@ en = "running, started by Po (port {port}, {model})"
 fr = "en marche, lancé hors de Po ({what})"
 en = "running, started outside Po ({what})"
 
+[engines.origin.po]
+fr = "installé par Po (version vérifiée)"
+en = "installed by Po (checked version)"
+
 [engines.origin.user_path]
 fr = "chemin que vous avez indiqué"
 en = "the path you set"

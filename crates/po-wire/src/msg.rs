@@ -217,6 +217,39 @@ pub struct EngineInfo {
     /// The models the engine itself recommends (Strata's README): "Qwen3.8-Flash-Next · ISTA-DASLab:
     /// Q2_0, IQ2_XS, IQ3_XXS, IQ3_S".
     pub suggested: Vec<String>,
+    /// The versions Po installed itself, in its own folder (the one in use first).
+    pub installs: Vec<EngineInstallInfo>,
+    /// Po's own version is used before any other found on the PC.
+    pub uses_po: bool,
+    /// Po can install this engine itself.
+    pub installable: bool,
+}
+
+/// A version of an engine Po installed itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineInstallInfo {
+    /// Its folder, which names it: `v1.1.0-b12774-cuda-13.5`.
+    pub folder: String,
+    pub release: String,
+    pub build: String,
+    pub backend: String,
+    pub bytes: u64,
+    pub active: bool,
+}
+
+/// An install running on the PC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineTaskInfo {
+    pub kind: String,
+    /// What is installed: `v1.1.0-b12774-cuda-13.5`.
+    pub folder: String,
+    /// `downloading`, `verifying`, `extracting`, `testing`, `activating`, `done`, `failed`.
+    pub stage: String,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub error: Option<String>,
 }
 
 /// A folder of the PC, in the phone's folder picker.
@@ -336,6 +369,23 @@ pub enum Request {
     Engines,
     /// The models the PC can start, described in full.
     Models,
+    /// Po installs an engine itself (`llama.cpp`): the version it checked, or the latest stable
+    /// one (`latest`). Followed with [`Request::EngineTask`].
+    EngineInstall {
+        kind: String,
+        #[serde(default)]
+        latest: bool,
+    },
+    /// Where the install of an engine stands ([`Reply::EngineTask`]).
+    EngineTask { kind: String },
+    /// Uses a version Po installed (`folder`), or the engine found on the PC again (none).
+    EngineUse {
+        kind: String,
+        #[serde(default)]
+        folder: Option<String>,
+    },
+    /// Removes a version Po installed (never the one in use).
+    EngineRemove { kind: String, folder: String },
     /// Loads a model in the background (the user's default one without `id`): followed in
     /// [`MachineUsage::load`].
     LoadModel {
@@ -544,6 +594,7 @@ pub enum Reply {
     /// Folders of the PC ([`Request::Browse`]), or of a remote machine ([`Request::RemoteBrowse`]).
     Places { places: Vec<PlaceInfo> },
     RemoteProbe { probe: RemoteProbeInfo },
+    EngineTask { task: Option<EngineTaskInfo> },
     Remote { state: RemoteState },
     Sessions { sessions: Vec<SessionInfo> },
     Done { text: String },

@@ -1,0 +1,211 @@
+//! The engines Po installs itself (see [`po_local::install`]): installing the version Po checked or
+//! the latest stable one, choosing the one used, going back, removing - from the terminal
+//! (`po engines …`) and from the phone (through the service).
+
+use po_i18n::t;
+use po_local::install::{self, LLAMA, Stage};
+
+/// What the user may ask for: the checked release (default) or the latest stable one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Checked,
+    Latest,
+}
+
+impl Which {
+    pub fn parse(word: Option<&str>) -> Self {
+        match word.map(str::to_lowercase).as_deref() {
+            Some("latest" | "derniere" | "dernière" | "last") => Which::Latest,
+            _ => Which::Checked,
+        }
+    }
+}
+
+/// The plan for this machine: files, sizes, checksums.
+pub async fn plan(which: Which) -> Result<install::Plan, String> {
+    let certified = crate::engines_survey::certified_release("llama-cpp").ok_or("no checked release in this Po")?;
+    let backend = install::backend_for(install::nvidia_driver(), false);
+    match which {
+        Which::Checked => install::plan_llama(&certified.repo, Some(&certified.release), backend, &certified.sha256).await,
+        Which::Latest => install::plan_llama(&certified.repo, None, backend, &[]).await,
+    }
+}
+
+/// Installs and makes it the one Po uses: `source = po` in the engine's settings.
+pub async fn install_llama(which: Which, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<install::Install, String> {
+    install::adopt_existing();
+    let plan = plan(which).await?;
+    let installed = install::install_llama(&plan, progress).await?;
+    prefer_po(true);
+    Ok(installed)
+}
+
+/// Po's own version used first (`true`), or found as usual again.
+pub fn prefer_po(on: bool) {
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    prefs.engine_mut(po_local::prefs::LLAMA_CPP).source = on.then(|| "po".to_owned());
+    let _ = prefs.save();
+}
+
+fn stage_name(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Downloading => t!("installs.stage.downloading"),
+        Stage::Verifying => t!("installs.stage.verifying"),
+        Stage::Extracting => t!("installs.stage.extracting"),
+        Stage::Testing => t!("installs.stage.testing"),
+        Stage::Activating => t!("installs.stage.activating"),
+        Stage::Done => t!("installs.stage.done"),
+    }
+}
+
+fn mib(bytes: u64) -> String {
+    format!("{:.0}", bytes as f64 / 1_048_576.0)
+}
+
+/// `po engines …`: `list` (default), `install [latest]`, `use <version>`, `back`, `remove <version>`, `outside`.
+pub async fn command(argument: Option<&str>) -> Result<(), String> {
+    install::adopt_existing();
+    let words: Vec<&str> = argument.unwrap_or("").split_whitespace().collect();
+    // `llama` / `llama.cpp` before the verb is accepted (the only engine Po installs yet).
+    let words: Vec<&str> = words.into_iter().filter(|w| !matches!(w.to_lowercase().as_str(), "llama" | "llama.cpp" | "llama-cpp")).collect();
+    match words.as_slice() {
+        [] | ["list" | "liste"] => {
+            let installs = install::installs(LLAMA);
+            if installs.is_empty() {
+                println!("{}", t!("installs.none"));
+            }
+            for i in &installs {
+                let mark = if i.active { "●" } else { " " };
+                println!("{mark} {:<34} {} · {} · {} Mo", i.folder, i.receipt.build, i.receipt.backend, mib(i.bytes));
+            }
+            let source = po_local::prefs::LocalPrefs::load().engine(po_local::prefs::LLAMA_CPP).source.clone();
+            println!("\n{}", if source.as_deref() == Some("po") { t!("installs.used_po") } else { t!("installs.used_outside") });
+            println!("{}", t!("installs.usage"));
+            Ok(())
+        }
+        ["install" | "installer", rest @ ..] => {
+            let which = Which::parse(rest.first().copied());
+            let plan = plan(which).await?;
+            if install::installs(LLAMA).iter().any(|i| i.folder == plan.folder()) {
+                println!("{}", t!("installs.already", folder = plan.folder()));
+            } else {
+                println!("{}", t!("installs.planned", folder = plan.folder(), size = mib(plan.bytes())));
+            }
+            let last = std::sync::Mutex::new(None::<Stage>);
+            let installed = install_llama(which, &|stage, done, total| {
+                let mut seen = last.lock().unwrap_or_else(|e| e.into_inner());
+                if stage == Stage::Downloading {
+                    print!("\r  {} {} / {} Mo   ", stage_name(stage), mib(done), mib(total));
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                } else if *seen != Some(stage) {
+                    println!("\n  {}", stage_name(stage));
+                }
+                *seen = Some(stage);
+            })
+            .await?;
+            println!("{}", t!("installs.installed", folder = installed.folder, path = installed.path.display()));
+            Ok(())
+        }
+        ["use" | "utiliser", folder] => {
+            install::use_version(LLAMA, folder)?;
+            prefer_po(true);
+            println!("{}", t!("installs.now_used", folder = folder));
+            Ok(())
+        }
+        ["back" | "retour" | "rollback"] => {
+            let folder = install::rollback(LLAMA)?;
+            prefer_po(true);
+            println!("{}", t!("installs.now_used", folder = folder));
+            Ok(())
+        }
+        ["remove" | "supprimer", folder] => {
+            install::remove(LLAMA, folder)?;
+            println!("{}", t!("installs.removed", folder = folder));
+            Ok(())
+        }
+        ["outside" | "exterieur" | "extérieur"] => {
+            prefer_po(false);
+            println!("{}", t!("installs.used_outside"));
+            Ok(())
+        }
+        _ => Err(t!("installs.usage").to_owned()),
+    }
+}
+
+// ---- From the phone, through the service ----
+
+/// The install the service runs, for the phone to follow (one at a time).
+static TASK: std::sync::Mutex<Option<po_wire::EngineTaskInfo>> = std::sync::Mutex::new(None);
+
+fn stage_key(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Downloading => "downloading",
+        Stage::Verifying => "verifying",
+        Stage::Extracting => "extracting",
+        Stage::Testing => "testing",
+        Stage::Activating => "activating",
+        Stage::Done => "done",
+    }
+}
+
+/// Where the install stands.
+pub fn task() -> Option<po_wire::EngineTaskInfo> {
+    TASK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Starts an install in the background of the service; it goes on if the phone leaves.
+pub fn start(which: Which) -> Result<(), String> {
+    {
+        let mut task = TASK.lock().unwrap_or_else(|e| e.into_inner());
+        if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
+            return Err(t!("installs.busy").to_owned());
+        }
+        *task = Some(po_wire::EngineTaskInfo { kind: "llama.cpp".into(), stage: "downloading".into(), ..Default::default() });
+    }
+    tokio::spawn(async move {
+        let outcome = async {
+            let plan = plan(which).await?;
+            if let Some(t) = TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.folder = plan.folder();
+                t.total_bytes = plan.bytes();
+            }
+            install_llama(which, &|stage, done, total| {
+                if let Some(t) = TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.stage = stage_key(stage).into();
+                    t.done_bytes = done;
+                    t.total_bytes = total;
+                }
+            })
+            .await
+        }
+        .await;
+        if let Some(t) = TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            match outcome {
+                Ok(installed) => {
+                    t.stage = "done".into();
+                    t.folder = installed.folder;
+                }
+                Err(error) => {
+                    t.stage = "failed".into();
+                    t.error = Some(error);
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Uses a version (or the engine found on the PC again, with none).
+pub fn use_from_phone(folder: Option<&str>) -> Result<String, String> {
+    match folder {
+        Some(folder) => {
+            install::use_version(LLAMA, folder)?;
+            prefer_po(true);
+            Ok(t!("installs.now_used", folder = folder).to_owned())
+        }
+        None => {
+            prefer_po(false);
+            Ok(t!("installs.used_outside").to_owned())
+        }
+    }
+}

@@ -1194,6 +1194,23 @@ impl Backend for Service {
                     Err(message) => Reply::Error { message },
                 }
             }
+            Request::EngineInstall { kind, latest } if kind == "llama.cpp" => {
+                let which = if latest { crate::engine_installs::Which::Latest } else { crate::engine_installs::Which::Checked };
+                match crate::engine_installs::start(which) {
+                    Ok(()) => Reply::Done { text: String::new() },
+                    Err(message) => Reply::Error { message },
+                }
+            }
+            Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
+            Request::EngineTask { .. } => Reply::EngineTask { task: crate::engine_installs::task() },
+            Request::EngineUse { folder, .. } => match crate::engine_installs::use_from_phone(folder.as_deref()) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
+            Request::EngineRemove { folder, .. } => match po_local::install::remove(po_local::install::LLAMA, &folder) {
+                Ok(()) => Reply::Done { text: t!("installs.removed", folder = folder).to_owned() },
+                Err(message) => Reply::Error { message },
+            },
             Request::Engines => {
                 let (engines, millis) = crate::engines_survey::survey().await;
                 Reply::Engines { engines, millis }

@@ -1,0 +1,607 @@
+//! Engines Po installs itself, in a folder of its own: `%LOCALAPPDATA%\po\engines\<engine>\<version>`.
+//! Nothing outside it changes - no `PATH`, no registry, no service. Each version keeps its own
+//! folder; `state.json` says which one is used and which was used before, to go back in one step.
+//!
+//! An install is downloaded into a staging folder, each archive checked against its SHA-256 (the
+//! one pinned in Po for the version it checked, else the one GitHub publishes for the file), unpacked
+//! safely, tried (`--version` must name the expected build, `--list-devices` must see the cards a
+//! CUDA build is for), and only then put in place and made the one used.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::Digest;
+
+/// Where Po's own engines live (`PO_ENGINES_DIR` for tests).
+pub fn root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("PO_ENGINES_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("po").join("engines")
+}
+
+/// The engine folder names under [`root`].
+pub const LLAMA: &str = "llama.cpp";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct State {
+    /// The version folder in use.
+    pub active: Option<String>,
+    /// The ones used before, the latest first (one step back is `previous[0]`).
+    #[serde(default)]
+    pub previous: Vec<String>,
+}
+
+/// What an installed version is, written beside it when it was installed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Receipt {
+    /// `v1.1.0` (a stable release) or the build tag when installed from one.
+    pub release: String,
+    /// `b12774`.
+    pub build: String,
+    /// `cuda-13.5`, `cuda-12.4`, `vulkan`, `cpu`.
+    pub backend: String,
+    /// The archives and their SHA-256.
+    pub assets: Vec<(String, String)>,
+    pub installed_at: String,
+    /// The version of Po that installed it.
+    pub po: String,
+}
+
+/// An installed version, as listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Install {
+    pub folder: String,
+    pub path: PathBuf,
+    pub receipt: Receipt,
+    pub active: bool,
+    pub bytes: u64,
+}
+
+fn engine_dir(engine: &str) -> PathBuf {
+    root().join(engine)
+}
+
+pub fn state(engine: &str) -> State {
+    std::fs::read_to_string(engine_dir(engine).join("state.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_state(engine: &str, state: &State) -> std::io::Result<()> {
+    let dir = engine_dir(engine);
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join("state.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(state).map_err(std::io::Error::other)?)?;
+    // Replaced in one step: a crash leaves the old state or the new one, never half of one.
+    std::fs::rename(&tmp, dir.join("state.json"))
+}
+
+fn folder_size(path: &Path) -> u64 {
+    std::fs::read_dir(path)
+        .map(|entries| {
+            entries.flatten().map(|e| match e.metadata() {
+                Ok(m) if m.is_dir() => folder_size(&e.path()),
+                Ok(m) => m.len(),
+                Err(_) => 0,
+            }).sum()
+        })
+        .unwrap_or(0)
+}
+
+/// The versions installed, the one used first.
+pub fn installs(engine: &str) -> Vec<Install> {
+    let state = state(engine);
+    let Ok(entries) = std::fs::read_dir(engine_dir(engine)) else { return Vec::new() };
+    let mut out: Vec<Install> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| {
+            let receipt = std::fs::read_to_string(e.path().join("receipt.json")).ok().and_then(|t| serde_json::from_str(&t).ok())?;
+            let folder = e.file_name().to_string_lossy().into_owned();
+            Some(Install { active: state.active.as_deref() == Some(folder.as_str()), bytes: folder_size(&e.path()), path: e.path(), folder, receipt })
+        })
+        .collect();
+    out.sort_by(|a, b| b.active.cmp(&a.active).then(b.folder.cmp(&a.folder)));
+    out
+}
+
+/// The program of the version in use (`llama-server.exe`), when Po installed one.
+pub fn active_server(engine: &str) -> Option<PathBuf> {
+    let active = state(engine).active?;
+    let exe = engine_dir(engine).join(active).join("bin").join(server_exe());
+    exe.is_file().then_some(exe)
+}
+
+fn server_exe() -> &'static str {
+    if cfg!(windows) { "llama-server.exe" } else { "llama-server" }
+}
+
+/// Makes an installed version the one used; the one used until now becomes the step back.
+pub fn use_version(engine: &str, folder: &str) -> Result<(), String> {
+    if !engine_dir(engine).join(folder).join("receipt.json").is_file() {
+        return Err(format!("{folder}: not installed"));
+    }
+    let mut state = state(engine);
+    if state.active.as_deref() == Some(folder) {
+        return Ok(());
+    }
+    if let Some(old) = state.active.take() {
+        state.previous.retain(|p| p != &old && p != folder);
+        state.previous.insert(0, old);
+    }
+    state.previous.retain(|p| p != folder);
+    state.active = Some(folder.to_owned());
+    save_state(engine, &state).map_err(|e| e.to_string())
+}
+
+/// Goes back to the version used before.
+pub fn rollback(engine: &str) -> Result<String, String> {
+    let previous = state(engine).previous.into_iter().find(|p| engine_dir(engine).join(p).join("receipt.json").is_file()).ok_or("no previous version")?;
+    use_version(engine, &previous)?;
+    Ok(previous)
+}
+
+/// Removes an installed version; the one in use is refused.
+pub fn remove(engine: &str, folder: &str) -> Result<(), String> {
+    if state(engine).active.as_deref() == Some(folder) {
+        return Err(format!("{folder} is the version in use"));
+    }
+    let path = engine_dir(engine).join(folder);
+    if !path.join("receipt.json").is_file() {
+        return Err(format!("{folder}: not installed"));
+    }
+    std::fs::remove_dir_all(&path).map_err(|e| format!("{folder}: {e} (still running?)"))?;
+    let mut state = state(engine);
+    state.previous.retain(|p| p != folder);
+    save_state(engine, &state).map_err(|e| e.to_string())
+}
+
+// ---- What to install ----
+
+/// A file to download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asset {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    /// Hex SHA-256 it must have.
+    pub sha256: String,
+}
+
+/// A version to install, its files chosen for this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub release: String,
+    pub build: String,
+    pub backend: String,
+    pub assets: Vec<Asset>,
+}
+
+impl Plan {
+    pub fn folder(&self) -> String {
+        format!("{}-{}-{}", self.release, self.build, self.backend)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.assets.iter().map(|a| a.size).sum()
+    }
+}
+
+/// The build for this machine's cards: CUDA 13 with a recent driver (580 and up), CUDA 12.4
+/// with an older one, Vulkan for other cards, else the processor.
+pub fn backend_for(nvidia_driver: Option<f32>, other_gpu: bool) -> &'static str {
+    match nvidia_driver {
+        Some(driver) if driver >= 580.0 => "cuda-13.5",
+        Some(driver) if driver >= 528.0 => "cuda-12.4",
+        Some(_) => "vulkan",
+        None if other_gpu => "vulkan",
+        None => "cpu",
+    }
+}
+
+/// The NVIDIA driver version (`621.40` → 621.4), when there is one.
+pub fn nvidia_driver() -> Option<f32> {
+    let mut command = std::process::Command::new("nvidia-smi");
+    command.args(["--query-gpu=driver_version", "--format=csv,noheader"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
+    String::from_utf8_lossy(&output.stdout).lines().next()?.trim().parse().ok()
+}
+
+/// The names of a build's Windows archives for a backend: the server, and the CUDA runtime it
+/// needs beside it.
+pub fn asset_names(build: &str, backend: &str) -> Vec<String> {
+    let mut names = vec![format!("llama-{build}-bin-win-{backend}-x64.zip")];
+    if backend.starts_with("cuda") {
+        names.push(format!("cudart-llama-bin-win-{backend}-x64.zip"));
+    }
+    names
+}
+
+#[derive(Debug, Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhAsset {
+    name: String,
+    size: u64,
+    browser_download_url: String,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(concat!("po/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(3600))
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_default()
+}
+
+async fn release(repo: &str, which: &str) -> Result<GhRelease, String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/{which}");
+    let response = client().get(&url).send().await.map_err(|e| format!("GitHub: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub: {} for {which}", response.status()));
+    }
+    response.json().await.map_err(|e| format!("GitHub: {e}"))
+}
+
+/// The llama.cpp build a stable release points at: its only asset, `nightly-tag.txt`, names it.
+async fn build_of_stable(repo: &str, stable: &GhRelease) -> Result<String, String> {
+    let pointer = stable.assets.iter().find(|a| a.name == "nightly-tag.txt").ok_or("the stable release names no build")?;
+    let text = client().get(&pointer.browser_download_url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let build = text.trim().to_owned();
+    if !build.starts_with('b') || !build[1..].chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("{repo}: unexpected build name {build:?}"));
+    }
+    Ok(build)
+}
+
+/// Plans a llama.cpp install: `release` a stable release (`v1.1.0`), or `None` for the latest
+/// stable one. `pins` are SHA-256 Po checked itself, by file name: they win over GitHub's.
+pub async fn plan_llama(repo: &str, release_tag: Option<&str>, backend: &str, pins: &[(String, String)]) -> Result<Plan, String> {
+    let stable = release(repo, &release_tag.map_or("latest".into(), |t| format!("tags/{t}"))).await?;
+    let build = build_of_stable(repo, &stable).await?;
+    let files = release(repo, &format!("tags/{build}")).await?;
+    let mut assets = Vec::new();
+    for name in asset_names(&build, backend) {
+        let found = files.assets.iter().find(|a| a.name == name).ok_or_else(|| format!("{build}: no file {name}"))?;
+        let published = found.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).map(str::to_owned);
+        let pinned = pins.iter().find(|(n, _)| *n == name).map(|(_, h)| h.clone());
+        if let (Some(pin), Some(published)) = (&pinned, &published)
+            && !pin.eq_ignore_ascii_case(published)
+        {
+            return Err(format!("{name}: GitHub's checksum differs from the one Po checked - refused"));
+        }
+        let sha256 = pinned.or(published).ok_or_else(|| format!("{name}: no checksum to verify it against - refused"))?;
+        assets.push(Asset { name, url: found.browser_download_url.clone(), size: found.size, sha256: sha256.to_lowercase() });
+    }
+    Ok(Plan { release: stable.tag_name, build, backend: backend.to_owned(), assets })
+}
+
+// ---- Installing ----
+
+/// Where an install stands, for the screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    Downloading,
+    Verifying,
+    Extracting,
+    Testing,
+    Activating,
+    Done,
+}
+
+/// One install of an engine at a time, whichever Po asks (the service, a terminal).
+struct Lock(std::fs::File);
+
+impl Lock {
+    fn take(engine: &str) -> Result<Self, String> {
+        let dir = engine_dir(engine);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(".lock")).map_err(|e| e.to_string())?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(_) => Err(format!("{engine}: another install is running")),
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Downloads `asset` into `dir`, its SHA-256 computed on the way; a wrong one is refused and the
+/// file removed.
+async fn download(asset: &Asset, dir: &Path, done: &mut u64, total: u64, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<PathBuf, String> {
+    use futures_util::StreamExt;
+    use std::io::Write;
+    let path = dir.join(&asset.name);
+    let response = client().get(&asset.url).send().await.map_err(|e| format!("{}: {e}", asset.name))?;
+    if !response.status().is_success() {
+        return Err(format!("{}: {}", asset.name, response.status()));
+    }
+    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let mut hasher = sha2::Sha256::new();
+    let mut stream = response.bytes_stream();
+    let mut last = std::time::Instant::now();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("{}: {e}", asset.name))?;
+        hasher.update(&chunk);
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        *done += chunk.len() as u64;
+        if last.elapsed() > std::time::Duration::from_millis(400) {
+            progress(Stage::Downloading, *done, total);
+            last = std::time::Instant::now();
+        }
+    }
+    drop(file);
+    progress(Stage::Verifying, *done, total);
+    let got = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if got != asset.sha256 {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("{}: checksum {got} is not the expected {} - the file was removed", asset.name, asset.sha256));
+    }
+    Ok(path)
+}
+
+/// Unpacks a zip into `into`, refusing any entry that would land outside it.
+pub fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", archive.display()))?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let Some(relative) = entry.enclosed_name() else {
+            return Err(format!("{}: an entry leads outside the folder ({}) - refused", archive.display(), entry.name()));
+        };
+        let target = into.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Runs the installed server with `args`; what it printed.
+fn try_server(exe: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = std::process::Command::new(exe);
+    command.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().map_err(|e| format!("{}: {e}", exe.display()))?;
+    Ok(format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+}
+
+/// Installs a planned version of llama.cpp and makes it the one used (the previous one kept to go
+/// back). `progress` gets the stage and the bytes so far.
+pub async fn install_llama(plan: &Plan, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<Install, String> {
+    let _lock = Lock::take(LLAMA)?;
+    let base = engine_dir(LLAMA);
+    let folder = plan.folder();
+    let target = base.join(&folder);
+    if target.join("receipt.json").is_file() {
+        use_version(LLAMA, &folder)?;
+        return installs(LLAMA).into_iter().find(|i| i.folder == folder).ok_or_else(|| "installed".into());
+    }
+    let staging = base.join(".staging").join(&folder);
+    let _ = std::fs::remove_dir_all(&staging);
+    let downloads = staging.join("dl");
+    std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
+    let total = plan.bytes();
+    let mut done = 0;
+    let mut archives = Vec::new();
+    for asset in &plan.assets {
+        archives.push(download(asset, &downloads, &mut done, total, progress).await?);
+    }
+    progress(Stage::Extracting, done, total);
+    let bin = staging.join("bin");
+    for archive in &archives {
+        let (archive, bin) = (archive.clone(), bin.clone());
+        tokio::task::spawn_blocking(move || unzip(&archive, &bin)).await.map_err(|e| e.to_string())??;
+    }
+    // Some builds put their files in a folder of their own: the server is looked for.
+    let exe = find_exe(&bin).ok_or_else(|| format!("{}: no {} in the archives", plan.folder(), server_exe()))?;
+    progress(Stage::Testing, done, total);
+    let version = try_server(&exe, &["--version"])?;
+    let number = plan.build.trim_start_matches('b');
+    if !version.contains(&format!("build {number}")) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("the installed server does not say build {number}: {}", version.lines().last().unwrap_or("").trim()));
+    }
+    if plan.backend.starts_with("cuda") {
+        let devices = try_server(&exe, &["--list-devices"])?;
+        if !devices.to_ascii_lowercase().contains("cuda") {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("the CUDA build sees no card here: {}", devices.lines().last().unwrap_or("").trim()));
+        }
+    }
+    progress(Stage::Activating, done, total);
+    let _ = std::fs::remove_dir_all(&downloads);
+    let receipt = Receipt {
+        release: plan.release.clone(),
+        build: plan.build.clone(),
+        backend: plan.backend.clone(),
+        assets: plan.assets.iter().map(|a| (a.name.clone(), a.sha256.clone())).collect(),
+        installed_at: chrono_now(),
+        po: env!("CARGO_PKG_VERSION").into(),
+    };
+    std::fs::write(staging.join("receipt.json"), serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // The server in `bin` directly, wherever the archive had it.
+    if exe.parent() != Some(bin.as_path()) {
+        let inner = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+        let flat = staging.join("bin-flat");
+        std::fs::rename(&inner, &flat).map_err(|e| e.to_string())?;
+        std::fs::remove_dir_all(&bin).map_err(|e| e.to_string())?;
+        std::fs::rename(&flat, &bin).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&staging, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    use_version(LLAMA, &folder)?;
+    progress(Stage::Done, done, total);
+    installs(LLAMA).into_iter().find(|i| i.folder == folder).ok_or_else(|| "installed, but not found again".into())
+}
+
+/// The backend of a build, from the libraries beside its server (CUDA runtime 13 or 12, Vulkan).
+fn backend_of(bin: &Path) -> String {
+    let names: Vec<String> = std::fs::read_dir(bin).map(|e| e.flatten().map(|f| f.file_name().to_string_lossy().to_lowercase()).collect()).unwrap_or_default();
+    let has = |prefix: &str| names.iter().any(|n| n.starts_with(prefix));
+    if has("cudart64_13") || has("cublas64_13") {
+        "cuda-13.5".into()
+    } else if has("cudart64_12") || has("cublas64_12") {
+        "cuda-12.4".into()
+    } else if has("ggml-vulkan") {
+        "vulkan".into()
+    } else {
+        "cpu".into()
+    }
+}
+
+fn find_exe(dir: &Path) -> Option<PathBuf> {
+    let direct = dir.join(server_exe());
+    if direct.is_file() {
+        return Some(direct);
+    }
+    std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.path().is_dir()).find_map(|e| find_exe(&e.path()))
+}
+
+fn chrono_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    format!("{secs}")
+}
+
+/// Takes an install made by hand into Po's register (the first one, made before Po could): the
+/// folder `v1.1.0` with `bin\llama-server.exe` becomes a version like the others.
+pub fn adopt_existing() {
+    let base = engine_dir(LLAMA);
+    let Ok(entries) = std::fs::read_dir(&base) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let exe = path.join("bin").join(server_exe());
+        if path.join("receipt.json").is_file() || !exe.is_file() {
+            continue;
+        }
+        let Ok(version) = try_server(&exe, &["--version"]) else { continue };
+        let Some(build) = version.split("build ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).filter(|b| !b.is_empty()) else { continue };
+        let release = entry.file_name().to_string_lossy().split('-').next().unwrap_or("").to_owned();
+        let backend = backend_of(&path.join("bin"));
+        let receipt = Receipt { release, build: format!("b{build}"), backend, installed_at: chrono_now(), po: env!("CARGO_PKG_VERSION").into(), ..Receipt::default() };
+        let _ = std::fs::remove_dir_all(path.join("dl"));
+        // Named as an install of Po would be, so that installing that version finds it.
+        let named = base.join(format!("{}-{}-{}", receipt.release, receipt.build, receipt.backend));
+        let path = if !named.exists() && std::fs::rename(&path, &named).is_ok() { named } else { path };
+        if let Ok(text) = serde_json::to_string_pretty(&receipt) {
+            let _ = std::fs::write(path.join("receipt.json"), text);
+        }
+    }
+    if state(LLAMA).active.is_none()
+        && let Some(first) = installs(LLAMA).first()
+    {
+        let _ = use_version(LLAMA, &first.folder);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tests that touch the engines folder each get their own, through `PO_ENGINES_DIR`: run one at a time.
+    static ROOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_build_is_chosen_from_the_driver() {
+        assert_eq!(backend_for(Some(621.4), false), "cuda-13.5");
+        assert_eq!(backend_for(Some(551.0), false), "cuda-12.4");
+        assert_eq!(backend_for(Some(470.0), false), "vulkan");
+        assert_eq!(backend_for(None, true), "vulkan");
+        assert_eq!(backend_for(None, false), "cpu");
+        assert_eq!(asset_names("b12774", "cuda-13.5"), vec!["llama-b12774-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip"]);
+        assert_eq!(asset_names("b12774", "vulkan"), vec!["llama-b12774-bin-win-vulkan-x64.zip"]);
+    }
+
+    #[test]
+    fn versions_are_used_gone_back_to_and_the_one_in_use_never_removed() {
+        let _one = ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
+        unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path()) };
+        for folder in ["v1.0.0-b1-cpu", "v1.1.0-b2-cpu"] {
+            let path = dir.path().join(LLAMA).join(folder);
+            std::fs::create_dir_all(path.join("bin")).unwrap();
+            std::fs::write(path.join("receipt.json"), serde_json::to_string(&Receipt { release: folder.into(), ..Receipt::default() }).unwrap()).unwrap();
+        }
+        use_version(LLAMA, "v1.0.0-b1-cpu").unwrap();
+        use_version(LLAMA, "v1.1.0-b2-cpu").unwrap();
+        assert_eq!(state(LLAMA), State { active: Some("v1.1.0-b2-cpu".into()), previous: vec!["v1.0.0-b1-cpu".into()] });
+        assert!(remove(LLAMA, "v1.1.0-b2-cpu").is_err(), "the version in use stays");
+        assert_eq!(rollback(LLAMA).unwrap(), "v1.0.0-b1-cpu");
+        assert_eq!(installs(LLAMA).first().map(|i| i.folder.clone()).as_deref(), Some("v1.0.0-b1-cpu"));
+        remove(LLAMA, "v1.1.0-b2-cpu").unwrap();
+        assert_eq!(installs(LLAMA).len(), 1);
+        assert!(use_version(LLAMA, "nope").is_err());
+        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+    }
+
+    #[test]
+    fn an_archive_entry_leading_outside_is_refused() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("evil.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file("../evil.dll", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.finish().unwrap();
+        let into = dir.path().join("out");
+        assert!(unzip(&archive, &into).unwrap_err().contains("outside"));
+        assert!(!dir.path().join("evil.dll").exists());
+
+        let good = dir.path().join("good.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&good).unwrap());
+        zip.start_file("sub/a.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"ok").unwrap();
+        zip.finish().unwrap();
+        unzip(&good, &into).unwrap();
+        assert_eq!(std::fs::read_to_string(into.join("sub").join("a.txt")).unwrap(), "ok");
+    }
+
+    /// The real certified install, into a temporary folder (network, ~650 MB): `PO_TEST_INSTALL=1`.
+    #[tokio::test]
+    #[ignore]
+    // Held on purpose: the engines folder is this test's alone for its whole run.
+    #[allow(clippy::await_holding_lock)]
+    async fn the_certified_llama_cpp_installs_and_runs_here() {
+        if std::env::var("PO_TEST_INSTALL").is_err() {
+            return;
+        }
+        let _one = ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path()) };
+        let backend = backend_for(nvidia_driver(), false);
+        let plan = plan_llama("ggml-org/llama.cpp", Some("v1.1.0"), backend, &[]).await.unwrap();
+        assert_eq!(plan.build, "b12774");
+        let installed = install_llama(&plan, &|_, _, _| {}).await.unwrap();
+        assert!(installed.active && active_server(LLAMA).is_some());
+        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+    }
+}

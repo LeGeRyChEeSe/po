@@ -523,4 +523,21 @@
     <string name="rm_nothing_found">nothing answers</string>
     <string name="rm_through">through %1$s</string>
     <string name="rm_add_here">Add this folder</string>
+    <string name="en_po_title">Installed by Po (its own folder)</string>
+    <string name="en_po_size">%1$d MB</string>
+    <string name="en_po_use">Use</string>
+    <string name="en_po_remove">Remove</string>
+    <string name="en_po_used">Po uses its own version, before the one installed on the PC.</string>
+    <string name="en_po_outside">Use the one of the PC again</string>
+    <string name="en_po_not_used">Po uses the one found on the PC; its own version is ready.</string>
+    <string name="en_po_use_po">Use Po\'s version</string>
+    <string name="en_po_install">Install the version checked with Po (%1$s)</string>
+    <string name="en_po_install_latest">Install the latest stable (%1$s, not checked with Po yet)</string>
+    <string name="en_stage_downloading">Downloading</string>
+    <string name="en_stage_verifying">Checking the checksums</string>
+    <string name="en_stage_extracting">Unpacking</string>
+    <string name="en_stage_testing">Trying the engine</string>
+    <string name="en_stage_activating">Putting it in use</string>
+    <string name="en_stage_done">Installed</string>
+    <string name="en_stage_failed">Install failed</string>
 </resources>

@@ -1,6 +1,13 @@
 package dev.po.remote.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,7 +81,101 @@ internal fun EnginesBlock(state: AppState, pc: String?) {
                     }
                     if (e.recommended) Text(stringResource(R.string.en_recommended), fontSize = 11.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
                 }
+                if (e.installable && pc != null) PoInstalls(state, pc, e)
             }
         }
     }
+}
+
+/**
+ * The versions of an engine Po installed itself, in its own folder: which one is used, going back
+ * to another, removing one; installing the version checked with Po (or the latest stable), with
+ * the download followed as it goes.
+ */
+@Composable
+private fun PoInstalls(state: AppState, pc: String, e: uniffi.po_mobile.EngineRec) {
+    var task by remember { mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
+    var following by remember { mutableStateOf(false) }
+    // An install already running on the PC (started from elsewhere) is shown too.
+    LaunchedEffect(pc, e.kind) { state.engineTask(pc, e.kind) { t -> task = t; following = t != null && t.stage != "done" && t.stage != "failed" } }
+    LaunchedEffect(following) {
+        while (following) {
+            kotlinx.coroutines.delay(1000)
+            state.engineTask(pc, e.kind) { t ->
+                task = t
+                if (t == null || t.stage == "done" || t.stage == "failed") {
+                    following = false
+                    state.loadEngines(pc)
+                }
+            }
+        }
+    }
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(start = 36.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.en_po_title), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = dim)
+        e.installs.forEach { i ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (i.active) "\u25CF" else "\u25CB", color = if (i.active) LocalPo.current.ok else dim, fontSize = 12.sp)
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("${i.release} \u00B7 ${i.build} \u00B7 ${i.backend}", fontSize = 13.sp)
+                    Text(stringResource(R.string.en_po_size, (i.bytes / 1_048_576u).toInt()), fontSize = 11.sp, color = dim)
+                }
+                if (!i.active) {
+                    SmallAction(stringResource(R.string.en_po_use)) { state.engineUse(pc, e.kind, i.folder) }
+                    Spacer(Modifier.width(6.dp))
+                    SmallAction(stringResource(R.string.en_po_remove), MaterialTheme.colorScheme.error) { state.engineRemove(pc, e.kind, i.folder) }
+                }
+            }
+        }
+        if (e.installs.isNotEmpty()) {
+            if (e.usesPo) {
+                Text(stringResource(R.string.en_po_used), fontSize = 12.sp, color = LocalPo.current.ok)
+                SmallAction(stringResource(R.string.en_po_outside)) { state.engineUse(pc, e.kind, null) }
+            } else {
+                Text(stringResource(R.string.en_po_not_used), fontSize = 12.sp, color = dim)
+                e.installs.firstOrNull { it.active }?.let { a -> SmallAction(stringResource(R.string.en_po_use_po)) { state.engineUse(pc, e.kind, a.folder) } }
+            }
+        }
+        val running = task
+        if (running != null && (following || running.stage == "failed")) {
+            val fraction = if (running.totalBytes > 0u) (running.doneBytes.toFloat() / running.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+            val bytes = if (running.stage == "downloading") " \u00B7 ${running.doneBytes / 1_048_576u} / ${running.totalBytes / 1_048_576u} Mo" else ""
+            Text(stageText(running.stage) + bytes, fontSize = 12.sp)
+            if (running.stage != "failed") androidx.compose.material3.LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            running.error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+        }
+        if (!following) {
+            val certified = e.certified
+            val hasCertified = certified != null && e.installs.any { it.release == certified }
+            if (certified != null && !hasCertified) {
+                SmallAction(stringResource(R.string.en_po_install, certified)) { state.engineInstall(pc, e.kind, latest = false) { following = true } }
+            }
+            val latest = e.latest
+            if (latest != null && latest != certified && e.installs.none { it.release == latest }) {
+                SmallAction(stringResource(R.string.en_po_install_latest, latest)) { state.engineInstall(pc, e.kind, latest = true) { following = true } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun stageText(stage: String): String = stringResource(
+    when (stage) {
+        "downloading" -> R.string.en_stage_downloading
+        "verifying" -> R.string.en_stage_verifying
+        "extracting" -> R.string.en_stage_extracting
+        "testing" -> R.string.en_stage_testing
+        "activating" -> R.string.en_stage_activating
+        "done" -> R.string.en_stage_done
+        else -> R.string.en_stage_failed
+    },
+)
+
+@Composable
+private fun SmallAction(text: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) {
+    Text(
+        text, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }

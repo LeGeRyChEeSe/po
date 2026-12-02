@@ -19,3 +19,8 @@ name = "llama.cpp"
 release = "v1.1.0"
 match = "build 12774"
 repo = "ggml-org/llama.cpp"
+
+# The SHA-256 of the files of that release, checked by the maintainer: they win over GitHub's.
+[llama-cpp.sha256]
+"llama-b12774-bin-win-cuda-13.5-x64.zip" = "28ebbb62c43039b54e3e0b6da9c2cf869c5747ddb5731070684a2c5ec106638f"
+"cudart-llama-bin-win-cuda-13.5-x64.zip" = "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"

@@ -17,6 +17,9 @@ tokio.workspace = true
 reqwest.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
+# Engines Po installs itself: their archives checked (SHA-256) and unpacked safely.
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile.workspace = true
