@@ -19,9 +19,6 @@ use crate::commands::Reply;
 use crate::engines_ui::{Engines, Kind, Report};
 use crate::local_ui::LocalManager;
 
-/// The port of the second card's model: the one after Strata's 8080.
-pub const WORKER_PORT: u16 = 8081;
-
 /// A model `/moteurs` can start, whichever engine serves it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Model {
@@ -537,7 +534,7 @@ pub fn worker_candidates(local: &LocalManager, gpu: &Gpu) -> Vec<(usize, po_loca
     out
 }
 
-/// Starts a model on the second card, on port 8081 when free, and adds it to the router: the
+/// Starts a model on the second card, on a free port of Po's range, and adds it to the router: the
 /// subagents can then be given it (`/agents modele …`) while the main model keeps its card.
 pub async fn start_worker(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines, raw: &str, game: bool, reply: &mut Reply) {
     let prefs = LocalPrefs::load();
@@ -567,7 +564,8 @@ pub async fn start_worker(agent: &mut Agent, local: &mut LocalManager, engines: 
     let mut supervisor = po_local::Supervisor::with_binary(binary);
     let options = po_local::supervisor::LaunchOptions {
         overrides: po_local::supervisor::profile_overrides(&profile, game, local.hardware.cpu_threads),
-        port: Some(WORKER_PORT),
+        // A free port of Po's own range: never a port another tool may use (8081 was).
+        port: None,
         low_priority: game,
         // The card by its PCI order, as `nvidia-smi` numbers it - or the UUID the user gave.
         env: vec![("CUDA_DEVICE_ORDER".into(), "PCI_BUS_ID".into()), ("CUDA_VISIBLE_DEVICES".into(), visible.clone())],

@@ -1246,9 +1246,12 @@ pub(crate) async fn stop(kind: Kind, agent: &mut Agent, local: &mut LocalManager
                 refresh_live(engines).await;
                 let ports: Vec<u16> = engines.report.as_ref().map(|r| r.strata_live.iter().map(|l| l.port).collect()).unwrap_or_default();
                 if !ports.is_empty() {
+                    // A Strata Po does not hold may be the user's production server: its model is
+                    // unloaded (the memory freed), the server itself keeps running.
+                    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap_or_default();
                     for port in ports {
-                        crate::background::stop_server_on(port);
-                        reply.accent(t!("engines.stop.outside_stopped", engine = "Strata", port = port));
+                        let _ = client.post(format!("http://127.0.0.1:{port}/v1/unload")).json(&serde_json::json!({})).send().await;
+                        reply.accent(t!("engines.stop.outside_unloaded", engine = "Strata", port = port));
                     }
                     refresh_live(engines).await;
                 } else {

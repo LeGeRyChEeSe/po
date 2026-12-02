@@ -244,6 +244,10 @@ en = "Strata reads launch configs (strata-*.json): add the folder that holds the
 fr = "{engine} (port {port}) arrêté, même s'il n'a pas été lancé par Po."
 en = "{engine} (port {port}) stopped, even though Po did not start it."
 
+[engines.stop.outside_unloaded]
+fr = "{engine} (port {port}) : modèle déchargé, mémoire libérée. Le serveur n'a pas été lancé par Po : il continue de tourner."
+en = "{engine} (port {port}): model unloaded, memory freed. Po did not start the server: it keeps running."
+
 [engines.start.which]
 fr = "Quel modèle ? Donnez son numéro dans la liste : {cmd} <n>."
 en = "Which model? Give its number in the list: {cmd} <n>."

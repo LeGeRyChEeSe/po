@@ -1160,28 +1160,102 @@ pub fn is_engine_running() -> bool {
     }
 }
 
-/// Kills any orphaned Strata engine processes.
+/// A process of this machine: its pid, its parent's, its program's file name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: u32,
+    pub parent: u32,
+    pub exe: String,
+}
+
+/// Every process of the machine, as Windows lists them (no program started to ask).
+#[cfg(windows)]
+pub fn processes() -> Vec<Proc> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut out = Vec::new();
+    // SAFETY: a snapshot handle closed below; the entry is sized as the API requires.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..PROCESSENTRY32W::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            out.push(Proc { pid: entry.th32ProcessID, parent: entry.th32ParentProcessID, exe: String::from_utf16_lossy(&entry.szExeFile[..len]) });
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    out
+}
+
+/// The engines left behind: a `strata.exe` whose parent (the Python server that drives it) is
+/// gone. An engine with a living parent is a working server, whoever started it - the user's
+/// production one included - and is never one of them.
+pub fn orphans(all: &[Proc]) -> Vec<u32> {
+    all.iter()
+        .filter(|p| p.exe.eq_ignore_ascii_case("strata.exe"))
+        .filter(|p| !all.iter().any(|q| q.pid == p.parent && q.pid != p.pid))
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// Kills the orphaned Strata engines (see [`orphans`]); how many.
 pub fn kill_orphaned_engines() -> usize {
-    let mut killed = 0;
     #[cfg(windows)]
     {
-        if let Ok(output) = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "strata.exe", "/T"])
-            .output()
-            && output.status.success()
-        {
-            killed += 1;
+        use std::os::windows::process::CommandExt;
+        let mut killed = 0;
+        for pid in orphans(&processes()) {
+            let done = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .creation_flags(0x0800_0000)
+                .output()
+                .is_ok_and(|o| o.status.success());
+            killed += usize::from(done);
         }
+        killed
     }
     #[cfg(unix)]
     {
-        if let Ok(output) = std::process::Command::new("pkill").args(["-9", "-f", "engine/strata"]).output()
-            && output.status.success()
-        {
-            killed += 1;
+        // Engines re-parented to init (1): their server is gone.
+        let Ok(output) = std::process::Command::new("ps").args(["-eo", "pid=,ppid=,comm="]).output() else { return 0 };
+        let all: Vec<Proc> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                Some(Proc { pid: w.next()?.parse().ok()?, parent: w.next()?.parse().ok()?, exe: format!("{}.exe", w.next()?) })
+            })
+            .collect();
+        let mut killed = 0;
+        for pid in all.iter().filter(|p| p.exe == "strata.exe" && p.parent == 1).map(|p| p.pid) {
+            killed += usize::from(std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().is_ok_and(|s| s.success()));
         }
+        killed
     }
-    killed
+}
+
+#[cfg(test)]
+mod orphan_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_engine_whose_server_is_gone_is_an_orphan() {
+        let p = |pid, parent, exe: &str| Proc { pid, parent, exe: exe.into() };
+        // The production server (python 4076) and its engine; an engine whose server died.
+        let all = vec![p(30532, 29212, "python.exe"), p(4076, 30532, "python.exe"), p(32536, 4076, "strata.exe"), p(999, 777, "STRATA.EXE")];
+        assert_eq!(orphans(&all), vec![999]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_process_is_in_the_list() {
+        let me = std::process::id();
+        assert!(processes().iter().any(|p| p.pid == me));
+    }
 }
 
 /// Checks before a real start, apart from the start itself: enough free memory on this machine

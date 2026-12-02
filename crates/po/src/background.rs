@@ -36,14 +36,45 @@ fn kill_port_owner(port: u16) {
         .creation_flags(0x0800_0000)
         .output()
     {
-        let text = String::from_utf8_lossy(&output.stdout);
-        for line in text.lines() {
-            if line.contains("LISTENING")
-                && let Some(pid_str) = line.split_whitespace().last()
-                    && let Ok(pid) = pid_str.parse::<u32>() {
-                        kill_process_tree(pid);
-                    }
+        for pid in listening_pids(&String::from_utf8_lossy(&output.stdout), port) {
+            kill_process_tree(pid);
         }
+    }
+}
+
+/// The processes `netstat -ano` shows listening on exactly `port` (its local address, never the
+/// remote one, and never `:12345` for `:1234`). The system's own pids (0, 4) are left out.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn listening_pids(netstat: &str, port: u16) -> Vec<u32> {
+    let suffix = format!(":{port}");
+    let mut pids: Vec<u32> = netstat
+        .lines()
+        .filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            // TCP  127.0.0.1:8080  0.0.0.0:0  LISTENING  4076
+            match words.as_slice() {
+                [_, local, _, state, pid] if state.eq_ignore_ascii_case("LISTENING") && local.ends_with(&suffix) => pid.parse().ok(),
+                _ => None,
+            }
+        })
+        .filter(|pid| *pid > 4)
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+#[cfg(test)]
+mod port_owner_tests {
+    #[test]
+    fn only_the_exact_local_port_listening_is_its_owner() {
+        let netstat = "  TCP    0.0.0.0:12345          0.0.0.0:0              LISTENING       111\n\
+                       \x20 TCP    127.0.0.1:50000        127.0.0.1:1234         ESTABLISHED     222\n\
+                       \x20 TCP    127.0.0.1:1234         0.0.0.0:0              LISTENING       333\n\
+                       \x20 TCP    [::]:1234              [::]:0                 LISTENING       333\n\
+                       \x20 TCP    0.0.0.0:1234           0.0.0.0:0              LISTENING       0\n";
+        assert_eq!(super::listening_pids(netstat, 1234), vec![333]);
+        assert!(super::listening_pids(netstat, 8080).is_empty());
     }
 }
 
