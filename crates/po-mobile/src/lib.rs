@@ -518,6 +518,21 @@ impl PoCore {
         self.done(&pc, Request::ProjectRemove { path }, 20)
     }
 
+    /// The models the PC can start, described in full (all engines).
+    pub fn models(&self, pc: String) -> Result<Vec<ModelChoiceRec>, CoreError> {
+        match self.call(&pc, Request::Models, 30)? {
+            Reply::Models { models } => Ok(models.into_iter().map(ModelChoiceRec::from).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Loads a model on the PC from the cockpit (the default one without `id`); its progress comes
+    /// with [`Self::usage`].
+    pub fn load_model(&self, pc: String, id: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::LoadModel { id }, 20)
+    }
+
     /// Every engine of the PC, installed or serving, with its models.
     pub fn engines(&self, pc: String) -> Result<Vec<EngineRec>, CoreError> {
         match self.call(&pc, Request::Engines, 20)? {

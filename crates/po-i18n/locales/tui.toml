@@ -1351,7 +1351,7 @@ fr = "Gardien : {text}"
 en = "Guardian: {text}"
 
 [tui.guardian.failed]
-fr = "le gardien n'a pas pu répondre ({err}) ; ton message attend le retour du moteur."
+fr = "le gardien n'a pas pu répondre ({err}) ; votre message attend le retour du moteur."
 en = "the guardian could not answer ({err}); your message waits for the engine."
 
 [tui.guardian.forward]
@@ -1367,7 +1367,7 @@ fr = "Tester"
 en = "Test"
 
 [tui.labs.test_opened]
-fr = "essai ouvert dans une fenêtre à part : ton Po n'est pas touché"
+fr = "essai ouvert dans une fenêtre à part : votre Po n'est pas touché"
 en = "change opened in a window of its own: your Po is not touched"
 
 [tui.labs.key_park]
@@ -1443,7 +1443,7 @@ fr = "{n} essai(s) mis de côté, à tester quand vous voulez : /labs parked"
 en = "{n} trial(s) set aside, to test whenever you like: /labs parked"
 
 [tui.labs.host_revise]
-fr = "Dis ce qu'il faut changer dans ton prochain message."
+fr = "Dites ce qu'il faut changer dans votre prochain message."
 en = "Say what to change in your next message."
 
 [tui.labs.host_asked]

@@ -28,6 +28,7 @@ mod labs;
 mod labs_git;
 mod local_ui;
 mod menus;
+mod model_catalog;
 mod profile;
 mod projects;
 mod roles;

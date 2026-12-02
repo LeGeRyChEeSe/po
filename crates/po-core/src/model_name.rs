@@ -14,6 +14,8 @@ pub struct DisplayName {
     pub quant: Option<String>,
     /// A variant Po or the uploader added: "uncensored", "coder".
     pub variant: Option<String>,
+    /// Who published it, when the id starts with them: "Unsloth", "ISTA-DASLab".
+    pub origin: Option<String>,
     /// The rules recognized every part of the id.
     pub sure: bool,
 }
@@ -68,6 +70,18 @@ fn capitalized(token: &str) -> String {
     }
 }
 
+/// An uploader as people write it.
+fn org_name(lower: &str) -> String {
+    match lower {
+        "unsloth" => "Unsloth".into(),
+        "ista" | "daslab" => "ISTA-DASLab".into(),
+        "nvidia" => "NVIDIA".into(),
+        "lmstudio" | "community" => "LM Studio".into(),
+        "thebloke" => "TheBloke".into(),
+        other => other.to_owned(),
+    }
+}
+
 /// The name to show for model `id` (a file name, a path or a server's model id).
 pub fn display_name(id: &str) -> DisplayName {
     let file = id.rsplit(['/', '\\']).next().unwrap_or(id);
@@ -103,11 +117,19 @@ pub fn display_name(id: &str) -> DisplayName {
         // An uploader's prefix joined by an underscore (`Nanbeige_Nanbeige4.2`): its pieces.
         for piece in token.split('_').filter(|p| !p.is_empty()) {
             let lower = piece.to_ascii_lowercase();
-            if is_shard_part(piece) || NOISE.contains(&lower.as_str()) || (words.is_empty() && ORGS.contains(&lower.as_str())) {
+            if words.is_empty() && ORGS.contains(&lower.as_str()) {
+                out.origin.get_or_insert_with(|| org_name(&lower));
+                continue;
+            }
+            if is_shard_part(piece) || NOISE.contains(&lower.as_str()) {
                 continue;
             }
             if VARIANTS.contains(&lower.as_str()) && !words.is_empty() {
-                out.variant.get_or_insert(lower);
+                out.variant = Some(match out.variant.take() {
+                    Some(before) if !before.split(" · ").any(|v| v == lower) => format!("{before} · {lower}"),
+                    Some(before) => before,
+                    None => lower,
+                });
                 continue;
             }
             // `Nanbeige` then `Nanbeige4.2`: the first was the uploader repeating the name.
@@ -134,6 +156,15 @@ mod tests {
 
     fn name(id: &str) -> String {
         display_name(id).name
+    }
+
+    #[test]
+    fn who_published_a_model_is_kept_beside_its_name() {
+        let named = display_name("unsloth_Qwen3.5-9B-Q4_K_M.gguf");
+        assert_eq!(named.origin.as_deref(), Some("Unsloth"));
+        assert_eq!(named.quant.as_deref(), Some("Q4_K_M"));
+        assert!(!named.name.to_lowercase().contains("unsloth"), "{}", named.name);
+        assert_eq!(display_name("Qwen3.5-9B-Q4_K_M.gguf").origin, None);
     }
 
     #[test]

@@ -78,6 +78,10 @@ pub struct GgufInfo {
     pub draft_layers: u32,
     /// Name announced by the metadata, otherwise the file name.
     pub name: String,
+    /// Who quantized it (`general.quantized_by`: "Unsloth").
+    pub quantized_by: Option<String>,
+    /// Its size as its makers say it (`general.size_label`: "9B").
+    pub size_label: Option<String>,
 }
 
 impl GgufInfo {
@@ -200,7 +204,12 @@ pub fn read_header_from(
         });
 
     let draft_layers = dim("nextn_predict_layers");
+    let text = |key: &str| kv.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+    let quantized_by = text("general.quantized_by");
+    let size_label = text("general.size_label");
     Ok(GgufInfo {
+        quantized_by,
+        size_label,
         block_count: dim("block_count"),
         embedding_length: dim("embedding_length"),
         context_length: dim("context_length"),

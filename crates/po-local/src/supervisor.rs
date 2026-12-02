@@ -985,6 +985,8 @@ mod tests {
 
     fn model() -> GgufInfo {
         GgufInfo {
+            quantized_by: None,
+            size_label: None,
             architecture: "llama".into(),
             name: "test".into(),
             block_count: 32,

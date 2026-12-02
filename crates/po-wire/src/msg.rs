@@ -266,6 +266,14 @@ pub enum Request {
     ProjectRemove { path: String },
     /// Every engine of the PC, installed or serving, with its models.
     Engines,
+    /// The models the PC can start, described in full.
+    Models,
+    /// Loads a model in the background (the user's default one without `id`): followed in
+    /// [`MachineUsage::load`].
+    LoadModel {
+        #[serde(default)]
+        id: Option<String>,
+    },
     /// The folders in `path`, or where to start (the user's folders, the drives).
     Browse {
         #[serde(default)]
@@ -320,6 +328,8 @@ pub struct MachineUsage {
     pub model: Option<String>,
     /// Every model loaded on the PC, whatever serves it.
     pub models: Vec<LoadedModel>,
+    /// A model being loaded from the cockpit.
+    pub load: Option<LoadProgress>,
 }
 
 /// A model loaded on the PC.
@@ -332,6 +342,56 @@ pub struct LoadedModel {
     pub port: u16,
     /// Po can unload it (Strata, Ollama, the llama.cpp Po started).
     pub unloadable: bool,
+    /// Its name as people read it, and its quantization.
+    pub label: String,
+    pub quant: Option<String>,
+    /// The context the server gives it (`/slots`), 0 when it does not say.
+    pub context: u32,
+    /// It is answering a request now.
+    pub busy: bool,
+}
+
+/// A model this PC can start, described in full for the choice: nothing about it is cut.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelChoice {
+    /// What `po load` and `/model` take.
+    pub id: String,
+    /// "Qwen3.8 Flash Next".
+    pub label: String,
+    pub quant: Option<String>,
+    pub variant: Option<String>,
+    /// Who quantized or published it: "ISTA-DASLab", "Unsloth".
+    pub origin: Option<String>,
+    /// Its size as its makers say it: "9B".
+    pub params: Option<String>,
+    /// `strata`, `llama.cpp`.
+    pub engine: String,
+    /// The context it was trained for, 0 when unknown.
+    pub context: u32,
+    pub size_mib: u64,
+    /// Po's estimate of whether it fits this PC now.
+    pub fits: Option<bool>,
+    pub file: Option<String>,
+    pub loaded: bool,
+    /// The user's default model (the one the cockpit starts).
+    pub default: bool,
+}
+
+/// A model being loaded from the cockpit.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoadProgress {
+    pub model: String,
+    pub label: String,
+    /// What the engine says it does ("loading the weights").
+    pub stage: String,
+    pub since_ms: u64,
+    pub elapsed_ms: u64,
+    /// How long it took last time, when Po knows.
+    pub expected_ms: Option<u64>,
+    pub done: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -369,6 +429,8 @@ pub struct Envelope<T> {
 pub enum Reply {
     Welcome { v: u32, pc: String, name: String },
     Projects { projects: Vec<ProjectInfo> },
+    /// The models the PC can start ([`Request::Models`]).
+    Models { models: Vec<ModelChoice> },
     /// The PC's engines ([`Request::Engines`]), found in `millis` milliseconds.
     Engines { engines: Vec<EngineInfo>, millis: u64 },
     /// Folders of the PC ([`Request::Browse`]).

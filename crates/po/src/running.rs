@@ -83,13 +83,29 @@ async fn loaded_on(client: &reqwest::Client, endpoint: &Endpoint) -> Vec<LoadedM
     if !listening(&root).await {
         return Vec::new();
     }
-    let model = |id: &str, engine: &str, unloadable: bool| LoadedModel { id: shown_name(id), engine: engine.to_owned(), port, unloadable };
+    let model = |id: &str, engine: &str, unloadable: bool| {
+        let id = shown_name(id);
+        let named = po_core::model_name::display_name(&id);
+        LoadedModel { label: po_tui::model_label(&id), quant: named.quant, id, engine: engine.to_owned(), port, unloadable, ..Default::default() }
+    };
+    // The context and whether a request runs, as llama.cpp and Strata tell them (`/slots`).
+    let slots = |mut models: Vec<LoadedModel>, slots: Option<serde_json::Value>| {
+        if let Some(list) = slots.as_ref().and_then(|s| s.as_array()) {
+            let context = list.iter().filter_map(|s| s["n_ctx"].as_u64()).max().unwrap_or(0) as u32;
+            let busy = list.iter().any(|s| s["is_processing"].as_bool() == Some(true));
+            for m in models.iter_mut() {
+                m.context = context;
+                m.busy = busy;
+            }
+        }
+        models
+    };
     // Strata says itself whether its model is loaded (its model list names it even unloaded).
     if let Some(status) = json(client, format!("{root}/v1/status")).await
         && status["service"].as_str() == Some("strata")
     {
         return match (status["loaded"].as_bool(), status["model"].as_str()) {
-            (Some(true), Some(id)) => vec![model(id, "Strata", true)],
+            (Some(true), Some(id)) => slots(vec![model(id, "Strata", true)], json(client, format!("{root}/slots")).await),
             _ => Vec::new(),
         };
     }
@@ -113,7 +129,8 @@ async fn loaded_on(client: &reqwest::Client, endpoint: &Endpoint) -> Vec<LoadedM
     // llama.cpp and vLLM serve what they hold. Po stops the llama.cpp it started itself.
     let Some(models) = json(client, format!("{root}/v1/models")).await else { return Vec::new() };
     let engine = if endpoint.engine == "vllm" { "vLLM" } else { "llama.cpp" };
-    crate::config::parse_served_models(&models.to_string()).iter().map(|m| model(&m.id, engine, true)).collect()
+    let served: Vec<LoadedModel> = crate::config::parse_served_models(&models.to_string()).iter().map(|m| model(&m.id, engine, true)).collect();
+    slots(served, json(client, format!("{root}/slots")).await)
 }
 
 /// Whether something accepts a connection at `root` (`http://host:port`).

@@ -159,6 +159,41 @@ class AppState(private val app: PoApp) : Listener {
         hardwareSheetOpen = true
     }
 
+    /** Back to the cockpit, from anywhere: the name of the app does it. */
+    fun home() {
+        if (stack.any { it is Screen.Conversation }) closeConversation()
+        stack.clear()
+        stack.add(Screen.Home)
+    }
+
+    /** The models the PC can start, described in full (all engines); null while asked. */
+    var modelChoices by mutableStateOf<List<uniffi.po_mobile.ModelChoiceRec>?>(null)
+        private set
+
+    /** The default model's name, for the cockpit's button: known once the models were listed. */
+    var defaultModelLabel by mutableStateOf<String?>(null)
+        private set
+
+    fun loadModelChoices(pc: String) {
+        app.io.execute {
+            val result = runCatching { app.core.models(pc) }
+            ui {
+                result.onSuccess { list ->
+                    modelChoices = list
+                    defaultModelLabel = list.firstOrNull { it.default }?.label
+                }.onFailure { modelChoices = emptyList() }
+            }
+        }
+    }
+
+    /** Loads a model on the PC (the default one without `id`): the cockpit follows it. */
+    fun loadModel(pc: String, id: String?) {
+        work(null, { app.core.loadModel(pc, id) }) {
+            toast = it
+            refreshCockpit(pc)
+        }
+    }
+
     /** The PC's engines, installed or serving (the PC sheet). */
     var engines by mutableStateOf<List<uniffi.po_mobile.EngineRec>?>(null)
         private set

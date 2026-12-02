@@ -83,7 +83,8 @@ fun CockpitScreen(state: AppState) {
         while (true) {
             state.refreshCockpit(id)
             state.refreshLabs(id, quiet = true)
-            delay(3000)
+            val load = state.usage?.load
+            delay(if (load != null && !load.done && load.error == null) 1000 else 3000)
         }
     }
     BackHandler(enabled = menu) { menu = false }
@@ -109,13 +110,20 @@ fun CockpitScreen(state: AppState) {
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Menu, stringResource(R.string.menu))
                 }
-                Mascot(26.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("Po", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { state.home() }.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Mascot(26.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Po", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.weight(1f))
                 if (pc != null) {
                     LiveDot(LocalPo.current.ok, 8.dp, alive = false)
                     Spacer(Modifier.width(6.dp))
                     Text(pc.name, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // The finer settings, one discreet touch away.
+                Box(Modifier.padding(start = 4.dp).size(44.dp).clip(CircleShape).clickable { state.go(Screen.Settings) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Settings, stringResource(R.string.settings), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             LazyColumn(
@@ -141,6 +149,8 @@ fun CockpitScreen(state: AppState) {
                         }
                     }
                 }
+                // The model: what runs, a load under way, or the default one a touch away.
+                if (pc != null) item(key = "model") { CockpitModelCard(state, pc.id) }
                 // 2. What works.
                 if (working.isNotEmpty() || labs?.state?.state in setOf("working", "front", "busy")) {
                     item { Overline(stringResource(R.string.cp_working), modifier = Modifier.padding(top = 8.dp)) }
@@ -170,10 +180,6 @@ fun CockpitScreen(state: AppState) {
                                 }
                                 Gauge("RAM", used.ramUsedMib.toFloat() / used.ramTotalMib.toFloat().coerceAtLeast(1f), null, null)
                                 Gauge("CPU", used.cpuPercent / 100f, null, null)
-                            }
-                            used.model?.let { id ->
-                                val label = state.allSessions.firstOrNull { it.model == id }?.modelLabel?.takeIf { it.isNotBlank() } ?: id
-                                Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                             }
                         }
                     }
@@ -322,7 +328,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
             color = MaterialTheme.colorScheme.surface,
         ) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { onClose(); state.home() }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Mascot(30.dp)
                 Spacer(Modifier.width(10.dp))
                 Text("Po", fontSize = 24.sp, fontWeight = FontWeight.Black)
@@ -371,6 +377,18 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
                 Spacer(Modifier.width(12.dp))
                 Text(stringResource(R.string.settings), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 Text(state.account.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // The language, changed here at once.
+            Row(Modifier.padding(start = 6.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.cp_language), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                listOf(dev.po.remote.AppLanguage.FR to "FR", dev.po.remote.AppLanguage.EN to "EN").forEach { (lang, code) ->
+                    val on = state.language == lang || (state.language == dev.po.remote.AppLanguage.SYSTEM && java.util.Locale.getDefault().language == lang.code)
+                    Box(
+                        Modifier.padding(start = 6.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .clickable { state.chooseLanguage(lang) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text(code, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
+                }
             }
         }
         }

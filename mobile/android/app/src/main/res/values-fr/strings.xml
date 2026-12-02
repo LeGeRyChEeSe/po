@@ -314,7 +314,7 @@
     <string name="update_install">Mettre à jour</string>
     <string name="update_later">Plus tard</string>
     <string name="update_downloading">Téléchargement de la mise à jour…</string>
-    <string name="update_allow">Autorise Po à installer ses mises à jour, puis touche à nouveau Mettre à jour.</string>
+    <string name="update_allow">Autorisez Po à installer ses mises à jour, puis touchez à nouveau Mettre à jour.</string>
     <string name="update_failed">La mise à jour n\'a pas pu être téléchargée : %1$s</string>
     <string name="loaded_title">Chargés sur ce PC</string>
     <string name="loaded_none">Aucun modèle local chargé</string>
@@ -338,14 +338,14 @@
     <string name="labs_take_hand">Prendre la main</string>
     <string name="labs_stop">Arrêter</string>
     <string name="labs_launch">Lancer</string>
-    <string name="labs_state_working">Po Labs travaille à côté de ta session.</string>
+    <string name="labs_state_working">Po Labs travaille à côté de votre session.</string>
     <string name="labs_state_front">Po Labs travaille, au premier plan.</string>
     <string name="labs_state_paused">Po Labs est en pause.</string>
     <string name="labs_state_busy">Po Labs est occupé.</string>
     <string name="labs_failed">Son dernier essai a échoué : %1$s</string>
     <string name="labs_state_elsewhere">Po Labs est ouvert dans le projet %1$s.</string>
     <string name="labs_state_idle">Po Labs attend.</string>
-    <string name="labs_ask_verdict">Un changement attend ton avis.</string>
+    <string name="labs_ask_verdict">Un changement attend votre avis.</string>
     <string name="labs_ask_requests">%1$d demande(s) peuvent être faites maintenant.</string>
     <string name="labs_ask_share">Des contributions sont prêtes à partager.</string>
     <string name="labs_ask_adjust">Po Labs a du travail à reprendre.</string>
@@ -386,12 +386,12 @@
     <string name="labs_status_done">gardée</string>
     <string name="labs_status_refused">annulée</string>
     <string name="labs_status_dropped">retirée</string>
-    <string name="labs_watching">Tu suis Po Labs en direct. Il travaille dans sa propre copie de Po : la tienne n\'est pas touchée tant que tu n\'as pas gardé le changement.</string>
-    <string name="labs_no_holder">Po Labs ne tourne pas encore sur ce PC. Tu peux quand même ordonner les idées et tester les essais mis de côté.</string>
+    <string name="labs_watching">Vous suivez Po Labs en direct. Il travaille dans sa propre copie de Po : la vôtre n\'est pas touchée tant que vous n\'avez pas gardé le changement.</string>
+    <string name="labs_no_holder">Po Labs ne tourne pas encore sur ce PC. Vous pouvez quand même ordonner les idées et tester les essais mis de côté.</string>
     <string name="labs_home_counts">%1$d idées en file · %2$d à tester plus tard</string>
     <string name="menu">Menu</string>
-    <string name="cp_for_you">À toi</string>
-    <string name="cp_labs_verdict">Ton avis</string>
+    <string name="cp_for_you">Pour vous</string>
+    <string name="cp_labs_verdict">Votre avis</string>
     <string name="cp_working">En cours</string>
     <string name="cp_recent">Récentes</string>
     <string name="cp_new">+ Nouvelle conversation</string>
@@ -433,7 +433,7 @@
     <string name="pj_remove_title">Retirer %s de la liste ?</string>
     <string name="pj_remove_hint">Le dossier et ses conversations restent sur le PC.</string>
     <string name="pj_create">Créer un projet</string>
-    <string name="pj_create_hint">Un nouveau dossier, où tu veux</string>
+    <string name="pj_create_hint">Un nouveau dossier, où vous voulez</string>
     <string name="pj_import">Importer un dossier</string>
     <string name="pj_import_hint">Un dossier déjà sur le PC ou sur un disque</string>
     <string name="pj_share">Partage réseau</string>
@@ -459,4 +459,20 @@
     </plurals>
     <string name="en_certified">Version stable recommandée : %s</string>
     <string name="en_latest">Dernière stable : %s (pas encore vérifiée avec Po)</string>
+    <string name="md_by">par %s</string>
+    <string name="md_params">%s de paramètres</string>
+    <string name="md_context">contexte %s</string>
+    <string name="md_loaded">chargé</string>
+    <string name="md_default">par défaut</string>
+    <string name="md_too_big">Probablement trop gros pour ce PC (estimation)</string>
+    <string name="md_working">travaille</string>
+    <string name="md_ready">prêt</string>
+    <string name="md_port">port %d</string>
+    <string name="md_left">≈ %s restantes</string>
+    <string name="md_model">Modèle</string>
+    <string name="md_launch">Lancer %s</string>
+    <string name="md_launch_default">Lancer le modèle par défaut</string>
+    <string name="md_change">Changer de modèle</string>
+    <string name="md_choose">Choisir un modèle</string>
+    <string name="cp_language">Langue</string>
 </resources>

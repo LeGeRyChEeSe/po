@@ -556,6 +556,8 @@ pub struct UsageRec {
     pub model: Option<String>,
     /// Every model loaded on the PC.
     pub models: Vec<LoadedModelRec>,
+    /// A model being loaded from the cockpit.
+    pub load: Option<LoadProgressRec>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -564,6 +566,63 @@ pub struct LoadedModelRec {
     pub engine: String,
     pub port: u16,
     pub unloadable: bool,
+    /// Its name as people read it, and its quantization.
+    pub label: String,
+    pub quant: Option<String>,
+    /// The context the server gives it, 0 when unknown.
+    pub context: u32,
+    /// It answers a request now.
+    pub busy: bool,
+}
+
+/// A model being loaded from the cockpit.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LoadProgressRec {
+    pub model: String,
+    pub label: String,
+    pub stage: String,
+    pub elapsed_ms: u64,
+    pub expected_ms: Option<u64>,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+/// A model the PC can start, described in full.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ModelChoiceRec {
+    pub id: String,
+    pub label: String,
+    pub quant: Option<String>,
+    pub variant: Option<String>,
+    pub origin: Option<String>,
+    pub params: Option<String>,
+    pub engine: String,
+    pub context: u32,
+    pub size_mib: u64,
+    pub fits: Option<bool>,
+    pub file: Option<String>,
+    pub loaded: bool,
+    pub default: bool,
+}
+
+impl From<po_wire::ModelChoice> for ModelChoiceRec {
+    fn from(m: po_wire::ModelChoice) -> Self {
+        Self {
+            id: m.id,
+            label: m.label,
+            quant: m.quant,
+            variant: m.variant,
+            origin: m.origin,
+            params: m.params,
+            engine: m.engine,
+            context: m.context,
+            size_mib: m.size_mib,
+            fits: m.fits,
+            file: m.file,
+            loaded: m.loaded,
+            default: m.default,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -595,7 +654,12 @@ impl From<po_wire::MachineUsage> for UsageRec {
                 .collect(),
             disks: u.disks.into_iter().map(|d| DiskRec { name: d.name, free_gib: d.free_gib, total_gib: d.total_gib }).collect(),
             model: u.model,
-            models: u.models.into_iter().map(|m| LoadedModelRec { id: m.id, engine: m.engine, port: m.port, unloadable: m.unloadable }).collect(),
+            models: u
+                .models
+                .into_iter()
+                .map(|m| LoadedModelRec { id: m.id, engine: m.engine, port: m.port, unloadable: m.unloadable, label: m.label, quant: m.quant, context: m.context, busy: m.busy })
+                .collect(),
+            load: u.load.map(|l| LoadProgressRec { model: l.model, label: l.label, stage: l.stage, elapsed_ms: l.elapsed_ms, expected_ms: l.expected_ms, done: l.done, error: l.error }),
         }
     }
 }

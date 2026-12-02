@@ -36,6 +36,11 @@ fn file(name: &str) -> Option<PathBuf> {
     link_dir().map(|d| d.join(name))
 }
 
+/// Where a program the service started writes (see [`spawn_program`]).
+pub(crate) fn log_file(name: &str) -> Option<PathBuf> {
+    file(name)
+}
+
 /// What the user chose for the link: the PC's name, its UDP port.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -1163,6 +1168,14 @@ impl Backend for Service {
                 Ok(()) => Reply::Done { text: path },
                 Err(message) => Reply::Error { message },
             },
+            Request::Models => Reply::Models { models: crate::model_catalog::choices().await },
+            Request::LoadModel { id } => {
+                let binary = crate::labs::installed_binary();
+                match crate::model_catalog::start(id.as_deref(), |args| spawn_program(&binary, args, None, "po-load.log")) {
+                    Ok(model) => Reply::Done { text: t!("service.loading_model", model = po_tui::model_label(&model)) },
+                    Err(message) => Reply::Error { message },
+                }
+            }
             Request::Engines => {
                 let (engines, millis) = crate::engines_survey::survey().await;
                 Reply::Engines { engines, millis }
@@ -1218,6 +1231,7 @@ impl Backend for Service {
                         disks: measured.disks.into_iter().map(|d| po_wire::DiskUsage { name: d.name, free_gib: d.free_gib, total_gib: d.total_gib }).collect(),
                         model,
                         models,
+                        load: crate::model_catalog::progress(),
                     },
                 }
             }

@@ -1336,11 +1336,11 @@ private fun LoadedModels(state: AppState, pcId: String?, models: List<LoadedMode
             }
             models.forEach { model ->
                 val mine = model.id == sessionModel
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(model.id, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val where = listOfNotNull(model.engine, "port ${model.port}", stringResource(R.string.loaded_session).takeIf { mine }).joinToString(" · ")
-                        Text(where, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Its whole name, its quantization, context and whether it works now.
+                        LoadedModelLine(model)
+                        if (mine) Text(stringResource(R.string.loaded_session), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     // The session's own model unloads through its card above (the conversation
                     // is saved first); the others directly.

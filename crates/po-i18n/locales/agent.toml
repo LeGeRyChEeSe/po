@@ -275,7 +275,7 @@ fr = "Lancer en builder"
 en = "Launch in builder"
 
 [agent.plan.go_build_desc]
-fr = "Contexte neuf avec le plan ; les actions sensibles demandent ton accord."
+fr = "Contexte neuf avec le plan ; les actions sensibles demandent votre accord."
 en = "Fresh context with the plan; sensitive actions ask for your approval."
 
 [agent.plan.go_bypass]

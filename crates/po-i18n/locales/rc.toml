@@ -615,3 +615,15 @@ en = "The share {path} refuses the connection: {err}"
 [projects.share_needs_login]
 fr = "Le partage {path} ne répond pas : il demande peut-être un utilisateur et un mot de passe."
 en = "The share {path} does not answer: it may need a user and a password."
+
+[service.no_default_model]
+fr = "Aucun modèle par défaut : choisissez-en un dans la liste."
+en = "No default model: choose one in the list."
+
+[service.already_loading]
+fr = "{model} est déjà en train de charger."
+en = "{model} is already loading."
+
+[service.loading_model]
+fr = "Chargement de {model}…"
+en = "Loading {model}…"

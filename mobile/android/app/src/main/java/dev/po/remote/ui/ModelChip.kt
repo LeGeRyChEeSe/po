@@ -143,6 +143,7 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var renaming by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     val label = status.modelLabel.ifBlank { status.model }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
         Column(
@@ -188,24 +189,13 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
                 },
             )
 
-            // 3. Which model: every engine together, each with its dot.
-            if (status.models.size > 1) {
-                Overline(stringResource(R.string.ms_model), modifier = Modifier.padding(top = 10.dp))
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                    ModelRow(stringResource(R.string.ms_auto_model), null, status.pinned == null) {
-                        onClose()
-                        state.send(InputRec.Command("/model auto"))
-                    }
-                    status.models.forEachIndexed { i, id ->
-                        val name = status.modelLabels.getOrNull(i)?.ifBlank { null } ?: id
-                        val engine = status.modelEngines.getOrNull(i).orEmpty()
-                        ModelRow(name, engine, status.pinned == id) {
-                            onClose()
-                            state.send(InputRec.Command("/model $id"))
-                        }
-                    }
-                }
-            }
+            // 3. Which model: every model of the PC, all engines together, described in full.
+            Overline(stringResource(R.string.ms_model), modifier = Modifier.padding(top = 10.dp))
+            Text(
+                stringResource(R.string.md_change),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { choosing = true }.padding(16.dp),
+                fontWeight = FontWeight.SemiBold,
+            )
 
             // 4. The way of working, and whether it asks first.
             Overline(stringResource(R.string.ms_work), modifier = Modifier.padding(top = 10.dp))
@@ -237,6 +227,12 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
         state.send(InputRec.Setting(if (name == null) "/model name" else "/model name $name"))
     }
     if (details) ModelSheet(state, status.pinned, status.models) { details = false }
+    val pc = state.open?.first
+    if (choosing && pc != null) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = {
+        choosing = false
+        onClose()
+        state.send(InputRec.Command("/model ${it.id}"))
+    }) { choosing = false }
 }
 
 @Composable

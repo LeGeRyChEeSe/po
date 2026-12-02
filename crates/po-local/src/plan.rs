@@ -527,6 +527,8 @@ mod tests {
     /// Geometry of a 27B model with GQA, quantized to Q4 (~16 GiB on disk).
     fn qwen27b() -> GgufInfo {
         GgufInfo {
+            quantized_by: None,
+            size_label: None,
             architecture: "qwen3".into(),
             name: "Qwen3 27B".into(),
             block_count: 48,
@@ -543,6 +545,8 @@ mod tests {
     /// Small 3B model, ~2 GiB.
     fn small3b() -> GgufInfo {
         GgufInfo {
+            quantized_by: None,
+            size_label: None,
             architecture: "qwen3".into(),
             name: "Qwen3 3B".into(),
             block_count: 36,
@@ -578,6 +582,8 @@ mod tests {
     /// too optimistic, the load fails; too cautious, half the card is left idle.
     fn qwen38_27b() -> GgufInfo {
         GgufInfo {
+            quantized_by: None,
+            size_label: None,
             architecture: "qwen35".into(),
             name: "Qwen3.8-27B-UD-IQ2_XXS".into(),
             block_count: 65,
@@ -984,6 +990,8 @@ mod tests {
     #[test]
     fn a_model_without_geometry_is_never_launched() {
         let unusable = GgufInfo {
+            quantized_by: None,
+            size_label: None,
             architecture: "?".into(),
             name: "?".into(),
             block_count: 0,

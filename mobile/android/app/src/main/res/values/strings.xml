@@ -458,4 +458,20 @@
     </plurals>
     <string name="en_certified">Recommended stable release: %s</string>
     <string name="en_latest">Latest stable: %s (not checked with Po yet)</string>
+    <string name="md_by">by %s</string>
+    <string name="md_params">%s parameters</string>
+    <string name="md_context">%s context</string>
+    <string name="md_loaded">loaded</string>
+    <string name="md_default">default</string>
+    <string name="md_too_big">Probably too big for this PC (estimate)</string>
+    <string name="md_working">working</string>
+    <string name="md_ready">ready</string>
+    <string name="md_port">port %d</string>
+    <string name="md_left">≈ %s left</string>
+    <string name="md_model">Model</string>
+    <string name="md_launch">Start %s</string>
+    <string name="md_launch_default">Start the default model</string>
+    <string name="md_change">Change model</string>
+    <string name="md_choose">Choose a model</string>
+    <string name="cp_language">Language</string>
 </resources>

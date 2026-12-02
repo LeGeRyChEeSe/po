@@ -516,6 +516,8 @@ mod tests {
     /// A manager holding a single model, with the real geometry of the machine's 27B.
     fn test_manager() -> LocalManager {
         let info = po_local::gguf::GgufInfo {
+            quantized_by: None,
+            size_label: None,
             architecture: "qwen35".into(),
             name: "Hermes3.6-35B-A3B-Uncensored-Genesis-V6-APEX-Compact".into(),
             block_count: 65,
