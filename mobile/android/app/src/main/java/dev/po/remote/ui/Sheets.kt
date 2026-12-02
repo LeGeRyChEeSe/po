@@ -226,7 +226,7 @@ fun ContextSheet(state: AppState, onClose: () -> Unit) {
 
             // Circular Context Gauge
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = CardShape,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -281,7 +281,7 @@ fun ContextSheet(state: AppState, onClose: () -> Unit) {
             SheetSection(stringResource(R.string.context_breakdown_title))
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = CardShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -318,7 +318,7 @@ fun ContextSheet(state: AppState, onClose: () -> Unit) {
             // Speeds: one line each, the figure of now on the right, never cut nor wrapped.
             if (status.generationTokS > 0f || status.prefillTokS > 0f || status.instantTokS > 0f) {
                 SheetSection(stringResource(R.string.context_speeds_title))
-                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = CardShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         val writeNow = if (status.instantTokS > 0f) status.instantTokS else status.generationTokS
                         val readNow = if (status.lastPrefillTokS > 0f) status.lastPrefillTokS else status.prefillTokS
@@ -497,7 +497,7 @@ private fun DiffBox(diff: String, onHold: (Boolean) -> Unit = {}) {
 
 @Composable
 private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = CardShape
     Column(
         modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape).clickable(onClick = onClick).padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -581,7 +581,7 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
             val activeModelName = status?.pinned ?: status?.model?.ifBlank { null }
             // The open session's model; without a session, the list below says it all.
             if (status != null) Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = CardShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
@@ -695,7 +695,7 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
             } else {
                 usage.gpus.forEachIndexed { idx, gpu ->
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CardShape,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, PoColors.Moss.copy(alpha = 0.25f)),
                         modifier = Modifier.fillMaxWidth()
@@ -763,7 +763,7 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = CardShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
@@ -837,7 +837,7 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
                 detectedModels.forEach { m ->
                     val isCurrent = m == activeModelName
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CardShape,
                         color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         border = if (isCurrent) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier.fillMaxWidth()
@@ -924,7 +924,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
             val currentLoading = state.status?.loading ?: state.globalLoading
             if (currentLoading != null) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CardShape,
                     color = PoColors.Amber.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
@@ -973,7 +973,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
 
             // 1-Click Reasoning Effort Selector
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = CardShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1064,7 +1064,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
             }
             if (activeModel != null && activeModel.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CardShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1141,7 +1141,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
             val secondaryCandidates = state.status?.secondaryCandidates ?: emptyList()
             if (secondaryCandidates.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = CardShape,
                     color = PoColors.Moss.copy(alpha = 0.08f),
                     border = BorderStroke(1.dp, PoColors.Moss.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1218,7 +1218,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
 
             // Subagent Model & Concurrency Configuration
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = CardShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1309,7 +1309,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
 
 @Composable
 private fun ModelCard(name: String, hint: String, chosen: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = CardShape
     Surface(Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick), shape = shape, color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1324,7 +1324,7 @@ private fun ModelCard(name: String, hint: String, chosen: Boolean, onClick: () -
 @Composable
 private fun LoadedModels(state: AppState, pcId: String?, models: List<LoadedModelRec>, sessionModel: String?) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = CardShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()

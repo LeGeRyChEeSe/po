@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.sp
 /* The cockpit's look: cards with their top-right corner cut, a dotted sky behind, one colour per
  * meaning (amber: needs you; the theme's primary: working; violet: Po Labs; green: fine). */
 
+/** The shape of every card of the app: the cockpit's, its top-right corner cut. */
+internal val CardShape = CutCornerShape(topEnd = 14.dp)
+
 /** Po Labs' colour, the same in every theme. */
 @Composable
 internal fun labsColor(): Color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFA98BFF) else Color(0xFF6A45E0)
@@ -57,7 +60,7 @@ private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f
 /** A cockpit card: the top-right corner cut, a fine edge in the card's colour. */
 @Composable
 internal fun CutCard(edge: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val shape = CutCornerShape(topEnd = 14.dp)
+    val shape = CardShape
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             modifier

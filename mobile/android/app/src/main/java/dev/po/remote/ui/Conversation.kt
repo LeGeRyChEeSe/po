@@ -408,7 +408,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                         if (loading != null) {
                             Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = CardShape,
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.5f)),
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -567,7 +567,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
             Column(Modifier.padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(question.question, style = MaterialTheme.typography.titleMedium)
                 question.options.forEachIndexed { i, option ->
-                    Card(Modifier.fillMaxWidth().clickable { state.send(InputRec.Answer(question.id, i.toUInt(), null)) }) {
+                    Card(Modifier.fillMaxWidth().clip(CardShape).clickable { state.send(InputRec.Answer(question.id, i.toUInt(), null)) }, shape = CardShape) {
                         Column(Modifier.padding(12.dp)) {
                             Text(option.label, fontWeight = FontWeight.SemiBold)
                             if (option.description.isNotBlank()) Text(option.description, style = MaterialTheme.typography.bodySmall)
@@ -1143,7 +1143,7 @@ private fun SubagentsSheet(subagents: List<SubagentRec>, onClose: () -> Unit, on
         LazyColumn(Modifier.navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Text(stringResource(R.string.subagents), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 4.dp)) }
             itemsIndexed(subagents.reversed()) { _, s ->
-                Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onOpen(s.id) }, shape = RoundedCornerShape(14.dp), color = LocalPo.current.work) {
+                Surface(Modifier.fillMaxWidth().clip(CardShape).clickable { onOpen(s.id) }, shape = CardShape, color = LocalPo.current.work) {
                     // The agent and its state, its model in small, then what it does: one thing per
                     // line, nothing squeezed against the edge.
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.Top) {
@@ -1422,7 +1422,7 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
         }
         ItemKind.NOTICE -> Text(row.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = FontStyle.Italic)
         ItemKind.WARNING -> Text(row.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-        ItemKind.OUTPUT -> Surface(shape = RoundedCornerShape(14.dp), color = po.work, modifier = Modifier.fillMaxWidth().border(1.dp, po.workBorder, RoundedCornerShape(14.dp))) {
+        ItemKind.OUTPUT -> Surface(shape = CardShape, color = po.work, modifier = Modifier.fillMaxWidth().border(1.dp, po.workBorder, CardShape)) {
             SelectionContainer {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(row.title, style = Mono, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)

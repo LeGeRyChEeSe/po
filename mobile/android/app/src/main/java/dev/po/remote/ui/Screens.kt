@@ -169,7 +169,7 @@ private fun SignInScreen(state: AppState, snackbar: SnackbarHostState) {
             if (code == null) {
                 Button(onClick = { state.beginSignIn() }, enabled = state.busyText == null) { Text(stringResource(R.string.sign_in)) }
             } else {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Card(shape = CardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.sign_in_code))
                         Spacer(Modifier.height(8.dp))
@@ -227,7 +227,7 @@ fun Waiting(text: String) {
 /** A newer app is out: what it is, and the button that installs it (with its download). */
 @Composable
 internal fun UpdateCard(state: AppState, version: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+    Card(shape = CardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.update_available, version), style = MaterialTheme.typography.titleSmall)
             val progress = state.updateProgress
@@ -246,7 +246,7 @@ internal fun UpdateCard(state: AppState, version: String) {
 
 @Composable
 fun Hint(text: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+    Card(shape = CardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Text(text, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -358,7 +358,7 @@ private fun Section(text: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(s: SessionRec, onLong: (() -> Unit)?, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clip(CardDefaults.shape).combinedClickable(onClick = onClick, onLongClick = onLong)) {
+    Card(shape = CardShape, modifier = Modifier.fillMaxWidth().clip(CardShape).combinedClickable(onClick = onClick, onLongClick = onLong)) {
         // The title over the full width, its state below it, then the details on one line: a
         // badge beside the title squeezed both into wrapping.
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -500,7 +500,7 @@ private fun SettingsScreen(state: AppState, snackbar: SnackbarHostState) {
 @Composable
 private fun ThemeRow(theme: AppTheme, selected: Boolean, onClick: () -> Unit) {
     PoTheme(theme, dev.po.remote.PoApp.instance.state.appearance) {
-        val shape = RoundedCornerShape(14.dp)
+        val shape = CardShape
         Surface(
             Modifier.fillMaxWidth().clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape).clickable(onClick = onClick),
             shape = shape,

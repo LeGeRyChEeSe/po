@@ -331,7 +331,7 @@ private fun RequestRow(r: LabsRequestRec, place: Int, current: Boolean, onUp: ((
 
 @Composable
 private fun Card(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = CardShape, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
     }
 }
@@ -357,7 +357,7 @@ private fun Composer(hint: String, onSend: (String) -> Unit) {
 @Composable
 internal fun LabsHomeCard(overview: uniffi.po_mobile.LabsOverviewRec, onClick: () -> Unit) {
     val labs = overview.state
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+    Surface(shape = CardShape, color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth().clip(CardShape).clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
                 labs.active() -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
