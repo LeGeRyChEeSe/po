@@ -163,6 +163,10 @@ fn open<'a>(spec: &'a Spec, access: &'a Access) -> std::pin::Pin<Box<dyn std::fu
             Some(jump) => {
                 let mut hop = crate::address::parse(jump).map_err(|e| ConnectError::Failed(format!("jump host: {e}")))?;
                 hop.protocol = crate::address::Protocol::Ssh;
+                // The key named for the machine opens the one in between too, unless its own is named.
+                if hop.key.is_none() {
+                    hop.key.clone_from(&spec.key);
+                }
                 // The jump host's own password, if Po keeps one; the key accepted fits either.
                 let hop_access = Access { secret: crate::secrets::load(&hop.secret_key()), trust: access.trust.clone() };
                 let hop_link = open(&hop, &hop_access).await?;
@@ -477,5 +481,37 @@ mod tests {
         assert_eq!(left.stdout_text().trim(), "", "the command stopped at the limit is killed there");
         let (here, names) = folders(remote.host.as_ref(), "~").await.unwrap();
         assert!(here.starts_with('/') && !names.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod through {
+    use super::*;
+
+    /// Through a machine in between (`PO_TEST_SSH_JUMP`, `user@host`): here the same machine,
+    /// reached again from itself on 127.0.0.1.
+    #[tokio::test]
+    #[ignore]
+    async fn a_machine_is_reached_through_another() {
+        let (Ok(jump), Ok(key)) = (std::env::var("PO_TEST_SSH_JUMP"), std::env::var("PO_TEST_SSH_KEY")) else { return };
+        let user = jump.split('@').next().unwrap().to_owned();
+        let spec = Spec {
+            protocol: crate::address::Protocol::Ssh,
+            user: Some(user),
+            host: "127.0.0.1".into(),
+            path: "~".into(),
+            key: Some(key),
+            jump: Some(jump),
+            ..Spec::default()
+        };
+        let access = Access::default();
+        let remote = match open_project(&spec, access.clone()).await {
+            Err(ConnectError::UnknownKey { fingerprint, .. }) => {
+                open_project(&spec, Access { trust: Some(fingerprint), ..access }).await.unwrap()
+            }
+            other => other.unwrap(),
+        };
+        let out = remote.host.exec("echo $SSH_CONNECTION", None, Duration::from_secs(10), None).await.unwrap();
+        assert!(out.stdout_text().starts_with("127.0.0.1"), "{}", out.stdout_text());
     }
 }
