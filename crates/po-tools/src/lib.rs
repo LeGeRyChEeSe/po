@@ -14,6 +14,7 @@ pub mod jobs;
 pub mod media;
 pub mod memory;
 pub mod rules;
+pub mod remote;
 pub mod search;
 pub mod shell;
 pub mod skills;

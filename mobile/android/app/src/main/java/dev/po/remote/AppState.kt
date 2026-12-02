@@ -483,6 +483,30 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.shareConnect(pc, path, user, password, remember) }, failed = { failed() }, done = done)
     }
 
+    /** What the PC reads of an address (Auto mode) and what the machine offers; `null` when the PC could not say. */
+    fun remoteProbe(pc: String, address: String, done: (uniffi.po_mobile.RemoteProbeRec?) -> Unit) {
+        app.io.execute {
+            val probe = runCatching { app.core.remoteProbe(pc, address) }.getOrNull()
+            ui { done(probe) }
+        }
+    }
+
+    /** The PC connects to a remote folder (and adds it as a project with `add`); the state says what to ask the user next. */
+    fun remoteConnect(
+        pc: String, spec: uniffi.po_mobile.RemoteSpecRec, secret: String?, remember: Boolean, trust: String?, add: Boolean, name: String?,
+        failed: () -> Unit, done: (uniffi.po_mobile.RemoteStateRec) -> Unit,
+    ) {
+        work(null, { app.core.remoteConnect(pc, spec, secret, remember, trust, add, name) }, failed = { failed() }) {
+            if (it.project != null) loadProjects(pc)
+            done(it)
+        }
+    }
+
+    /** The folders of a remote machine in `path` (its home without), `..` first. */
+    fun remoteBrowse(pc: String, spec: uniffi.po_mobile.RemoteSpecRec, path: String?, done: (List<uniffi.po_mobile.PlaceRec>) -> Unit) {
+        work(null, { app.core.remoteBrowse(pc, spec, path) }, failed = { done(emptyList()) }, done = done)
+    }
+
     fun openProject(pc: String, project: ProjectRec) {
         sessions = emptyList()
         go(Screen.Project(pc, project.path, project.name))

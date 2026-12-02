@@ -264,7 +264,7 @@ private fun ProjectCard(state: AppState, pc: String, p: ProjectRec, onOpen: () -
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(p.path, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    WhereLine(p)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) { Counts(p) }
@@ -333,7 +333,7 @@ private fun EditProjectSheet(state: AppState, pc: String, p: ProjectRec, onClose
                 Spacer(Modifier.width(14.dp))
                 OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.pj_name)) })
             }
-            Text(p.path, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            WhereLine(p, full = true)
             advice?.let { Text(it, fontSize = 13.sp, color = LocalPo.current.warn) }
             // The images: an icon and a background, from the phone or the PC.
             Overline(stringResource(R.string.pi_title), modifier = Modifier.padding(top = 6.dp))
@@ -382,7 +382,25 @@ private fun EditProjectSheet(state: AppState, pc: String, p: ProjectRec, onClose
     }
 }
 
-private enum class Adding { Choose, Create, Import, Share }
+private enum class Adding { Choose, Create, Import, Share, Remote }
+
+/** Where a project is: its folder on the PC, or `SSH · atlas:/home/alex/bots` for one on another machine. */
+@Composable
+internal fun WhereLine(p: ProjectRec, full: Boolean = false) {
+    val remote = p.remote
+    if (remote != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "SSH", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(remote, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (full) 3 else 1, overflow = TextOverflow.Ellipsis)
+        }
+    } else {
+        Text(p.path, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (full) 3 else 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /** "+": a new project in a folder made for it, a folder already there, or a network share. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -397,6 +415,7 @@ private fun AddProjectSheet(state: AppState, pc: String, onClose: () -> Unit) {
                     Text(stringResource(R.string.pj_add), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp))
                     Choice(Icons.Default.Add, stringResource(R.string.pj_create), stringResource(R.string.pj_create_hint)) { step = Adding.Create }
                     Choice(PoIcons.File, stringResource(R.string.pj_import), stringResource(R.string.pj_import_hint)) { step = Adding.Import }
+                    Choice(PoIcons.Remote, stringResource(R.string.pj_remote), stringResource(R.string.pj_remote_hint)) { step = Adding.Remote }
                     Choice(Icons.Default.Lock, stringResource(R.string.pj_share), stringResource(R.string.pj_share_hint)) { step = Adding.Share }
                 }
                 Adding.Create -> CreateProject(state, pc, onBack = { step = Adding.Choose }, onDone = onClose)
@@ -407,6 +426,7 @@ private fun AddProjectSheet(state: AppState, pc: String, onClose: () -> Unit) {
                     start = path
                     step = Adding.Import
                 }
+                Adding.Remote -> ConnectRemote(state, pc, onBack = { step = Adding.Choose }, onShare = { step = Adding.Share }, onDone = onClose)
             }
         }
     }
@@ -491,13 +511,16 @@ private fun ConnectShare(state: AppState, pc: String, onBack: () -> Unit, onConn
  * folder's subfolders; [pick] takes the folder shown.
  */
 @Composable
-private fun FolderPicker(state: AppState, pc: String, from: String?, pick: String, onBack: () -> Unit, images: Boolean = false, onFile: (String) -> Unit = {}, onPick: (String) -> Unit) {
+internal fun FolderPicker(
+    state: AppState, pc: String, from: String?, pick: String, onBack: () -> Unit, images: Boolean = false, onFile: (String) -> Unit = {},
+    remote: uniffi.po_mobile.RemoteSpecRec? = null, onPick: (String) -> Unit,
+) {
     var path by remember { mutableStateOf(from) }
     var places by remember { mutableStateOf<List<PlaceRec>?>(null) }
     val trail = remember { mutableListOf<String?>() }
     LaunchedEffect(path) {
         places = null
-        state.browse(pc, path, images) { places = it }
+        if (remote != null) state.remoteBrowse(pc, remote, path) { places = it } else state.browse(pc, path, images) { places = it }
     }
     BackHandler { if (trail.isNotEmpty()) path = trail.removeAt(trail.size - 1) else onBack() }
     Row(verticalAlignment = Alignment.CenterVertically) {

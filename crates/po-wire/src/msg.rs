@@ -125,6 +125,69 @@ pub struct ProjectInfo {
     /// The images the user chose for it, on the PC (fetched with [`Request::Image`]).
     pub icon_image: Option<String>,
     pub background: Option<String>,
+    /// A folder of another machine (`atlas:/home/alex/bots`): `path` is then its anchor on
+    /// the PC, which sessions are opened in.
+    pub remote: Option<String>,
+}
+
+/// A remote folder as the user describes it: `address` read in Auto mode (`user@host:path`, an
+/// `~/.ssh/config` alias, a URI), the other fields overriding what it says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSpecInfo {
+    pub address: String,
+    /// `auto`, `ssh`, `sftp`, `scp`, `ftp`, `ftps`, `smb`, `webdav`.
+    pub protocol: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    /// The folder there.
+    pub path: Option<String>,
+    /// A private key file of the PC.
+    pub key: Option<String>,
+    /// A machine to go through first (an SSH tunnel): `user@host[:port]` or an alias.
+    pub jump: Option<String>,
+}
+
+/// What the PC found of an address: read, completed by `~/.ssh/config`, and what the machine
+/// answers on its ports (no login tried).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteProbeInfo {
+    pub host: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub path: String,
+    /// The `~/.ssh/config` alias the address named.
+    pub alias: Option<String>,
+    pub key: Option<String>,
+    pub jump: Option<String>,
+    /// The protocols the machine offers, the likeliest first.
+    pub protocols: Vec<String>,
+    /// Its SSH and FTP greetings.
+    pub ssh: Option<String>,
+    pub ftp: Option<String>,
+    /// The aliases of the PC's `~/.ssh/config`, to pick from.
+    pub aliases: Vec<String>,
+    /// Why the address could not be read.
+    pub error: Option<String>,
+}
+
+/// Where connecting to a remote folder stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteState {
+    /// `ok`; `key`: a machine never met, its key to accept (`fingerprint`); `changed`: its key
+    /// changed, refused; `secret`: a password is needed; `refused`: the password was refused.
+    pub status: String,
+    pub host: String,
+    pub algorithm: String,
+    pub fingerprint: String,
+    /// The folder there, found (links resolved).
+    pub root: Option<String>,
+    /// The system there (`Linux aarch64 (Debian GNU/Linux 13)`).
+    pub system: Option<String>,
+    /// The project added, by its anchor's path.
+    pub project: Option<String>,
 }
 
 /// An engine of the PC: installed, serving, or both.
@@ -300,6 +363,30 @@ pub enum Request {
         #[serde(default)]
         source: Option<String>,
     },
+    /// Reads an address in Auto mode and asks the machine what it offers.
+    RemoteProbe { address: String },
+    /// Connects to a remote folder from the PC: `secret` a password or key passphrase (kept in
+    /// Windows' Credential Manager, `remember`: across restarts), `trust` the fingerprint of a new
+    /// machine the user accepted. `add`: the folder becomes a project (`name`).
+    RemoteConnect {
+        spec: RemoteSpecInfo,
+        #[serde(default)]
+        secret: Option<String>,
+        #[serde(default)]
+        remember: bool,
+        #[serde(default)]
+        trust: Option<String>,
+        #[serde(default)]
+        add: bool,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// The folders of a remote machine in `path` (its home folder without), as [`Reply::Places`].
+    RemoteBrowse {
+        spec: RemoteSpecInfo,
+        #[serde(default)]
+        path: Option<String>,
+    },
     /// Connects a network share (`\\server\share`) with its user and password; `remember`:
     /// the PC keeps the password.
     ShareConnect {
@@ -454,8 +541,10 @@ pub enum Reply {
     Models { models: Vec<ModelChoice> },
     /// The PC's engines ([`Request::Engines`]), found in `millis` milliseconds.
     Engines { engines: Vec<EngineInfo>, millis: u64 },
-    /// Folders of the PC ([`Request::Browse`]).
+    /// Folders of the PC ([`Request::Browse`]), or of a remote machine ([`Request::RemoteBrowse`]).
     Places { places: Vec<PlaceInfo> },
+    RemoteProbe { probe: RemoteProbeInfo },
+    Remote { state: RemoteState },
     Sessions { sessions: Vec<SessionInfo> },
     Done { text: String },
     Menu { menu: Option<Menu> },

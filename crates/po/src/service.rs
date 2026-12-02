@@ -826,6 +826,15 @@ impl Service {
         }
         // A folder that no longer exists is no project to open a session in.
         projects.retain(|p| Path::new(&p.path).is_dir());
+        // A folder of another machine is shown as that folder, not as its anchor here.
+        for project in &mut projects {
+            if let Some((remote, name)) = crate::remote_project::shown(Path::new(&project.path)) {
+                if project.name.is_empty() || project.name == folder_name(&project.path) {
+                    project.name = name;
+                }
+                project.remote = Some(remote);
+            }
+        }
         projects.sort_by(|a, b| (b.live > 0).cmp(&(a.live > 0)).then(b.last.cmp(&a.last)));
         projects
     }
@@ -1210,6 +1219,17 @@ impl Backend for Service {
                 }
             }
             Request::Browse { path, images } => match crate::projects::browse_with(path.as_deref(), images) {
+                Ok(places) => Reply::Places { places },
+                Err(message) => Reply::Error { message },
+            },
+            Request::RemoteProbe { address } => Reply::RemoteProbe { probe: crate::remote_project::probe_info(&address).await },
+            Request::RemoteConnect { spec, secret, remember, trust, add, name } => {
+                match crate::remote_project::connect_for_phone(&spec, secret, remember, trust, add, name).await {
+                    Ok(state) => Reply::Remote { state },
+                    Err(message) => Reply::Error { message },
+                }
+            }
+            Request::RemoteBrowse { spec, path } => match crate::remote_project::browse_for_phone(&spec, path.as_deref()).await {
                 Ok(places) => Reply::Places { places },
                 Err(message) => Reply::Error { message },
             },

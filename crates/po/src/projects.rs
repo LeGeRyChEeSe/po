@@ -118,6 +118,10 @@ pub fn same(a: &str, b: &str) -> bool {
 /// A folder of Po's own, never shown as a project: Po Labs and its trials, Po's settings, a
 /// temporary folder, an agent's scratch space.
 pub fn technical(path: &str) -> bool {
+    // The anchor of a folder of another machine is in Po's data, yet it is the user's project.
+    if crate::remote_project::spec_at(Path::new(path)).is_some() {
+        return false;
+    }
     let p = path.replace('\\', "/").to_lowercase();
     let under = |dir: Option<std::ffi::OsString>| {
         dir.map(|d| d.to_string_lossy().replace('\\', "/").to_lowercase().trim_end_matches('/').to_owned())

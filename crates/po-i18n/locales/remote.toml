@@ -1,0 +1,75 @@
+# Projects on other machines (SSH): `po remote`, connecting a session.
+
+[remote.unknown_key]
+fr = """Première connexion à {host}. Sa clé ({algorithm}) a pour empreinte :
+    {fingerprint}
+Comparez-la à celle que donne la machine elle-même (ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub, ou dropbearkey -y -f … pour Dropbear)."""
+en = """First connection to {host}. Its key ({algorithm}) has the fingerprint:
+    {fingerprint}
+Compare it with what the machine itself gives (ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub, or dropbearkey -y -f … for Dropbear)."""
+
+[remote.accept_key]
+fr = "Accepter cette machine ? [o/N]"
+en = "Accept this machine? [y/N]"
+
+[remote.key_refused]
+fr = "machine refusée : rien n'a été envoyé"
+en = "machine refused: nothing was sent"
+
+[remote.password_refused]
+fr = "{host} a refusé le mot de passe."
+en = "{host} refused the password."
+
+[remote.password]
+fr = "Mot de passe (ou phrase de la clé) pour {host} :"
+en = "Password (or key passphrase) for {host}:"
+
+[remote.no_password]
+fr = "connexion annulée : aucun mot de passe donné"
+en = "connection cancelled: no password given"
+
+[remote.remember]
+fr = "Le garder dans le Gestionnaire d'identification de Windows pour les prochaines fois ? [o/N]"
+en = "Keep it in the Windows Credential Manager for next time? [y/N]"
+
+[remote.failed]
+fr = "connexion impossible : {error}"
+en = "cannot connect: {error}"
+
+[remote.none]
+fr = "Aucun projet distant pour le moment."
+en = "No remote project yet."
+
+[remote.usage]
+fr = """  po remote <adresse>        ouvre une session dans un dossier distant (SSH)
+                             ex. : po remote alex@192.168.1.2:~/bots, po remote atlas:~/bots
+                             -i <fichier> : la clé privée à utiliser (sinon celles de ~/.ssh)
+  po remote forget <nom>     oublie un projet distant (son mot de passe et sa clé acceptée)"""
+en = """  po remote <address>        opens a session in a remote folder (SSH)
+                              e.g. po remote alex@192.168.1.2:~/bots, po remote atlas:~/bots
+                              -i <file>: the private key to use (else those of ~/.ssh)
+  po remote forget <name>     forgets a remote project (its password and its accepted key)"""
+
+[remote.unknown]
+fr = "aucun projet distant nommé « {name} » (voir po remote list)"
+en = "no remote project named \"{name}\" (see po remote list)"
+
+[remote.forgotten]
+fr = "{name} oublié : mot de passe et clé acceptée retirés"
+en = "{name} forgotten: password and accepted key removed"
+
+[remote.ssh_only]
+fr = "{protocol} : un dossier distant s'ouvre en SSH depuis le terminal ; un partage Windows (SMB) s'ouvre comme un dossier de ce PC"
+en = "{protocol}: a remote folder opens over SSH from the terminal; a Windows share (SMB) opens as a folder of this PC"
+
+[remote.connecting]
+fr = "Connexion à {host}…"
+en = "Connecting to {host}…"
+
+[remote.smb_as_share]
+fr = "Un partage Windows (SMB) s'ajoute comme un dossier de ce PC : choisissez « Partage réseau »."
+en = "A Windows share (SMB) is added as a folder of this PC: choose \"Network share\"."
+
+[remote.not_yet]
+fr = "{protocol} : pas encore pris en charge pour un projet - utilisez SSH (SFTP et SCP passent aussi par SSH)."
+en = "{protocol}: not supported for a project yet - use SSH (SFTP and SCP go through SSH too)."

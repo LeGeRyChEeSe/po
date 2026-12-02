@@ -360,7 +360,9 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                 },
             )
             if (status != null) {
-                StatusStrip(status, onHardware = { state.openHardware(screen.pc) }, onContext = { contextOpen = true })
+                // A folder of another machine: `atlas:/home/alex/dashboard`, not its anchor on the PC.
+                val remote = state.projects[screen.pc]?.firstOrNull { p -> sameFolder(status.workspace, p.path) }?.remote
+                StatusStrip(status, remote, onHardware = { state.openHardware(screen.pc) }, onContext = { contextOpen = true })
             }
             status?.goals?.takeIf { it.isNotEmpty() }?.let { GoalsBar(it) }
             val activeLoading = status?.loading ?: state.globalLoading
@@ -2227,8 +2229,8 @@ private fun LowWorkRow(
 }
 
 @Composable
-private fun StatusStrip(status: StatusRec, onHardware: () -> Unit, onContext: () -> Unit) {
-    val workspace = status.workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() }
+private fun StatusStrip(status: StatusRec, remote: String?, onHardware: () -> Unit, onContext: () -> Unit) {
+    val workspace = remote ?: status.workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() }
     val branch = status.branch?.takeIf { it.isNotBlank() }
     val hasDiff = status.gitAdded > 0u || status.gitRemoved > 0u
 

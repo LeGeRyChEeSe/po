@@ -9,6 +9,9 @@
 //! ourselves, which neutralizes `..` before any disk access.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use crate::remote::Remote;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum PathError {
@@ -33,6 +36,9 @@ pub struct Workspace {
     /// a cut to size (2026-11-29: 185 shell reads outside the project in one session). Writing
     /// stays confined.
     read_anywhere: bool,
+    /// A project on another machine: the root is then a local anchor standing for its folder
+    /// there, and the tools work through the connection (see [`crate::remote`]).
+    remote: Option<Arc<Remote>>,
 }
 
 impl Workspace {
@@ -41,7 +47,7 @@ impl Workspace {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         let root = canonical(root);
-        Self { root, read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false }
+        Self { root, read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false, remote: None }
     }
 
     /// Opens reading everywhere (see `read_anywhere`); writing is unchanged.
@@ -51,6 +57,49 @@ impl Workspace {
 
     pub fn reads_everywhere(&self) -> bool {
         self.read_anywhere
+    }
+
+    /// The project is on another machine: the root stands for its folder there.
+    pub fn set_remote(&mut self, remote: Arc<Remote>) {
+        self.remote = Some(remote);
+    }
+
+    pub fn remote(&self) -> Option<&Arc<Remote>> {
+        self.remote.as_ref()
+    }
+
+    /// For a remote project, the connection and the path there that a resolved path stands for.
+    pub fn remote_target(&self, path: &Path) -> Option<(Arc<Remote>, String)> {
+        let remote = self.remote.as_ref()?;
+        Some((remote.clone(), remote.path_of(&self.root, path)))
+    }
+
+    /// What the user and the model call the project's folder: the local path, or `label:path`
+    /// for a remote one.
+    pub fn display_root(&self) -> String {
+        match &self.remote {
+            Some(remote) => format!("{}:{}", remote.label, remote.root),
+            None => self.root.display().to_string(),
+        }
+    }
+
+    /// A path written for a remote project: `~` expanded, an absolute path under the root made
+    /// relative to it. `Err` holds an absolute path elsewhere there (normalized), `None` when it
+    /// climbs past `/`.
+    fn remote_relative(&self, remote: &Remote, candidate: &str) -> Result<String, Option<String>> {
+        let candidate = remote.expand(candidate);
+        if !candidate.starts_with('/') {
+            return Ok(candidate);
+        }
+        let normal = crate::remote::normal(&candidate).ok_or(None)?;
+        let root = remote.root.trim_end_matches('/');
+        if normal == root {
+            return Ok(".".into());
+        }
+        match normal.strip_prefix(&format!("{root}/")) {
+            Some(rest) => Ok(rest.to_owned()),
+            None => Err(Some(normal)),
+        }
     }
 
     /// Opens a folder outside the workspace for reading and writing, by absolute path.
@@ -77,6 +126,21 @@ impl Workspace {
     /// Like [`resolve`](Self::resolve), but also accepts an absolute path located under a folder
     /// opened for reading. `..` is neutralized the same way there.
     pub fn resolve_for_read(&self, candidate: &str) -> Result<PathBuf, PathError> {
+        if let Some(remote) = &self.remote {
+            let trimmed = candidate.trim();
+            return match self.remote_relative(remote, trimmed) {
+                Ok(relative) => match self.resolve_relative(Path::new(&relative)) {
+                    Err(PathError::Escapes(_)) if self.read_anywhere => {
+                        let joined = format!("{}/{relative}", remote.root.trim_end_matches('/'));
+                        crate::remote::normal(&joined).map(PathBuf::from).ok_or_else(|| PathError::Escapes(trimmed.to_owned()))
+                    }
+                    other => other,
+                },
+                Err(Some(absolute)) if self.read_anywhere => Ok(PathBuf::from(absolute)),
+                Err(Some(_)) => Err(PathError::Absolute(trimmed.to_owned())),
+                Err(None) => Err(PathError::Escapes(trimmed.to_owned())),
+            };
+        }
         let owned = simplified(PathBuf::from(candidate.trim()));
         let path = owned.as_path();
         if path.is_absolute() || has_windows_prefix(path) {
@@ -84,7 +148,7 @@ impl Workspace {
             for path in std::iter::once(path).chain(canonical.as_deref()) {
                 for root in &self.read_roots {
                     if let Ok(relative) = path.strip_prefix(root) {
-                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false };
+                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false, remote: None };
                         return inner.resolve_relative(relative);
                     }
                 }
@@ -114,6 +178,12 @@ impl Workspace {
             return Err(PathError::Empty);
         }
 
+        if let Some(remote) = &self.remote {
+            return match self.remote_relative(remote, candidate) {
+                Ok(relative) => self.resolve_relative(Path::new(&relative)),
+                Err(_) => Err(PathError::Absolute(candidate.to_owned())),
+            };
+        }
         let owned = simplified(PathBuf::from(candidate));
         let path = owned.as_path();
         if path.is_absolute() || has_windows_prefix(path) {
@@ -129,7 +199,7 @@ impl Workspace {
                 }
                 for root in &self.write_roots {
                     if let Ok(relative) = path.strip_prefix(root) {
-                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false };
+                        let inner = Workspace { root: root.clone(), read_roots: Vec::new(), write_roots: Vec::new(), read_anywhere: false, remote: None };
                         return inner.resolve_relative(relative);
                     }
                 }

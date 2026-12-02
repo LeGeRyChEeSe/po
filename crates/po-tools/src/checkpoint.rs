@@ -4,6 +4,13 @@
 //! conversation. What the shell changes is not seen: said when undoing.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::remote::Remote;
+
+/// A file as a turn found it: its path, its content (`None`: it did not exist), and the machine
+/// it is on when not this one.
+type Kept = (PathBuf, Option<Vec<u8>>, Option<Arc<Remote>>);
 
 /// Turns kept, the most recent last.
 const KEEP_TURNS: usize = 20;
@@ -14,8 +21,9 @@ const MAX_FILE: u64 = 5 * 1024 * 1024;
 struct Turn {
     /// Messages in the conversation when the turn began.
     messages: usize,
-    /// Each file the turn changed, with its content before (`None`: it did not exist).
-    files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// Each file the turn changed, with its content before (`None`: it did not exist), and the
+    /// machine it is on when it is not this one.
+    files: Vec<Kept>,
     /// Files too big to keep.
     skipped: Vec<PathBuf>,
 }
@@ -42,6 +50,12 @@ pub fn begin_turn(messages: usize) {
 /// `path` is about to change: its content now is kept, if it is the first change this turn.
 pub fn remember(path: &Path) {
     global().remember(path);
+}
+
+/// A file of a remote project is about to change; `before` is its content now (`None`: it does
+/// not exist), read through the connection.
+pub fn remember_remote(remote: Arc<Remote>, path: String, before: Option<Vec<u8>>) {
+    global().remember_remote(remote, path, before);
 }
 
 /// Undoes the last `n` turns: their files as they were before the first of them. `None` when
@@ -83,16 +97,31 @@ impl Checkpoints {
         let Some(turn) = self.turns.last_mut() else {
             return;
         };
-        if turn.files.iter().any(|(p, _)| p == path) || turn.skipped.iter().any(|p| p == path) {
+        if turn.files.iter().any(|(p, _, _)| p == path) || turn.skipped.iter().any(|p| p == path) {
             return;
         }
         match std::fs::metadata(path) {
             Ok(meta) if meta.len() > MAX_FILE => turn.skipped.push(path.to_path_buf()),
             Ok(_) => match std::fs::read(path) {
-                Ok(bytes) => turn.files.push((path.to_path_buf(), Some(bytes))),
+                Ok(bytes) => turn.files.push((path.to_path_buf(), Some(bytes), None)),
                 Err(_) => turn.skipped.push(path.to_path_buf()),
             },
-            Err(_) => turn.files.push((path.to_path_buf(), None)),
+            Err(_) => turn.files.push((path.to_path_buf(), None, None)),
+        }
+    }
+
+    pub fn remember_remote(&mut self, remote: Arc<Remote>, path: String, before: Option<Vec<u8>>) {
+        let Some(turn) = self.turns.last_mut() else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        if turn.files.iter().any(|(p, _, _)| *p == path) || turn.skipped.contains(&path) {
+            return;
+        }
+        if before.as_ref().is_some_and(|b| b.len() as u64 > MAX_FILE) {
+            turn.skipped.push(path);
+        } else {
+            turn.files.push((path, before, Some(remote)));
         }
     }
 }
@@ -126,15 +155,33 @@ impl Checkpoints {
             ..Rewound::default()
         };
         // From the latest turn back to the oldest: what each file was before the oldest turn wins.
-        let mut before: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+        let mut before: Vec<Kept> = Vec::new();
         for turn in undone.iter().rev() {
-            for (path, content) in &turn.files {
-                before.retain(|(p, _)| p != path);
-                before.push((path.clone(), content.clone()));
+            for (path, content, remote) in &turn.files {
+                before.retain(|(p, _, _)| p != path);
+                before.push((path.clone(), content.clone(), remote.clone()));
             }
             out.failed.extend(turn.skipped.iter().cloned());
         }
-        for (path, content) in before {
+        for (path, content, remote) in before {
+            if let Some(remote) = remote {
+                let at = path.to_string_lossy().replace('\\', "/");
+                let existed = content.is_some();
+                let done = remote.blocking(move |r| {
+                    Box::pin(async move {
+                        match content {
+                            Some(bytes) => r.write(&at, &bytes).await,
+                            None => r.remove(&at).await,
+                        }
+                    })
+                });
+                match (done, existed) {
+                    (Some(Ok(())), true) => out.restored.push(path),
+                    (Some(Ok(())), false) => out.removed.push(path),
+                    _ => out.failed.push(path),
+                }
+                continue;
+            }
             match content {
                 Some(bytes) => match std::fs::write(&path, bytes) {
                     Ok(()) => out.restored.push(path),

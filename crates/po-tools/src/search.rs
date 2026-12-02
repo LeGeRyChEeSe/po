@@ -136,6 +136,9 @@ impl Tool for GlobTool {
     }
 
     async fn run(&self, id: &str, input: Value, ctx: &ToolContext) -> ToolOutcome {
+        if ctx.workspace.remote().is_some() {
+            return glob_remote(id, &input, ctx).await;
+        }
         let (id_owned, ctx) = (id.to_owned(), ctx.clone());
         blocking(id, move |cancel| glob_blocking(&id_owned, &input, &ctx, cancel)).await
     }
@@ -213,6 +216,9 @@ impl Tool for GrepTool {
     }
 
     async fn run(&self, id: &str, input: Value, ctx: &ToolContext) -> ToolOutcome {
+        if ctx.workspace.remote().is_some() {
+            return grep_remote(id, &input, ctx).await;
+        }
         let (id_owned, ctx) = (id.to_owned(), ctx.clone());
         blocking(id, move |cancel| grep_blocking(&id_owned, &input, &ctx, cancel)).await
     }
@@ -292,6 +298,89 @@ fn grep_blocking(id: &str, input: &Value, ctx: &ToolContext, cancel: Arc<AtomicB
         body.push_str(&format!("\n\n[limit of {limit} results reached]"));
     }
     body.push_str(&budget.note());
+    ToolOutcome::ok(id, ctx.clamp(&body)).with_display(po_i18n::t!("tools.grep.display", n = count))
+}
+
+/// Files on the remote machine: listed there (`rg --files`, else `find`), matched here.
+async fn glob_remote(id: &str, input: &Value, ctx: &ToolContext) -> ToolOutcome {
+    let pattern = match required_str(input, "pattern") {
+        Ok(value) => value,
+        Err(err) => return ToolOutcome::error(id, err),
+    };
+    let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(DEFAULT_LIMIT as u64) as usize;
+    let matcher = match glob_to_regex(pattern) {
+        Ok(value) => value,
+        Err(err) => return ToolOutcome::error(id, format!("invalid pattern: {err}")),
+    };
+    let root = match search_root(input, ctx) {
+        Ok(root) => root,
+        Err(err) => return ToolOutcome::error(id, err),
+    };
+    let Some((remote, dir)) = ctx.workspace.remote_target(&root) else {
+        return ToolOutcome::error(id, "no connection to the remote machine");
+    };
+    let (files, cut) = match remote.files(&dir, SKIP_DIRS, MAX_ENTRIES).await {
+        Ok(found) => found,
+        Err(err) => return ToolOutcome::error(id, format!("{}: {err}", ctx.workspace.display_path(&root))),
+    };
+    // Shown as from the project's root, as locally.
+    let prefix = match dir.strip_prefix(&format!("{}/", remote.root.trim_end_matches('/'))) {
+        Some(rel) => format!("{rel}/"),
+        None if dir == remote.root => String::new(),
+        None => format!("{}/", dir.trim_end_matches('/')),
+    };
+    let mut found: Vec<String> = files.iter().filter(|f| matcher.is_match(f)).map(|f| format!("{prefix}{f}")).collect();
+    let note = if cut { format!("\n\n[walk stopped (more than {MAX_ENTRIES} entries scanned): partial results - narrow the pattern to a subfolder]") } else { String::new() };
+    if found.is_empty() {
+        return ToolOutcome::ok(id, format!("no file matches `{pattern}`{note}"));
+    }
+    found.sort();
+    let total = found.len();
+    found.truncate(limit);
+    let mut body = found.join("\n");
+    if total > limit {
+        body.push_str(&format!("\n\n[{limit} of {total} results shown]"));
+    }
+    body.push_str(&note);
+    ToolOutcome::ok(id, ctx.clamp(&body)).with_display(po_i18n::t!("tools.glob.display", n = total, pattern = pattern))
+}
+
+/// Lines on the remote machine: searched there (`rg`, else `grep`).
+async fn grep_remote(id: &str, input: &Value, ctx: &ToolContext) -> ToolOutcome {
+    let pattern = match required_str(input, "pattern") {
+        Ok(value) => value,
+        Err(err) => return ToolOutcome::error(id, err),
+    };
+    if let Err(err) = RegexBuilder::new(pattern).build() {
+        return ToolOutcome::error(id, format!("invalid expression: {err}"));
+    }
+    let ignore_case = input.get("ignore_case").and_then(Value::as_bool).unwrap_or(false);
+    let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(DEFAULT_LIMIT as u64) as usize;
+    let glob = input.get("glob").and_then(Value::as_str).filter(|g| !g.trim().is_empty());
+    let root = match search_root(input, ctx) {
+        Ok(root) => root,
+        Err(err) => return ToolOutcome::error(id, err),
+    };
+    let Some((remote, target)) = ctx.workspace.remote_target(&root) else {
+        return ToolOutcome::error(id, "no connection to the remote machine");
+    };
+    let (lines, cut) = match remote.grep(&target, pattern, glob, ignore_case, SKIP_DIRS, limit).await {
+        Ok(found) => found,
+        Err(err) => return ToolOutcome::error(id, format!("search failed: {err}")),
+    };
+    if lines.is_empty() {
+        return ToolOutcome::ok(id, format!("no match for `{pattern}`"));
+    }
+    let count = lines.len();
+    // `path:line:text` as there, the line bounded as locally.
+    let mut body = lines
+        .iter()
+        .map(|l| if l.len() > 400 { &l[..clamp_boundary(l, 400)] } else { l.as_str() })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if cut {
+        body.push_str(&format!("\n\n[limit of {limit} results reached]"));
+    }
     ToolOutcome::ok(id, ctx.clamp(&body)).with_display(po_i18n::t!("tools.grep.display", n = count))
 }
 

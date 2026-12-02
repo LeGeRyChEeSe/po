@@ -348,3 +348,23 @@ fn a_message_whose_turn_failed_says_so() {
     turn(&mut c, &[Event::User { text: "again".into() }, Event::TurnStarted, Event::Text { text: "hi".into() }, Event::TurnEnded { interrupted: false, error: None, summary: None }]);
     assert!(matches!(c.items.iter().rev().find(|i| matches!(i, Item::User { .. })), Some(Item::User { failed: None, .. })));
 }
+
+/// A remote folder's requests go over the wire and back; a project listed by an older PC (no
+/// `remote`) still reads.
+#[test]
+fn remote_requests_round_trip_and_old_projects_still_read() {
+    let request = crate::Request::RemoteConnect {
+        spec: crate::RemoteSpecInfo { address: "atlas".into(), protocol: "auto".into(), key: Some("~/.ssh/k".into()), ..Default::default() },
+        secret: None,
+        remember: false,
+        trust: Some("SHA256:abc".into()),
+        add: true,
+        name: None,
+    };
+    let text = serde_json::to_string(&request).unwrap();
+    assert_eq!(serde_json::from_str::<crate::Request>(&text).unwrap(), request);
+    let minimal: crate::Request = serde_json::from_str(r#"{"op":"remote_connect","spec":{"address":"pi"}}"#).unwrap();
+    assert!(matches!(minimal, crate::Request::RemoteConnect { add: false, secret: None, .. }));
+    let old: crate::ProjectInfo = serde_json::from_str(r#"{"path":"/srv/p","name":"p"}"#).unwrap();
+    assert_eq!(old.remote, None);
+}

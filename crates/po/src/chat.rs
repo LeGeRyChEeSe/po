@@ -386,6 +386,9 @@ fn serving_description(models: &[ResolvedModel]) -> String {
 
 /// What the model must know about the machine: given to the main agent and the sub-agents.
 pub fn environment(workspace: &std::path::Path) -> String {
+    if let Some(remote) = crate::remote_project::current() {
+        return crate::remote_project::environment(&remote);
+    }
     let os = match std::env::consts::OS {
         "windows" => "Windows",
         "macos" => "macOS",
@@ -649,9 +652,19 @@ pub async fn run(
         .or_else(|| config.budget.as_deref().and_then(parse_budget))
         .unwrap_or(BudgetMode::Balanced);
 
+    // A folder of another machine: connected before anything is shown, the tools then work there.
+    if let Some(spec) = std::env::current_dir().ok().and_then(|d| crate::remote_project::spec_at(&d)) {
+        if !headless {
+            println!("{}  {}{}", palette.dim, po_i18n::t!("remote.connecting", host = spec.label()), palette.reset);
+        }
+        crate::remote_project::connect_here(!headless && terminal.caps().is_tty).await?;
+    }
     let mut workspace = Workspace::new(std::env::current_dir().map_err(|e| e.to_string())?);
     // Reading is open on the whole machine, as for the shell; writing stays confined.
     workspace.read_everywhere();
+    if let Some(remote) = crate::remote_project::current() {
+        workspace.set_remote(remote);
+    }
     // Po's memory, cited in the prompt: readable (it is written through the `memory` tool).
     for dir in crate::instructions::memory_dirs(workspace.root()) {
         workspace.allow_read(dir);
@@ -731,7 +744,12 @@ pub async fn run(
         registry.register(Arc::new(po_tools::skills::SkillTool::new(extras.skills.clone())));
     }
 
-    let instructions = crate::instructions::load(&workspace_dir);
+    let mut instructions = crate::instructions::load(&workspace_dir);
+    if let Some(remote) = crate::remote_project::current() {
+        let (text, files) = crate::remote_project::instructions(&remote).await;
+        instructions.text.push_str(&text);
+        instructions.files.extend(files);
+    }
     extras.instructions = instructions.files.clone();
     let aware = po_i18n::prefs::get_bool("awareness").unwrap_or(true);
     let mut system = system_prompt(&workspace_dir, &serving_description(&resolved), aware);

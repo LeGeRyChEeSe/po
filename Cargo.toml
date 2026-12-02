@@ -22,6 +22,7 @@ po-agent = { path = "crates/po-agent" }
 po-i18n = { path = "crates/po-i18n" }
 po-wire = { path = "crates/po-wire" }
 po-link = { path = "crates/po-link" }
+po-remote = { path = "crates/po-remote" }
 
 anyhow = "1"
 thiserror = "2"

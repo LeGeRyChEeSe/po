@@ -1,0 +1,431 @@
+//! A project on another machine, reached over SSH from this PC.
+//!
+//! Each one has an *anchor*: a folder of Po's data (`%APPDATA%\po\remote\<name>`) holding a
+//! marker that names the remote folder. A session opened in an anchor - from the terminal, or by
+//! the service for the phone - connects first, then its tools work there: files read and written
+//! through the connection, commands run on that machine. Sessions, the projects list and the
+//! phone know the project by its anchor, like any folder.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use po_remote::{Access, ConnectError, Spec};
+use po_tools::remote::Remote;
+use serde::{Deserialize, Serialize};
+
+/// The file of an anchor that names its remote folder.
+pub const MARKER: &str = ".po-remote.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Marker {
+    spec: Spec,
+}
+
+/// Where the anchors are kept.
+pub fn anchors_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("po").join("remote"))
+}
+
+/// A folder name for the anchor of `spec`: readable (`atlas-bots`), and distinct for each
+/// remote folder.
+fn anchor_name(spec: &Spec) -> String {
+    let last = spec.path.trim_end_matches('/').rsplit('/').next().unwrap_or("").trim_start_matches('~');
+    let base = if last.is_empty() { spec.label() } else { format!("{}-{last}", spec.label()) };
+    let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' }).collect();
+    let hash = spec.uri().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    format!("{}-{:04x}", clean.trim_matches('-'), hash & 0xffff)
+}
+
+/// The remote folder an anchor stands for; `None` for any other folder.
+pub fn spec_at(dir: &Path) -> Option<Spec> {
+    let text = std::fs::read_to_string(dir.join(MARKER)).ok()?;
+    serde_json::from_str::<Marker>(&text).ok().map(|m| m.spec)
+}
+
+/// The anchor of `spec`, made if needed.
+pub fn prepare(spec: &Spec) -> Result<PathBuf, String> {
+    let dir = anchors_dir().ok_or("no data folder")?.join(anchor_name(spec));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let marker = serde_json::to_string_pretty(&Marker { spec: spec.clone() }).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(MARKER), marker).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// The anchors made so far, with what they stand for.
+pub fn all() -> Vec<(PathBuf, Spec)> {
+    let Some(dir) = anchors_dir() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<(PathBuf, Spec)> = entries.flatten().filter_map(|e| spec_at(&e.path()).map(|s| (e.path(), s))).collect();
+    found.sort_by_key(|a| a.1.uri());
+    found
+}
+
+static CURRENT: OnceLock<Arc<Remote>> = OnceLock::new();
+
+/// The remote folder this session works in, once connected.
+pub fn current() -> Option<Arc<Remote>> {
+    CURRENT.get().cloned()
+}
+
+/// Opens the connection when the session's folder is an anchor. In a terminal, a machine met
+/// for the first time shows its key to accept, and a password is asked when no key fits; the
+/// session opened for the phone has had those settled by the service before.
+pub async fn connect_here(interactive: bool) -> Result<(), String> {
+    let Some(spec) = std::env::current_dir().ok().and_then(|d| spec_at(&d)) else { return Ok(()) };
+    if CURRENT.get().is_some() {
+        return Ok(());
+    }
+    let remote = connect(&spec, interactive).await?;
+    po_tools::shell::announce_remote_shell(remote.shell_description());
+    let _ = CURRENT.set(remote);
+    Ok(())
+}
+
+/// Connects to `spec`, asking the user what is missing when `interactive`.
+pub async fn connect(spec: &Spec, interactive: bool) -> Result<Arc<Remote>, String> {
+    use po_i18n::t;
+    let mut access = Access::default();
+    let mut remember = false;
+    loop {
+        match po_remote::open_project(spec, access.clone()).await {
+            Ok(remote) => {
+                if let Some(secret) = &access.secret {
+                    // Kept for the session of Windows at least: what the phone opens next finds it.
+                    let _ = po_remote::secrets::store(&spec.secret_key(), spec.user.as_deref().unwrap_or(""), secret, remember);
+                }
+                return Ok(remote);
+            }
+            Err(ConnectError::UnknownKey { host, algorithm, fingerprint }) if interactive && access.trust.is_none() => {
+                println!("{}", t!("remote.unknown_key", host = host, algorithm = algorithm, fingerprint = fingerprint));
+                if !ask_yes(t!("remote.accept_key")) {
+                    return Err(t!("remote.key_refused").to_owned());
+                }
+                access.trust = Some(fingerprint);
+            }
+            Err(ConnectError::NeedSecret { host, refused }) if interactive => {
+                if refused {
+                    po_remote::secrets::forget(&spec.secret_key());
+                    println!("{}", t!("remote.password_refused", host = host));
+                }
+                let Some(secret) = read_hidden(&t!("remote.password", host = host)) else {
+                    return Err(t!("remote.no_password").to_owned());
+                };
+                remember = ask_yes(t!("remote.remember"));
+                access.secret = Some(secret);
+            }
+            Err(err) => return Err(t!("remote.failed", error = err.to_string()).to_owned()),
+        }
+    }
+}
+
+fn ask_yes(question: &str) -> bool {
+    use std::io::Write;
+    print!("{question} ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).is_ok() && matches!(line.trim().to_lowercase().as_str(), "o" | "oui" | "y" | "yes")
+}
+
+/// Reads a line without showing it.
+fn read_hidden(prompt: &str) -> Option<String> {
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
+    use std::io::Write;
+    print!("{prompt} ");
+    let _ = std::io::stdout().flush();
+    crossterm::terminal::enable_raw_mode().ok()?;
+    let mut text = String::new();
+    let done = loop {
+        match read() {
+            Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => match key.code {
+                KeyCode::Enter => break true,
+                KeyCode::Esc => break false,
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break false,
+                KeyCode::Backspace => {
+                    text.pop();
+                }
+                KeyCode::Char(c) => text.push(c),
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+    };
+    let _ = crossterm::terminal::disable_raw_mode();
+    println!();
+    (done && !text.is_empty()).then_some(text)
+}
+
+/// What the model is told of the machine it works on.
+pub fn environment(remote: &Remote) -> String {
+    format!(
+        "Environment:\n\
+         - workspace: {label}:{root} - a folder of another machine, reached over SSH from the user's PC. Every tool works \
+         there: `read`, `write`, `edit`, `list`, `glob` and `grep` act on that machine's files, `bash` runs there.\n\
+         - system: {system}\n\
+         - `bash` tool: {shell}\n\
+         - commands already run at the root of the workspace: do not use `cd` to go there, and give the tools relative \
+         paths (or absolute paths of that machine).{home}",
+        label = remote.label,
+        root = remote.root,
+        system = remote.system,
+        shell = remote.shell_description(),
+        home = if remote.root == remote.home {
+            "\n- warning: the workspace is the user's home folder there, not a project. Do not search the whole folder \
+             recursively: target a subfolder."
+        } else {
+            ""
+        },
+    )
+}
+
+/// The project's own instructions there (`AGENTS.md`, `CLAUDE.md`, `PO.md` at its root).
+pub async fn instructions(remote: &Remote) -> (String, Vec<PathBuf>) {
+    let mut text = String::new();
+    let mut files = Vec::new();
+    for name in ["AGENTS.md", "CLAUDE.md", "PO.md"] {
+        let path = format!("{}/{name}", remote.root.trim_end_matches('/'));
+        let Ok(bytes) = remote.read(&path).await else { continue };
+        let content = String::from_utf8_lossy(&bytes);
+        let content = content.trim();
+        if content.is_empty() || text.len() + content.len() > 40 * 1024 {
+            continue;
+        }
+        text.push_str(&format!("\n\n## Instructions - {}:{path}\n{content}", remote.label));
+        files.push(PathBuf::from(path));
+    }
+    (text, files)
+}
+
+/// `po remote …`: list the remote projects, forget one, or open a session on an address.
+pub async fn command(argument: Option<&str>, identity: Option<&str>) -> Result<Option<PathBuf>, String> {
+    use po_i18n::t;
+    let argument = argument.unwrap_or("").trim();
+    let (verb, rest) = argument.split_once(' ').map_or((argument, ""), |(v, r)| (v, r.trim()));
+    match verb {
+        "" | "list" | "liste" => {
+            let all = all();
+            if all.is_empty() {
+                println!("{}", t!("remote.none"));
+            }
+            for (dir, spec) in all {
+                println!("  {:<28} {}", spec.label(), spec.uri());
+                println!("  {:<28} {}", "", dir.display());
+            }
+            println!("\n{}", t!("remote.usage"));
+            Ok(None)
+        }
+        "forget" | "oublier" => {
+            let Some((dir, spec)) = all().into_iter().find(|(_, s)| s.uri() == rest || s.label() == rest) else {
+                return Err(t!("remote.unknown", name = rest).to_owned());
+            };
+            po_remote::secrets::forget(&spec.secret_key());
+            po_remote::ssh::forget_host(&spec.host, spec.port());
+            let _ = std::fs::remove_file(dir.join(MARKER));
+            println!("{}", t!("remote.forgotten", name = spec.label()));
+            Ok(None)
+        }
+        address => {
+            let address = if rest.is_empty() { address.to_owned() } else { format!("{address} {rest}") };
+            let mut spec = po_remote::parse(&address)?;
+            if spec.protocol == po_remote::Protocol::Auto {
+                spec.protocol = po_remote::Protocol::Ssh;
+            }
+            if spec.protocol != po_remote::Protocol::Ssh {
+                return Err(t!("remote.ssh_only", protocol = spec.protocol.name()).to_owned());
+            }
+            if let Some(key) = identity {
+                spec.key = Some(key.to_owned());
+            }
+            Ok(Some(prepare(&spec)?))
+        }
+    }
+}
+
+// ---- From the phone, through the service ----
+
+use po_wire::{PlaceInfo, RemoteProbeInfo, RemoteSpecInfo, RemoteState};
+
+/// The spec the phone describes: its address read in Auto mode, the fields given overriding it.
+pub fn spec_from(info: &RemoteSpecInfo) -> Result<Spec, String> {
+    let mut spec = po_remote::parse(&info.address)?;
+    if let Some(protocol) = po_remote::Protocol::from_name(&info.protocol).filter(|p| *p != po_remote::Protocol::Auto) {
+        spec.protocol = protocol;
+    }
+    if spec.protocol == po_remote::Protocol::Auto {
+        spec.protocol = po_remote::Protocol::Ssh;
+    }
+    let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    if let Some(user) = given(&info.user) {
+        spec.user = Some(user);
+    }
+    if info.port.is_some() {
+        spec.port = info.port;
+    }
+    if let Some(path) = given(&info.path) {
+        spec.path = path;
+    }
+    if let Some(key) = given(&info.key) {
+        spec.key = Some(key);
+    }
+    if let Some(jump) = given(&info.jump) {
+        spec.jump = Some(jump);
+    }
+    Ok(spec)
+}
+
+/// Reads an address and asks the machine what it offers.
+pub async fn probe_info(address: &str) -> RemoteProbeInfo {
+    let aliases = po_remote::ssh_config::aliases().into_iter().map(|(name, _)| name).collect();
+    let spec = match po_remote::parse(address) {
+        Ok(spec) => spec,
+        Err(error) => return RemoteProbeInfo { error: Some(error), aliases, ..RemoteProbeInfo::default() },
+    };
+    let found = po_remote::probe::probe(&spec.host, spec.port).await;
+    let mut protocols: Vec<String> = found.found.iter().map(|p| p.name().to_owned()).collect();
+    if spec.protocol != po_remote::Protocol::Auto {
+        protocols.retain(|p| p != spec.protocol.name());
+        protocols.insert(0, spec.protocol.name().to_owned());
+    }
+    RemoteProbeInfo {
+        host: spec.host.clone(),
+        user: spec.user.clone(),
+        port: spec.port,
+        path: spec.path.clone(),
+        alias: spec.alias.clone(),
+        key: spec.key.clone(),
+        jump: spec.jump.clone(),
+        protocols,
+        ssh: found.ssh,
+        ftp: found.ftp,
+        aliases,
+        error: None,
+    }
+}
+
+/// Connections the service keeps, by machine: browsing its folders does not log in each time.
+static OPEN: std::sync::Mutex<Vec<(String, Arc<Remote>)>> = std::sync::Mutex::new(Vec::new());
+
+fn connection_key(spec: &Spec) -> String {
+    format!("{} {} {}", spec.secret_key(), spec.key.as_deref().unwrap_or(""), spec.jump.as_deref().unwrap_or(""))
+}
+
+fn kept(spec: &Spec) -> Option<Arc<Remote>> {
+    let key = connection_key(spec);
+    OPEN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, r)| r.clone())
+}
+
+fn keep(spec: &Spec, remote: Arc<Remote>) {
+    let key = connection_key(spec);
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    open.retain(|(k, _)| *k != key);
+    open.push((key, remote));
+}
+
+/// Connects from the phone's request; what is missing (a key to accept, a password) is said in
+/// the state, for the phone to ask and try again.
+pub async fn connect_for_phone(
+    info: &RemoteSpecInfo,
+    secret: Option<String>,
+    remember: bool,
+    trust: Option<String>,
+    add: bool,
+    name: Option<String>,
+) -> Result<RemoteState, String> {
+    use po_i18n::t;
+    let spec = spec_from(info)?;
+    match spec.protocol {
+        po_remote::Protocol::Ssh => {}
+        po_remote::Protocol::Smb => return Err(t!("remote.smb_as_share").to_owned()),
+        other => return Err(t!("remote.not_yet", protocol = other.name()).to_owned()),
+    }
+    let access = Access { secret: secret.clone(), trust };
+    let remote = match po_remote::open_project(&spec, access).await {
+        Ok(remote) => remote,
+        Err(ConnectError::UnknownKey { host, algorithm, fingerprint }) => {
+            return Ok(RemoteState { status: "key".into(), host, algorithm, fingerprint, ..RemoteState::default() });
+        }
+        Err(ConnectError::ChangedKey { host, fingerprint }) => {
+            return Ok(RemoteState { status: "changed".into(), host, fingerprint, ..RemoteState::default() });
+        }
+        Err(ConnectError::NeedSecret { host, refused }) => {
+            if refused && secret.is_none() {
+                po_remote::secrets::forget(&spec.secret_key());
+            }
+            return Ok(RemoteState { status: if refused { "refused" } else { "secret" }.into(), host, ..RemoteState::default() });
+        }
+        Err(ConnectError::Failed(why)) => return Err(why),
+    };
+    if let Some(secret) = &secret {
+        // At least for this Windows session: the session opened next reads it there.
+        po_remote::secrets::store(&spec.secret_key(), spec.user.as_deref().unwrap_or(""), secret, remember)?;
+    }
+    let mut state = RemoteState {
+        status: "ok".into(),
+        host: spec.label(),
+        root: Some(remote.root.clone()),
+        system: Some(remote.system.clone()),
+        ..RemoteState::default()
+    };
+    keep(&spec, remote.clone());
+    if add {
+        let mut fixed = spec.clone();
+        fixed.path = remote.root.clone();
+        let anchor = prepare(&fixed)?;
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| folder_of(&remote.root));
+        let project = crate::projects::add(&anchor.display().to_string(), Some(&name), false, false)?;
+        state.project = Some(project.path);
+    }
+    Ok(state)
+}
+
+fn folder_of(path: &str) -> String {
+    path.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/").to_owned()
+}
+
+/// The folders in `path` of the machine (its home without), `..` first to go up.
+pub async fn browse_for_phone(info: &RemoteSpecInfo, path: Option<&str>) -> Result<Vec<PlaceInfo>, String> {
+    let spec = spec_from(info)?;
+    let remote = match kept(&spec) {
+        Some(remote) => remote,
+        None => {
+            let remote = po_remote::open_project(&spec, Access::default()).await.map_err(|e| e.to_string())?;
+            keep(&spec, remote.clone());
+            remote
+        }
+    };
+    let at = path.map(str::trim).filter(|p| !p.is_empty()).unwrap_or(&remote.root).to_owned();
+    let (here, names) = po_remote::ssh::folders(remote.host.as_ref(), &at).await?;
+    let mut places = Vec::new();
+    if here != "/" {
+        let parent = here.trim_end_matches('/').rsplit_once('/').map(|(p, _)| if p.is_empty() { "/" } else { p }).unwrap_or("/");
+        places.push(PlaceInfo { name: "..".into(), path: parent.to_owned(), file: false });
+    }
+    let base = here.trim_end_matches('/');
+    places.extend(names.into_iter().map(|name| PlaceInfo { path: format!("{base}/{name}"), name, file: false }));
+    Ok(places)
+}
+
+/// How a project on another machine is shown: `atlas:/home/alex/bots`.
+pub fn shown(dir: &Path) -> Option<(String, String)> {
+    let spec = spec_at(dir)?;
+    Some((format!("{}:{}", spec.label(), spec.path), folder_of(&spec.path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_anchor_is_named_after_its_machine_and_folder_and_reads_back() {
+        let spec = po_remote::ssh_config::without_config(|| po_remote::parse("alex@192.168.1.2:~/bots").unwrap());
+        let name = anchor_name(&spec);
+        assert!(name.starts_with("alex-192.168.1.2-bots-"), "{name}");
+        let other = po_remote::ssh_config::without_config(|| po_remote::parse("alex@192.168.1.2:~/dashboard").unwrap());
+        assert_ne!(anchor_name(&other), name);
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(MARKER), serde_json::to_string(&Marker { spec: spec.clone() }).unwrap()).unwrap();
+        assert_eq!(spec_at(dir.path()), Some(spec));
+        assert_eq!(spec_at(&dir.path().join("nothing")), None);
+    }
+}

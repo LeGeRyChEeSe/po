@@ -56,12 +56,98 @@ pub struct ProjectRec {
     /// The images the user chose for it, on the PC.
     pub icon_image: Option<String>,
     pub background: Option<String>,
+    /// A folder of another machine (`atlas:/home/alex/bots`).
+    pub remote: Option<String>,
 }
 
 impl From<po_wire::ProjectInfo> for ProjectRec {
     fn from(p: po_wire::ProjectInfo) -> Self {
         let loading = p.loading.map(|l| LoadingRec { model: l.model, stage: l.stage, since_ms: l.since_ms });
-        Self { path: p.path, name: p.name, saved: p.saved, live: p.live, last: p.last, loading, color: p.color, icon: p.icon, icon_image: p.icon_image, background: p.background }
+        Self {
+            path: p.path,
+            name: p.name,
+            saved: p.saved,
+            live: p.live,
+            last: p.last,
+            loading,
+            color: p.color,
+            icon: p.icon,
+            icon_image: p.icon_image,
+            background: p.background,
+            remote: p.remote,
+        }
+    }
+}
+
+/// A remote folder as the user describes it (see [`po_wire::RemoteSpecInfo`]).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteSpecRec {
+    pub address: String,
+    pub protocol: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub path: Option<String>,
+    pub key: Option<String>,
+    pub jump: Option<String>,
+}
+
+impl From<RemoteSpecRec> for po_wire::RemoteSpecInfo {
+    fn from(r: RemoteSpecRec) -> Self {
+        Self { address: r.address, protocol: r.protocol, user: r.user, port: r.port, path: r.path, key: r.key, jump: r.jump }
+    }
+}
+
+/// What the PC found of an address (see [`po_wire::RemoteProbeInfo`]).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteProbeRec {
+    pub host: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub path: String,
+    pub alias: Option<String>,
+    pub key: Option<String>,
+    pub jump: Option<String>,
+    pub protocols: Vec<String>,
+    pub ssh: Option<String>,
+    pub ftp: Option<String>,
+    pub aliases: Vec<String>,
+    pub error: Option<String>,
+}
+
+impl From<po_wire::RemoteProbeInfo> for RemoteProbeRec {
+    fn from(p: po_wire::RemoteProbeInfo) -> Self {
+        Self {
+            host: p.host,
+            user: p.user,
+            port: p.port,
+            path: p.path,
+            alias: p.alias,
+            key: p.key,
+            jump: p.jump,
+            protocols: p.protocols,
+            ssh: p.ssh,
+            ftp: p.ftp,
+            aliases: p.aliases,
+            error: p.error,
+        }
+    }
+}
+
+/// Where connecting stands (see [`po_wire::RemoteState`]).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteStateRec {
+    pub status: String,
+    pub host: String,
+    pub algorithm: String,
+    pub fingerprint: String,
+    pub root: Option<String>,
+    pub system: Option<String>,
+    pub project: Option<String>,
+}
+
+impl From<po_wire::RemoteState> for RemoteStateRec {
+    fn from(s: po_wire::RemoteState) -> Self {
+        Self { status: s.status, host: s.host, algorithm: s.algorithm, fingerprint: s.fingerprint, root: s.root, system: s.system, project: s.project }
     }
 }
 

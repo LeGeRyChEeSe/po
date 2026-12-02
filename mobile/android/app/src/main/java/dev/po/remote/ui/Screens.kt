@@ -285,7 +285,11 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Column { Text(screen.name); Text(screen.path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                    title = {
+                        // A folder of another machine is named as it is there, not by its anchor on the PC.
+                        val where = state.projects[screen.pc]?.firstOrNull { it.path == screen.path }?.remote ?: screen.path
+                        Column { Text(screen.name); Text(where, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    },
                     navigationIcon = { IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
                     actions = {
                         IconButton(onClick = { state.openHardware(screen.pc) }) { Icon(PoIcons.Hardware, stringResource(R.string.hardware_title)) }

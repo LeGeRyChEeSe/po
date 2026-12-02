@@ -572,6 +572,7 @@ USAGE:
     po release [<modèle>]
     po local [chemin/vers/modele.gguf]
     po sessions [rm:<id>]
+    po remote [<adresse>|list|forget <nom>]
     po service [install|start|stop|status|uninstall]
     po update [check|on|off]
     po doctor [--render <profil>] [--demo]
@@ -585,6 +586,8 @@ COMMANDES:
     release           fin de `po hold` : relance le modèle qui tournait
     local             inventorie le matériel et calcule un plan de lancement
     sessions          liste les sessions enregistrées
+    remote            travaille dans un dossier d'une autre machine (SSH) : fichiers et
+                      commandes là-bas, depuis ce PC
     service           le service qui relie ce PC à l'app du téléphone
     update            met Po à jour (vérifié automatiquement une fois par jour)
     doctor            affiche les capacités détectées du terminal
@@ -621,6 +624,7 @@ USAGE:
     po release [<model>]
     po local [path/to/model.gguf]
     po sessions [rm:<id>]
+    po remote [<address>|list|forget <name>]
     po service [install|start|stop|status|uninstall]
     po update [check|on|off]
     po doctor [--render <profile>] [--demo]
@@ -634,6 +638,8 @@ COMMANDS:
     release           end of `po hold`: start the model that ran again
     local             inventory the hardware and compute a launch plan
     sessions          list saved sessions
+    remote            work in a folder of another machine (SSH): files and commands
+                      there, from this PC
     service           the service that links this PC to the phone app
     update            update Po (checked automatically once a day)
     doctor            show the detected terminal capabilities

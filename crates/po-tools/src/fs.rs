@@ -5,6 +5,7 @@ use po_core::tool::Permission;
 use po_core::{ToolOutcome, ToolSpec};
 use serde_json::{Value, json};
 
+use crate::remote::Kind;
 use crate::{Tool, ToolContext, required_str};
 
 /// Beyond this size, a file can no longer be read in one go without saturating the context.
@@ -51,32 +52,31 @@ impl Tool for ReadTool {
             Err(err) => return ToolOutcome::error(id, err.to_string()),
         };
 
-        let metadata = match tokio::fs::metadata(&resolved).await {
-            Ok(value) => value,
-            Err(_) => return ToolOutcome::error(id, format!("{path}: file not found")),
+        let size = match kind_at(ctx, &resolved).await {
+            Ok(Kind::File(size)) => size,
+            Ok(Kind::Dir) => return ToolOutcome::error(id, format!("{path} is a directory - use `list`")),
+            Ok(Kind::Missing) => return ToolOutcome::error(id, format!("{path}: file not found")),
+            Err(err) => return ToolOutcome::error(id, format!("{path} : {err}")),
         };
-        if metadata.is_dir() {
-            return ToolOutcome::error(id, format!("{path} is a directory - use `list`"));
-        }
 
         if let Some((kind, mime)) = crate::media::media_type(path) {
-            return read_media(id, path, &resolved, metadata.len(), kind, mime, ctx).await;
+            return read_media(id, path, &resolved, size, kind, mime, ctx).await;
         }
 
         let offset = input.get("offset").and_then(Value::as_u64).unwrap_or(1).max(1);
         let limit = input.get("limit").and_then(Value::as_u64);
 
-        if metadata.len() > LARGE_FILE_BYTES && limit.is_none() {
+        if size > LARGE_FILE_BYTES && limit.is_none() {
             return ToolOutcome::error(
                 id,
                 format!(
                     "{path} weighs {} MiB - specify `offset` and `limit` to read it in slices",
-                    metadata.len() / (1024 * 1024)
+                    size / (1024 * 1024)
                 ),
             );
         }
 
-        let content = match tokio::fs::read(&resolved).await {
+        let content = match read_at(ctx, &resolved).await {
             Ok(bytes) => bytes,
             Err(err) => return ToolOutcome::error(id, format!("{path} : {err}")),
         };
@@ -132,7 +132,7 @@ async fn read_media(
             format!("{path} weighs {} MiB - too large to attach ({} MiB at most)", size >> 20, kind.max_bytes() >> 20),
         );
     }
-    match tokio::fs::read(resolved).await {
+    match read_at(ctx, resolved).await {
         Ok(bytes) => ToolOutcome::ok(
             id,
             format!("{} {path} ({} KiB) attached to this result", kind.label(), bytes.len().div_ceil(1024)),
@@ -194,13 +194,19 @@ impl Tool for WriteTool {
             Err(err) => return ToolOutcome::error(id, err.to_string()),
         };
 
-        if let Some(parent) = resolved.parent()
+        if ctx.workspace.remote().is_none()
+            && let Some(parent) = resolved.parent()
             && let Err(err) = tokio::fs::create_dir_all(parent).await
         {
             return ToolOutcome::error(id, format!("{path}: parent directory - {err}"));
         }
-        let existed = resolved.exists();
-        let before = if existed { tokio::fs::read_to_string(&resolved).await.unwrap_or_default() } else { String::new() };
+        let existed = match kind_at(ctx, &resolved).await {
+            Ok(Kind::Dir) => return ToolOutcome::error(id, format!("{path} is a directory")),
+            Ok(kind) => kind != Kind::Missing,
+            Err(err) => return ToolOutcome::error(id, format!("{path} : {err}")),
+        };
+        let before_bytes = if existed { read_at(ctx, &resolved).await.ok() } else { None };
+        let before = before_bytes.as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
         // A file in CRLF stays in CRLF: rewritten in `\n`, every line would show as changed.
         let converted;
         let content = if before.contains("\r\n") && !content.contains("\r\n") {
@@ -210,8 +216,8 @@ impl Tool for WriteTool {
             content
         };
         // Kept as it was, to undo the turn (`/rewind`).
-        crate::checkpoint::remember(&resolved);
-        match tokio::fs::write(&resolved, content).await {
+        remember(ctx, &resolved, before_bytes);
+        match write_at(ctx, &resolved, content.as_bytes()).await {
             Ok(()) => {
                 let verb = if existed { "replaced" } else { "created" };
                 let mut outcome = ToolOutcome::ok(id, format!("{path} {verb} ({} bytes)", content.len()))
@@ -285,9 +291,9 @@ impl Tool for EditTool {
             Ok(value) => value,
             Err(err) => return ToolOutcome::error(id, err.to_string()),
         };
-        let content = match tokio::fs::read_to_string(&resolved).await {
-            Ok(value) => value,
-            Err(_) => return ToolOutcome::error(id, format!("{path}: file not found or binary")),
+        let content = match read_at(ctx, &resolved).await.map(String::from_utf8) {
+            Ok(Ok(value)) => value,
+            _ => return ToolOutcome::error(id, format!("{path}: file not found or binary")),
         };
 
         // Appending a further part to the end: the one safe meaning of an empty `old`, so a long
@@ -301,8 +307,8 @@ impl Tool for EditTool {
             };
             let updated = format!("{content}{new_owned}");
             // Kept as it was, to undo the turn (`/rewind`).
-            crate::checkpoint::remember(&resolved);
-            return match tokio::fs::write(&resolved, &updated).await {
+            remember(ctx, &resolved, Some(content.as_bytes().to_vec()));
+            return match write_at(ctx, &resolved, updated.as_bytes()).await {
                 Ok(()) => {
                     let mut outcome = ToolOutcome::ok(id, format!("{path}: appended {} bytes", new_owned.len()))
                         .with_display(po_i18n::t!("tools.edit.display", path = path));
@@ -351,8 +357,8 @@ impl Tool for EditTool {
 
         let updated = if all { content.replace(old, new) } else { content.replacen(old, new, 1) };
         // Kept as it was, to undo the turn (`/rewind`).
-        crate::checkpoint::remember(&resolved);
-        match tokio::fs::write(&resolved, &updated).await {
+        remember(ctx, &resolved, Some(content.as_bytes().to_vec()));
+        match write_at(ctx, &resolved, updated.as_bytes()).await {
             Ok(()) => {
                 let count = if all { occurrences } else { 1 };
                 let mut outcome = ToolOutcome::ok(id, format!("{path}: {count} replacement(s) made"))
@@ -401,16 +407,22 @@ impl Tool for ListTool {
             Err(err) => return ToolOutcome::error(id, err.to_string()),
         };
 
-        let mut entries = match tokio::fs::read_dir(&resolved).await {
-            Ok(value) => value,
-            Err(_) => return ToolOutcome::error(id, format!("{path}: directory not found")),
-        };
-
         let mut lines = Vec::new();
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_dir = entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false);
-            lines.push(if is_dir { format!("{name}/") } else { name });
+        if let Some((remote, at)) = ctx.workspace.remote_target(&resolved) {
+            match remote.list(&at).await {
+                Ok(entries) => lines = entries,
+                Err(_) => return ToolOutcome::error(id, format!("{path}: directory not found")),
+            }
+        } else {
+            let mut entries = match tokio::fs::read_dir(&resolved).await {
+                Ok(value) => value,
+                Err(_) => return ToolOutcome::error(id, format!("{path}: directory not found")),
+            };
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let is_dir = entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false);
+                lines.push(if is_dir { format!("{name}/") } else { name });
+            }
         }
         // A stable order makes turns reproducible and the prompt cache effective.
         lines.sort();
@@ -421,6 +433,42 @@ impl Tool for ListTool {
         let count = lines.len();
         ToolOutcome::ok(id, ctx.clamp(&lines.join("\n")))
             .with_display(po_i18n::t!("tools.list.display", path = path, n = count))
+    }
+}
+
+/// What a resolved path holds: on this disk, or on the remote machine of a remote project.
+pub(crate) async fn kind_at(ctx: &ToolContext, path: &std::path::Path) -> std::io::Result<Kind> {
+    if let Some((remote, at)) = ctx.workspace.remote_target(path) {
+        return remote.kind(&at).await;
+    }
+    Ok(match tokio::fs::metadata(path).await {
+        Ok(meta) if meta.is_dir() => Kind::Dir,
+        Ok(meta) => Kind::File(meta.len()),
+        Err(_) => Kind::Missing,
+    })
+}
+
+pub(crate) async fn read_at(ctx: &ToolContext, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    match ctx.workspace.remote_target(path) {
+        Some((remote, at)) => remote.read(&at).await,
+        None => tokio::fs::read(path).await,
+    }
+}
+
+/// Writes a file; on a remote machine its folders are made on the way.
+pub(crate) async fn write_at(ctx: &ToolContext, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    match ctx.workspace.remote_target(path) {
+        Some((remote, at)) => remote.write(&at, bytes).await,
+        None => tokio::fs::write(path, bytes).await,
+    }
+}
+
+/// `path` is about to change, `before` its content (`None`: it does not exist): kept to undo the
+/// turn.
+fn remember(ctx: &ToolContext, path: &std::path::Path, before: Option<Vec<u8>>) {
+    match ctx.workspace.remote_target(path) {
+        Some((remote, at)) => crate::checkpoint::remember_remote(remote, at, before),
+        None => crate::checkpoint::remember(path),
     }
 }
 

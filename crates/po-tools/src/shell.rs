@@ -151,7 +151,7 @@ impl Tool for BashTool {
                  (`po hold`, as a video generation does), start it with `after_turn`: it starts once your \
                  turn is over, after all you said, instead of stopping the engine under you mid-step; you \
                  are told what happened once it is back.",
-                detected_shell().description
+                announced_shell()
             ),
             json!({
                 "type": "object",
@@ -189,6 +189,10 @@ impl Tool for BashTool {
         }
         if let Some(reason) = forbidden_reason(command) {
             return ToolOutcome::error(id, format!("command refused - {reason}"));
+        }
+
+        if let Some(remote) = ctx.workspace.remote().cloned() {
+            return run_remote(id, command, &input, &remote, ctx).await;
         }
 
         // Detached: a job of its own, which nothing that ends Po ends.
@@ -333,6 +337,79 @@ impl Tool for BashTool {
             ToolOutcome::error(id, ctx.clamp(&format!("exit code {code}\n\n{body}")))
                 .with_display(display)
         }
+    }
+}
+
+/// The shell named in the tool's description: the remote one for a remote project (set once,
+/// before the first turn), else this machine's.
+pub fn announced_shell() -> String {
+    REMOTE_SHELL.get().cloned().unwrap_or_else(|| detected_shell().description.to_owned())
+}
+
+static REMOTE_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The session works on another machine: its shell is the one the model is told of.
+pub fn announce_remote_shell(description: String) {
+    let _ = REMOTE_SHELL.set(description);
+}
+
+/// A command of a remote project: run there, from its root, through the connection.
+async fn run_remote(id: &str, command: &str, input: &Value, remote: &crate::remote::Remote, ctx: &ToolContext) -> ToolOutcome {
+    if input.get("background").and_then(Value::as_bool).unwrap_or(false) {
+        return ToolOutcome::error(
+            id,
+            "jobs in the background are not available on a remote project yet - start it detached there yourself \
+             (`nohup <command> > /tmp/<name>.log 2>&1 &`), then read the log with `read` or `bash`",
+        );
+    }
+    let timeout = input
+        .get("timeout_seconds")
+        .and_then(Value::as_u64)
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_TIMEOUT)
+        .min(MAX_TIMEOUT);
+    let started = std::time::Instant::now();
+    let output = match remote.host.exec(&remote.command_script(command), None, timeout, ctx.live.clone()).await {
+        Ok(output) => output,
+        Err(err) => return ToolOutcome::error(id, format!("cannot execute on {}: {err}", remote.label)),
+    };
+    if output.timed_out {
+        return ToolOutcome::error(
+            id,
+            format!(
+                "command interrupted after {} s - rerun it with a longer `timeout_seconds` (up to {}), or start it \
+                 detached there (`nohup … &`) if it may take longer",
+                timeout.as_secs(),
+                MAX_TIMEOUT.as_secs()
+            ),
+        );
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut body = String::new();
+    if !stdout.trim().is_empty() {
+        body.push_str(&stdout);
+    }
+    if !stderr.trim().is_empty() {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&stderr);
+    }
+    if body.trim().is_empty() {
+        body = "(no output)".into();
+    }
+    let code = output.status.map_or(-1, |c| c as i32);
+    let display = po_i18n::t!(
+        "tools.bash.display",
+        command = first_line(command),
+        code = code,
+        secs = format!("{:.1}", started.elapsed().as_secs_f32())
+    );
+    if output.success() {
+        ToolOutcome::ok(id, ctx.clamp(&body)).with_display(display)
+    } else {
+        ToolOutcome::error(id, ctx.clamp(&format!("exit code {code}\n\n{body}"))).with_display(display)
     }
 }
 

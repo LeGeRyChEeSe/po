@@ -564,6 +564,42 @@ impl PoCore {
         self.done(&pc, Request::ShareConnect { path, user, password, remember }, 60)
     }
 
+    /// Reads an address in Auto mode on the PC and asks the machine what it offers.
+    pub fn remote_probe(&self, pc: String, address: String) -> Result<RemoteProbeRec, CoreError> {
+        match self.call(&pc, Request::RemoteProbe { address }, 20)? {
+            Reply::RemoteProbe { probe } => Ok(probe.into()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Connects the PC to a remote folder; `add`: it becomes a project. The state says what is
+    /// missing (a key to accept, a password) to ask and try again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn remote_connect(
+        &self,
+        pc: String,
+        spec: RemoteSpecRec,
+        secret: Option<String>,
+        remember: bool,
+        trust: Option<String>,
+        add: bool,
+        name: Option<String>,
+    ) -> Result<RemoteStateRec, CoreError> {
+        let request = Request::RemoteConnect { spec: spec.into(), secret, remember, trust, add, name };
+        match self.call(&pc, request, 60)? {
+            Reply::Remote { state } => Ok(state.into()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// The folders of a remote machine in `path` (its home without), `..` first.
+    pub fn remote_browse(&self, pc: String, spec: RemoteSpecRec, path: Option<String>) -> Result<Vec<PlaceRec>, CoreError> {
+        match self.call(&pc, Request::RemoteBrowse { spec: spec.into(), path }, 40)? {
+            Reply::Places { places } => Ok(places.into_iter().map(PlaceRec::from).collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     pub fn sessions(&self, pc: String, project: Option<String>) -> Result<Vec<SessionRec>, CoreError> {
         match self.call(&pc, Request::Sessions { project }, 20)? {
             Reply::Sessions { sessions } => Ok(sessions.into_iter().map(SessionRec::from).collect()),

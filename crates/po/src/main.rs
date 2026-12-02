@@ -31,6 +31,7 @@ mod menus;
 mod model_catalog;
 mod profile;
 mod projects;
+mod remote_project;
 mod roles;
 mod setup;
 mod rc;
@@ -80,6 +81,7 @@ async fn run(args: &[String]) -> Result<(), String> {
     let mut resume = chat::Resume::No;
     let mut assume_tty = false;
     let mut headless = false;
+    let mut identity: Option<String> = None;
 
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -127,6 +129,10 @@ async fn run(args: &[String]) -> Result<(), String> {
                 prompt = Some(value.clone());
             }
             "-c" | "--continue" => resume = chat::Resume::Last,
+            // The private key of `po remote`, as `ssh -i`.
+            "-i" | "--identity" => {
+                identity = Some(iter.next().ok_or("-i: which key file?")?.clone());
+            }
             "--resume" => {
                 let value = iter.next().ok_or_else(|| po_i18n::t!("chat.main.resume_needs_value").to_owned())?;
                 resume = chat::Resume::Id(value.clone());
@@ -155,6 +161,15 @@ async fn run(args: &[String]) -> Result<(), String> {
             chat::run(&mut terminal, budget, assume_yes, prompt, resume, headless).await
         }
         Some("service") => service::command(extra.as_deref()).await,
+        // A folder of another machine: its anchor here, and a session opened in it.
+        Some("remote" | "distant") => match crate::remote_project::command(extra.as_deref(), identity.as_deref()).await? {
+            Some(anchor) => {
+                std::env::set_current_dir(&anchor).map_err(|e| format!("{}: {e}", anchor.display()))?;
+                let mut terminal = Terminal::detect(forced);
+                chat::run(&mut terminal, budget, assume_yes, prompt, resume, headless).await
+            }
+            None => Ok(()),
+        },
         Some("update" | "mettre-a-jour") => update::command(extra.as_deref()).await,
         // Development tool, absent from the help: a session against a built-in fake server
         // (fake sub-agents, no real model) to try out the interface.
