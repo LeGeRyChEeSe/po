@@ -1912,3 +1912,31 @@ en = "Rule added: {rule} ({file})"
 [cmd.permissions.hint]
 fr = "Une règle : outil, ou outil:motif (* pour n'importe quoi), ex. bash:cargo test*. Un refus l'emporte toujours. /permissions allow <règle> ou deny <règle>."
 en = "A rule: tool, or tool:pattern (* for anything), e.g. bash:cargo test*. A refusal always wins. /permissions allow <rule> or deny <rule>."
+
+[cmd.rewind.to_usage]
+fr = "/rewind to <n> keep|undo : revenir au n-ième message (0 = le premier), en gardant ou en annulant les changements de fichiers"
+en = "/rewind to <n> keep|undo: back to the n-th message (0 = the first), keeping or undoing the file changes"
+
+[cmd.rewind.paused]
+fr = "Un tour est en pause : reprenez-le ou arrêtez-le d'abord."
+en = "A turn is paused: resume or stop it first."
+
+[cmd.rewind.compacted]
+fr = "Ce message a été résumé lors d'un compactage : impossible d'y revenir."
+en = "This message was summarised by a compaction: the conversation cannot go back to it."
+
+[cmd.rewind.no_message]
+fr = "Ce message n'est plus dans la conversation."
+en = "This message is no longer in the conversation."
+
+[cmd.rewind.no_files]
+fr = "Aucun changement de fichier à annuler depuis ce message (seuls les tours faits depuis l'ouverture de la session sont suivis)."
+en = "No file change to undo since this message (only the turns made since the session opened are tracked)."
+
+[cmd.rewind.back_undone]
+fr = "Conversation revenue à ce message, changements de fichiers annulés."
+en = "Conversation back to this message, file changes undone."
+
+[cmd.rewind.back_kept]
+fr = "Conversation revenue à ce message, ce qui a été fait reste en place."
+en = "Conversation back to this message; what was done stays."

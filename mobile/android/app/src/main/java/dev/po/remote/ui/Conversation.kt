@@ -1340,11 +1340,7 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
             val (text, files) = attached(row.text)
             // An image sent is shown by the row that follows, as a thumbnail.
             files.filterNot { it.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp") }.forEach { name -> AttachedChip(name) }
-            if (text.isNotBlank()) {
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)) {
-                    SelectionContainer { Text(rich(text, po.link), Modifier.padding(horizontal = 14.dp, vertical = 10.dp).widthIn(max = 320.dp), style = MaterialTheme.typography.bodyLarge) }
-                }
-            }
+            if (text.isNotBlank()) UserBubble(state, row, text, actions)
         }
         ItemKind.ASSISTANT -> Column(Modifier.fillMaxWidth()) {
             SelectionContainer { RichText(row.text + if (row.streaming) " ▍" else "") }
@@ -1545,7 +1541,7 @@ private fun ImageViewer(image: Any, name: String, onClose: () -> Unit) {
     }
 }
 
-private fun copy(context: android.content.Context, text: String) {
+internal fun copy(context: android.content.Context, text: String) {
     context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Po", text))
 }
 
@@ -2032,7 +2028,7 @@ private fun WorkLine(
 
 /** A plain tap runs [fold]; a long press, a drag or a scroll do not. The touches are watched before the text sees them and never
  *  consumed, so the selection inside (long press) keeps working. */
-private fun Modifier.foldOnTap(fold: () -> Unit): Modifier = pointerInput(Unit) {
+internal fun Modifier.foldOnTap(fold: () -> Unit): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }

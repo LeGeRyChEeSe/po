@@ -450,7 +450,9 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
+        "/rewind" | "/retour" if argument == Some("to") => rewind_to(agent, &rest, &mut reply),
         "/rewind" | "/retour" => rewind(agent, argument, &mut reply),
+        "/retry" | "/renvoyer" => retry(agent, &mut reply),
         "/permissions" | "/autorisations" => permissions(extras, argument, &rest.join(" "), &mut reply),
         "/local" => local_command(agent, local, argument, &rest, &mut reply).await,
         "/moteurs" | "/moteur" | "/engines" | "/engine" => {
@@ -2039,6 +2041,68 @@ fn rewind(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply) {
         reply.warn(t!("cmd.rewind.failed", path = path.display()));
     }
     reply.dim(t!("cmd.rewind.shell"));
+}
+
+/// `/rewind to <n> keep|undo [hash] [send]`: the conversation goes back to the `n`-th message the
+/// user wrote (from 0, as the screens count them; `hash` checks it is the one meant), that message
+/// and everything after it taken out. `undo`: the files the turns since then changed are put back
+/// as they were; `keep`: they stay. `send`: the same message is sent again at once.
+fn rewind_to(agent: &mut Agent, words: &[&str], reply: &mut Reply) {
+    use po_i18n::t;
+    let users = words.first().and_then(|w| w.parse::<usize>().ok());
+    let undo = words.get(1).copied() == Some("undo");
+    let hash = words.get(2).and_then(|h| u32::from_str_radix(h, 16).ok());
+    let send = words.contains(&"send");
+    let Some(users) = users else {
+        reply.warn(t!("cmd.rewind.to_usage"));
+        return;
+    };
+    if agent.is_paused() {
+        reply.warn(t!("cmd.rewind.paused"));
+        return;
+    }
+    let (index, text) = match agent.session.user_message(users, hash) {
+        Ok(found) => found,
+        Err(true) => return reply.warn(t!("cmd.rewind.compacted")),
+        Err(false) => return reply.warn(t!("cmd.rewind.no_message")),
+    };
+    if undo {
+        match po_tools::checkpoint::rewind_since(index) {
+            Some(done) => {
+                for path in &done.restored {
+                    reply.item(path.display().to_string(), t!("cmd.rewind.restored"));
+                }
+                for path in &done.removed {
+                    reply.item(path.display().to_string(), t!("cmd.rewind.removed"));
+                }
+                for path in &done.failed {
+                    reply.warn(t!("cmd.rewind.failed", path = path.display()));
+                }
+                reply.dim(t!("cmd.rewind.shell"));
+            }
+            None => reply.dim(t!("cmd.rewind.no_files")),
+        }
+    } else {
+        po_tools::checkpoint::forget_since(index);
+    }
+    agent.session.messages.truncate(index);
+    reply.accent(if undo { t!("cmd.rewind.back_undone") } else { t!("cmd.rewind.back_kept") });
+    if send {
+        po_tui::send_after_command(text);
+    }
+}
+
+/// `/retry`: the last message the user wrote is sent again - after a turn that failed (the model
+/// or the engine in error, no answer). Never done by itself.
+fn retry(agent: &mut Agent, reply: &mut Reply) {
+    use po_i18n::t;
+    let count = agent.session.archive.len() + agent.session.messages.len();
+    // The last message the user wrote: found from the end.
+    let last = (0..count).rev().find_map(|n| agent.session.user_message(n, None).ok().map(|_| n));
+    match last {
+        Some(users) => rewind_to(agent, &[users.to_string().as_str(), "keep", "", "send"], reply),
+        None => reply.warn(t!("cmd.rewind.no_message")),
+    }
 }
 
 /// `/memoire`: what Po remembers by itself, globally and for this project, and where;

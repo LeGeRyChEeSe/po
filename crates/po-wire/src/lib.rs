@@ -502,7 +502,13 @@ pub enum ToolState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
-    User { text: String },
+    User {
+        text: String,
+        /// Its turn failed (the model or the engine in error, no answer): why. The user may send
+        /// it again; Po never does by itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<String>,
+    },
     Assistant { text: String, streaming: bool },
     Thinking { text: String, chars: usize, streaming: bool },
     Tool {
@@ -764,7 +770,7 @@ impl Conversation {
                 self.dirty_from = Some(0);
                 self.subagents_dirty = true;
             }
-            Event::User { text } => self.push(Item::User { text: text.clone() }),
+            Event::User { text } => self.push(Item::User { text: text.clone(), failed: None }),
             Event::Image { path } => self.push(Item::Image { path: path.clone() }),
             Event::TurnStarted => self.busy = true,
             Event::Model { model } => self.status.model = model.clone(),
@@ -917,6 +923,11 @@ impl Conversation {
                 self.approval = None;
                 self.question = None;
                 if let Some(error) = error {
+                    // The message of the turn says it failed: the phone offers to send it again.
+                    if let Some(Item::User { failed, .. }) = self.items.get_mut(start) {
+                        *failed = Some(error.clone());
+                        self.mark(start);
+                    }
                     self.push(Item::Notice { text: error.clone(), warn: true });
                 }
                 if let Some(summary) = summary {
@@ -950,7 +961,7 @@ impl Conversation {
         let mut out = self.clone();
         for item in &mut out.items {
             match item {
-                Item::User { text } | Item::Assistant { text, .. } | Item::Thinking { text, .. } => *text = clip(text, MAX_TEXT),
+                Item::User { text, .. } | Item::Assistant { text, .. } | Item::Thinking { text, .. } => *text = clip(text, MAX_TEXT),
                 Item::Tool { diff, output, .. } => {
                     if let Some(diff) = diff {
                         *diff = clip(diff, MAX_DIFF);

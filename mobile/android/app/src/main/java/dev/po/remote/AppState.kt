@@ -628,13 +628,36 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** Tries a change set aside, on its own build, in a session of its own. */
-    /** A new conversation from the open one: the user's first `users` messages and their answers, copied on the PC; it opens. */
-    fun fork(users: Int) {
+    /** A new conversation from the open one: the user's first `users` messages and their answers, copied on the PC; it opens, with `draft` in its input (a message branched from, to send as it is or changed). */
+    fun fork(users: Int, draft: String? = null) {
         val (pc, key) = open ?: return
         work(null, { app.core.fork(pc, key, users.toUInt()) }) { branch ->
             openConversation(pc, branch)
+            if (draft != null) this.draft = draft
             toast = app.getString(R.string.fork_done)
         }
+    }
+
+    /** A message typed elsewhere than the input (an edited message sent as the next one). */
+    fun sendText(text: String) {
+        if (text.isBlank()) return
+        send(InputRec.Prompt(text))
+    }
+
+    /**
+     * The conversation goes back to the user's message number `users` (from 0): it and everything
+     * after it taken out, the files changed since put back (`undo`) or kept. Then `send` goes as
+     * the message from there, or, without it, `draft` waits in the input.
+     */
+    fun rewindTo(users: Int, hash: String, undo: Boolean, send: String?, draft: String?) {
+        send(InputRec.Command("/rewind to $users ${if (undo) "undo" else "keep"} $hash")) {
+            if (send != null) send(InputRec.Prompt(send)) else if (draft != null) this.draft = draft
+        }
+    }
+
+    /** The message whose turn failed goes again, as it was. Never done without the user. */
+    fun resend(users: Int, hash: String) {
+        send(InputRec.Command("/rewind to $users keep $hash send"))
     }
 
     fun labsTestParked(head: String) {

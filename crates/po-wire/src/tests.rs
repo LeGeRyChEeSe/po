@@ -75,7 +75,7 @@ fn approvals_and_questions_are_resolved_by_their_own_id_only() {
 
 #[test]
 fn changes_say_where_to_redraw_from() {
-    let mut c = Conversation::new(vec![Item::User { text: "a".into() }]);
+    let mut c = Conversation::new(vec![Item::User { text: "a".into(), failed: None }]);
     assert_eq!(c.take_changes(), Some(0));
     assert_eq!(c.take_changes(), None);
     c.apply(&Event::TextDelta { text: "b".into() });
@@ -155,9 +155,9 @@ fn a_snapshot_then_the_events_after_it_give_the_same_conversation() {
 fn a_reset_replaces_everything_and_clears_the_ring() {
     let mut j = Journal::new("e", 100);
     j.push(Event::User { text: "old".into() });
-    let fresh = Conversation::new(vec![Item::User { text: "new".into() }]);
+    let fresh = Conversation::new(vec![Item::User { text: "new".into(), failed: None }]);
     j.push(Event::Reset { conversation: Box::new(fresh) });
-    assert_eq!(j.conversation().items, vec![Item::User { text: "new".into() }]);
+    assert_eq!(j.conversation().items, vec![Item::User { text: "new".into(), failed: None }]);
     match j.since(Some("e"), 1) {
         Catchup::Events(events) => assert!(matches!(events[0].1, Event::Reset { .. })),
         other => panic!("{other:?}"),
@@ -300,7 +300,7 @@ fn a_loading_keeps_its_shape_on_the_wire() {
 
 #[test]
 fn an_image_event_adds_its_row() {
-    let mut c = Conversation::new(vec![Item::User { text: "look @shot.png".into() }]);
+    let mut c = Conversation::new(vec![Item::User { text: "look @shot.png".into(), failed: None }]);
     c.apply(&Event::Image { path: "C:/w/shot.png".into() });
     assert_eq!(c.items.last(), Some(&Item::Image { path: "C:/w/shot.png".into() }));
     let json = serde_json::to_string(&Request::Image { session: "s".into(), path: "p.png".into() }).unwrap();
@@ -333,4 +333,18 @@ fn a_running_command_shows_what_it_prints_and_its_result_replaces_it() {
         Event::ToolOutput { output: "Finished".into() },
     ]);
     assert!(matches!(&c.items[1], Item::Tool { state: ToolState::Done, output, .. } if output == "Finished"));
+}
+
+#[test]
+fn a_message_whose_turn_failed_says_so() {
+    let mut c = Conversation::default();
+    turn(&mut c, &[
+        Event::User { text: "hello".into() },
+        Event::TurnStarted,
+        Event::TurnEnded { interrupted: false, error: Some("engine down".into()), summary: None },
+    ]);
+    assert_eq!(c.items[0], Item::User { text: "hello".into(), failed: Some("engine down".into()) });
+    // A turn that answers leaves its message as it is.
+    turn(&mut c, &[Event::User { text: "again".into() }, Event::TurnStarted, Event::Text { text: "hi".into() }, Event::TurnEnded { interrupted: false, error: None, summary: None }]);
+    assert!(matches!(c.items.iter().rev().find(|i| matches!(i, Item::User { .. })), Some(Item::User { failed: None, .. })));
 }

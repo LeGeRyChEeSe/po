@@ -222,7 +222,13 @@ impl ItemRec {
 impl From<&Item> for ItemRec {
     fn from(item: &Item) -> Self {
         match item {
-            Item::User { text } => Self { chars: text.chars().count() as u64, ..Self::new(ItemKind::User, text.clone()) },
+            // A message whose turn failed: its error in `detail`, its status Error.
+            Item::User { text, failed } => Self {
+                chars: text.chars().count() as u64,
+                detail: failed.clone().unwrap_or_default(),
+                status: if failed.is_some() { ToolStatus::Error } else { ToolStatus::Done },
+                ..Self::new(ItemKind::User, text.clone())
+            },
             Item::Assistant { text, streaming } => Self { streaming: *streaming, chars: text.chars().count() as u64, ..Self::new(ItemKind::Assistant, text.clone()) },
             Item::Thinking { text, chars, streaming } => Self { streaming: *streaming, chars: if *chars > 0 { *chars as u64 } else { text.chars().count() as u64 }, ..Self::new(ItemKind::Thinking, text.clone()) },
             Item::Tool { name, summary, state, diff, output } => {

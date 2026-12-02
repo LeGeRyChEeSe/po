@@ -474,4 +474,14 @@
     <string name="md_change">Change model</string>
     <string name="md_choose">Choose a model</string>
     <string name="cp_language">Language</string>
+    <string name="um_edit">Edit</string>
+    <string name="um_back">Go back here</string>
+    <string name="um_fork">Branch from here</string>
+    <string name="um_resend">Send again</string>
+    <string name="um_send_next">Send as the next message</string>
+    <string name="um_send_from_here">Go back here and send</string>
+    <string name="um_back_title">Go back to this message?</string>
+    <string name="um_back_hint">This message and everything after it leave the conversation. What about what was done since?</string>
+    <string name="um_undo_all">Undo it all (files put back)</string>
+    <string name="um_keep_done">Keep what was done</string>
 </resources>

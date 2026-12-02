@@ -475,4 +475,14 @@
     <string name="md_change">Changer de modèle</string>
     <string name="md_choose">Choisir un modèle</string>
     <string name="cp_language">Langue</string>
+    <string name="um_edit">Modifier</string>
+    <string name="um_back">Revenir ici</string>
+    <string name="um_fork">Bifurquer ici</string>
+    <string name="um_resend">Renvoyer</string>
+    <string name="um_send_next">Envoyer comme message suivant</string>
+    <string name="um_send_from_here">Revenir ici et envoyer</string>
+    <string name="um_back_title">Revenir à ce message ?</string>
+    <string name="um_back_hint">Ce message et tout ce qui suit quittent la conversation. Et ce qui a été fait depuis ?</string>
+    <string name="um_undo_all">Tout annuler (fichiers rétablis)</string>
+    <string name="um_keep_done">Garder ce qui a été fait</string>
 </resources>

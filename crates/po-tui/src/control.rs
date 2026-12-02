@@ -515,7 +515,7 @@ pub fn items_from_messages(messages: &[po_core::Message]) -> Vec<po_wire::Item> 
                     if !typed.is_empty() {
                         // The images it attached: their paths, from the session's folder.
                         let images = po_agent::mentions::image_mentions(&typed);
-                        items.push(Item::User { text: typed });
+                        items.push(Item::User { text: typed, failed: None });
                         items.extend(images.into_iter().map(|path| Item::Image { path }));
                     }
                 }
@@ -1184,7 +1184,7 @@ fix it"),
             Message::tool_results(vec![ContentBlock::ToolResult { tool_use_id: "1".into(), content: "no".into(), is_error: true }]),
         ];
         let items = items_from_messages(&messages);
-        assert_eq!(items[0], po_wire::Item::User { text: "fix it".into() });
+        assert_eq!(items[0], po_wire::Item::User { text: "fix it".into(), failed: None });
         assert!(matches!(&items[1], po_wire::Item::Thinking { text, .. } if text == "hmm"));
         assert!(matches!(&items[3], po_wire::Item::Tool { name, state: po_wire::ToolState::Error, .. } if name == "read"));
         assert_eq!(items.len(), 4);

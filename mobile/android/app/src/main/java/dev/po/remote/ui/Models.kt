@@ -215,6 +215,8 @@ internal fun LoadingRing(load: LoadProgressRec) {
 @Composable
 internal fun CockpitModelCard(state: AppState, pc: String) {
     var choosing by remember { mutableStateOf(false) }
+    // The models are asked once: the start button then names the default one.
+    LaunchedEffect(pc) { if (state.modelChoices == null) state.loadModelChoices(pc) }
     val usage = state.usage
     val load = usage?.load
     val loaded = usage?.models.orEmpty()

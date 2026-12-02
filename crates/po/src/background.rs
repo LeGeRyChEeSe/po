@@ -376,6 +376,22 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
     // Check if this model is already active:
     if let Some(info) = BackgroundServerInfo::load()
         && info.model == model_name && info.is_alive().await {
+            // A Strata still up with its model taken out of memory (`/model unload`, a script's
+            // pause): the model is put back, not reported as running (2026-12-02).
+            if info.engine == "strata" && po_local::strata::probe(&[info.port]).await.first().is_some_and(|live| !live.loaded) {
+                println!("{}", po_i18n::t!("chat.background.loading", model = model_name));
+                let started = std::time::Instant::now();
+                let client = reqwest::Client::builder().timeout(Duration::from_secs(900)).build().map_err(|e| e.to_string())?;
+                let root = info.endpoint.trim_end_matches('/').trim_end_matches("/v1").to_owned();
+                let response = client.post(format!("{root}/v1/load")).json(&serde_json::json!({})).send().await.map_err(|e| e.to_string())?;
+                if !response.status().is_success() {
+                    return Err(po_i18n::t!("cmd.server.refused", status = response.status()));
+                }
+                po_local::hold::clear();
+                let secs = format!("{:.1}", started.elapsed().as_secs_f64());
+                println!("{}", po_i18n::t!("chat.background.loaded", model = model_name, port = info.port, secs = secs));
+                return Ok(());
+            }
             println!("{}", po_i18n::t!("chat.background.already_running", model = model_name, port = info.port));
             println!("{}", po_i18n::t!("chat.background.unload_hint"));
             return Ok(());

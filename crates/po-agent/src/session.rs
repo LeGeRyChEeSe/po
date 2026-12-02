@@ -428,6 +428,56 @@ pub fn typed_text(text: &str) -> String {
 ").trim().to_owned()
 }
 
+/// A short fingerprint of what the user typed (FNV-1a over the trimmed text): the phone sends it
+/// with a message's place, and a message moved meanwhile is found by it.
+pub fn text_hash(text: &str) -> u32 {
+    text.trim().bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
+}
+
+/// Where the conversation shows a message the user wrote: a user text that is not a summary and
+/// says something once Po's notes are set aside - as the screens list them.
+fn shown_user_texts(message: &Message) -> Vec<String> {
+    if message.role != po_core::Role::User {
+        return Vec::new();
+    }
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            po_core::ContentBlock::Text { text } if !is_summary(text) => Some(typed_text(text)).filter(|t| !t.is_empty()),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Session {
+    /// The index in `messages` of the `users`-th message the user wrote (from 0, counted as the
+    /// screens count them, the compacted part first), and its text. `hash` checks it is the one
+    /// meant: when it is not there, the nearest message with that text is taken. `Err(true)`: it
+    /// is in the part compacted away; `Err(false)`: no such message.
+    pub fn user_message(&self, users: usize, hash: Option<u32>) -> Result<(usize, String), bool> {
+        let archived: usize = self.archive.iter().map(|m| shown_user_texts(m).len()).sum();
+        let mut found: Vec<(usize, usize, String)> = Vec::new();
+        let mut place = archived;
+        for (index, message) in self.messages.iter().enumerate() {
+            for text in shown_user_texts(message) {
+                found.push((place, index, text));
+                place += 1;
+            }
+        }
+        let matches = |text: &str| hash.is_none_or(|h| text_hash(text) == h);
+        if let Some((_, index, text)) = found.iter().find(|(p, _, t)| *p == users && matches(t)) {
+            return Ok((*index, text.clone()));
+        }
+        if hash.is_some()
+            && let Some((_, index, text)) = found.iter().filter(|(_, _, t)| matches(t)).min_by_key(|(p, _, _)| p.abs_diff(users))
+        {
+            return Ok((*index, text.clone()));
+        }
+        Err(users < archived)
+    }
+}
+
 /// Whether a message text is a compaction summary (see [`SUMMARY_MARKER`]).
 pub fn is_summary(text: &str) -> bool {
     text.trim_start().starts_with(SUMMARY_MARKER)
@@ -569,6 +619,28 @@ fn clip(text: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_message_the_phone_means_is_found_by_its_place_and_checked_by_its_text() {
+        let mut session = Session::new("sys");
+        session.push(Message::user("first"));
+        session.push(Message::assistant("one"));
+        session.push(Message::user("second"));
+        session.push(Message::tool_results(vec![po_core::ContentBlock::tool_result("t", "out")]));
+        session.push(Message::assistant("two"));
+        session.push(Message::user("third"));
+        assert_eq!(session.user_message(1, None), Ok((2, "second".to_owned())));
+        assert_eq!(session.user_message(2, Some(text_hash("third"))), Ok((5, "third".to_owned())));
+        // Moved (a row the phone did not count): found by its text, the nearest first.
+        assert_eq!(session.user_message(0, Some(text_hash("second"))), Ok((2, "second".to_owned())));
+        assert_eq!(session.user_message(7, None), Err(false));
+        // Counted after what was compacted away; a place in it is refused.
+        session.archive = vec![Message::user("old"), Message::assistant("old answer")];
+        assert_eq!(session.user_message(1, None), Ok((0, "first".to_owned())));
+        assert_eq!(session.user_message(0, None), Err(true));
+        assert_eq!(text_hash("  first \n"), text_hash("first"));
+    }
+
     use super::*;
     use po_core::Role;
     use serde_json::json;

@@ -318,6 +318,9 @@ pub async fn run(
                     Action::Command(line) => {
                         let (quit, reply) = command(agent, host, &line).await;
                         closing = quit;
+                        if let Some(text) = po_tui::take_send_after() {
+                            waiting.queue.push_back(text);
+                        }
                         reply
                     }
                     Action::Input(po_wire::Input::Resume) if agent.is_paused() => {
@@ -385,6 +388,10 @@ async fn turn(
     let mirror = control::mirror();
     let started = Instant::now();
     let checkpoint = agent.session.messages.len();
+    // What the turn changes in files is kept as it was, to undo it (`/rewind`), as in the terminal.
+    if prompt.is_some() && !agent.is_paused() {
+        po_tools::checkpoint::begin_turn(checkpoint);
+    }
     let first_exchange = agent.title.is_none();
     publish(agent, waiting, true);
     // During the turn the agent is busy: the menus open on these.

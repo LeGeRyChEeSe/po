@@ -55,6 +55,20 @@ pub fn turns_kept() -> usize {
     global().turns.len()
 }
 
+/// Undoes every turn that began with the conversation holding `messages` messages or more: the
+/// files as they were before the first of them. `None` when no such turn is kept.
+pub fn rewind_since(messages: usize) -> Option<Rewound> {
+    let mut all = global();
+    let n = all.turns.iter().filter(|t| t.messages >= messages).count();
+    if n == 0 { None } else { all.rewind(n) }
+}
+
+/// Forgets the turns from that point on without touching any file: the conversation goes back,
+/// what was done stays (and is no longer undone by a later rewind).
+pub fn forget_since(messages: usize) {
+    global().turns.retain(|t| t.messages < messages);
+}
+
 impl Checkpoints {
     pub fn begin_turn(&mut self, messages: usize) {
         self.turns.push(Turn {
@@ -139,6 +153,27 @@ impl Checkpoints {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn going_back_to_a_message_undoes_the_turns_after_it_only() {
+        let mut c = Checkpoints::default();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "v1").unwrap();
+        c.begin_turn(0);
+        c.remember(&file);
+        std::fs::write(&file, "v2").unwrap();
+        c.begin_turn(4);
+        c.remember(&file);
+        std::fs::write(&file, "v3").unwrap();
+        // Back to the message at 4: only the second turn is undone.
+        let n = c.turns.iter().filter(|t| t.messages >= 4).count();
+        let done = c.rewind(n).unwrap();
+        assert_eq!(done.messages, 4);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "v2");
+        assert_eq!(c.turns.len(), 1, "the first turn can still be undone");
+    }
+
     use super::*;
 
     #[test]

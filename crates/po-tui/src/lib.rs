@@ -4999,6 +4999,9 @@ async fn event_loop(
                 let output = host_command(&mut app, &command, agent, host, &mut backend, terminal).await?;
                 push_output(&mut app, output.lines);
                 app.transcript.scroll_to_bottom();
+                if let Some(text) = take_send_after() {
+                    app.pending_submit = Some(text);
+                }
             }
             // The menu the choice came from opens again, showing what changed.
             if let Some(then) = app.pending_then.take() {
@@ -5405,6 +5408,9 @@ async fn event_loop(
                         } else {
                             app.transcript.push(Line::new(LineKind::CardTitle, po_i18n::t!("tui.control.remote_title", command = command)));
                             let output = host_command(&mut app, &command, agent, host, &mut backend, terminal).await?;
+                            if let Some(text) = take_send_after() {
+                                app.pending_submit = Some(text);
+                            }
                             let warned = output.lines.iter().any(CardLine::is_warn);
                             let text: Vec<String> = output.lines.iter().map(CardLine::text).collect();
                             push_output(&mut app, output.lines);
@@ -5784,6 +5790,9 @@ async fn event_loop(
                                     app.transcript.scroll_to_bottom();
                                     if output.quit {
                                         break;
+                                    }
+                                    if let Some(resend) = take_send_after() {
+                                        app.pending_submit = Some(resend);
                                     }
                                 }
                             }
@@ -6599,6 +6608,19 @@ pub const TICK: Duration = Duration::from_millis(120);
 /// Builds an approver tied to a channel, and the receiver the loop will consume.
 pub fn approval_channel() -> (Arc<ChannelApprover>, mpsc::UnboundedReceiver<ApprovalRequest>) {
     approval::channel()
+}
+
+static SEND_AFTER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// A message to send as soon as the command running now is done (`/retry`, a message edited and
+/// sent again): the terminal and the phone's sessions take it.
+pub fn send_after_command(text: String) {
+    *SEND_AFTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+}
+
+/// The message a command asked to send, once.
+pub fn take_send_after() -> Option<String> {
+    SEND_AFTER.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// A model's name as the user reads it: their own name for it if they gave one (`/model name`,

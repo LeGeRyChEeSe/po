@@ -374,9 +374,6 @@ private fun SpeedLine(title: String, average: String, now: String, color: Color)
     }
 }
 
-private fun copy(context: android.content.Context, text: String) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Po", text))
-}
 
 /** Takes whatever scrolling is left over, so a code box at its end does not hand it to the sheet. */
 private object KeepScroll : NestedScrollConnection {
