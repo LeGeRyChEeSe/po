@@ -493,6 +493,6 @@
     <string name="pi_from_pc">From the PC</string>
     <string name="pi_remove">Remove</string>
     <string name="pi_pick_image">Choose an image</string>
-    <string name="pi_saved">%1$s saved. It suits best at %2$s.</string>
-    <string name="pi_cropped">%1$s saved. Yours is %2$s; %3$s suits best: it will be cropped.</string>
+    <string name="pi_saved">Image saved (%1$s). It suits best at %2$s.</string>
+    <string name="pi_cropped">Image saved (%1$s). Yours is %2$s; %3$s suits best: it will be cropped.</string>
 </resources>

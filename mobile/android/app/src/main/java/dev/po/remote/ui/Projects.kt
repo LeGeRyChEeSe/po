@@ -312,6 +312,8 @@ private fun EditProjectSheet(state: AppState, pc: String, p: ProjectRec, onClose
     var icon by remember { mutableStateOf(p.icon) }
     var removing by remember { mutableStateOf(false) }
     var pickingOnPc by remember { mutableStateOf<String?>(null) }
+    // The project as the PC has it now: its images change while the sheet is open.
+    val live = state.projects[pc]?.firstOrNull { it.path == p.path } ?: p
     var advice by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     pickingOnPc?.let { kind ->
@@ -327,7 +329,7 @@ private fun EditProjectSheet(state: AppState, pc: String, p: ProjectRec, onClose
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ProjectBadge(state, pc, p.copy(name = name, color = color, icon = icon), 48)
+                ProjectBadge(state, pc, live.copy(name = name, color = color, icon = icon), 48)
                 Spacer(Modifier.width(14.dp))
                 OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.pj_name)) })
             }
@@ -335,7 +337,7 @@ private fun EditProjectSheet(state: AppState, pc: String, p: ProjectRec, onClose
             advice?.let { Text(it, fontSize = 13.sp, color = LocalPo.current.warn) }
             // The images: an icon and a background, from the phone or the PC.
             Overline(stringResource(R.string.pi_title), modifier = Modifier.padding(top = 6.dp))
-            ProjectImagesEditor(state, pc, p.path, p.iconImage, p.background) { kind -> pickingOnPc = kind }
+            ProjectImagesEditor(state, pc, p.path, live.iconImage, live.background) { kind -> pickingOnPc = kind }
             Overline(stringResource(R.string.pj_color), modifier = Modifier.padding(top = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProjectColors.forEach { (key, c) ->

@@ -494,6 +494,6 @@
     <string name="pi_from_pc">Depuis le PC</string>
     <string name="pi_remove">Retirer</string>
     <string name="pi_pick_image">Choisir une image</string>
-    <string name="pi_saved">%1$s enregistré. Format conseillé : %2$s.</string>
-    <string name="pi_cropped">%1$s enregistré. Votre image fait %2$s ; %3$s conviendrait mieux : elle sera recadrée.</string>
+    <string name="pi_saved">Image enregistrée (%1$s). Format conseillé : %2$s.</string>
+    <string name="pi_cropped">Image enregistrée (%1$s). Elle fait %2$s ; %3$s conviendrait mieux : elle sera recadrée.</string>
 </resources>

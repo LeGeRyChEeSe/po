@@ -132,13 +132,13 @@ internal fun adviceText(context: android.content.Context, kind: String, answer: 
     val parts = answer.split(' ')
     val want = parts.getOrNull(0).orEmpty()
     val own = parts.getOrNull(1)
+    val pretty = { s: String -> s.replace("x", " × ") + " px" }
     val ratio = { s: String -> s.split('x').let { (it.getOrNull(0)?.toFloatOrNull() ?: 0f) / (it.getOrNull(1)?.toFloatOrNull() ?: 1f) } }
     val off = own != null && kotlin.math.abs(ratio(own) - ratio(want)) > 0.15f
     val name = context.getString(if (kind == "icon") R.string.pi_icon else R.string.pi_background)
     return when {
-        own == null -> context.getString(R.string.pi_saved, name, want)
-        off -> context.getString(R.string.pi_cropped, name, own, want)
-        else -> context.getString(R.string.pi_saved, name, want)
+        off -> context.getString(R.string.pi_cropped, name, pretty(own!!), pretty(want))
+        else -> context.getString(R.string.pi_saved, name, pretty(want))
     }
 }
 
