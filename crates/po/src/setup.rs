@@ -290,10 +290,13 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
     // Worth downloading: the best the machine can run, when it is not on disk.
     let advice = crate::engines_ui::advice_for(local, report, None);
     if let Some(item) = advice.iter().find(|a| a.fit.usable() && !a.chosen_installed) {
-        items.push(
-            Item::show(format!("⬇ {} · {}", item.card.name, item.quant.name), "/engines advice".to_owned())
-                .detail(t!("setup.download", fit = item.fit.label())),
-        );
+        // A llama.cpp model is downloaded by Po itself; Strata's come with its own tools.
+        let action = if item.card.engine == po_local::recommend::Engine::LlamaCpp {
+            format!("/engines llama download {} {}", item.card.id, item.quant.name)
+        } else {
+            "/engines advice".to_owned()
+        };
+        items.push(Item::run(format!("⬇ {} · {}", item.card.name, item.quant.name), action).detail(t!("setup.download", fit = item.fit.label())).then(cmd.to_owned()));
     }
     items.push(Item::run(t!("setup.search_again"), detect).then(cmd.to_owned()));
     items.push(Item::close(t!("rc.close")));

@@ -38,6 +38,30 @@ en = "⬇ Install llama.cpp {release} (checked with Po)"
 fr = "dans le dossier de Po, rien d'autre ne change sur le PC · le moteur des fichiers GGUF"
 en = "in Po's folder, nothing else changes on the PC · the engine for GGUF files"
 
+[models.unknown]
+fr = "aucun modèle recommandé ne s'appelle « {name} » (voir po models)"
+en = "no recommended model is called \"{name}\" (see po models)"
+
+[models.unknown_quant]
+fr = "pas de quantification {quant} pour ce modèle (voir po models)"
+en = "no {quant} quantization for this model (see po models)"
+
+[models.none_fits]
+fr = "aucun modèle recommandé ne tient sur ce PC"
+en = "no recommended model fits this PC"
+
+[models.downloading]
+fr = "Téléchargement de {model} {quant} ({size} Mo) dans {dir} - sommes de contrôle vérifiées, reprise possible…"
+en = "Downloading {model} {quant} ({size} MB) into {dir} - checksums verified, resumable…"
+
+[models.downloaded]
+fr = "Modèle téléchargé et vérifié : {path}"
+en = "Model downloaded and checked: {path}"
+
+[models.usage]
+fr = "  po models download [modèle] [quantification]   télécharge un modèle recommandé (sans rien : le meilleur pour ce PC)\n\nModèles recommandés :"
+en = "  po models download [model] [quantization]   downloads a recommended model (none given: the best for this PC)\n\nRecommended models:"
+
 [installs.busy]
 fr = "Une installation est déjà en cours."
 en = "An install is already running."

@@ -6,6 +6,7 @@
 
 pub mod background;
 pub mod catalog;
+pub mod fetch;
 pub mod gguf;
 pub mod hardware;
 pub mod hold;

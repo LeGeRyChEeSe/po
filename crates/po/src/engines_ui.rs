@@ -761,6 +761,22 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
                 install_lines(kind, report, reply);
             }
         }
+        // A recommended model downloaded and checked: `/engines llama download [model] [quant]`.
+        Some("telecharger" | "télécharger" | "download") if kind == Kind::Llama => {
+            let (query, quant) = (words.get(2).copied(), words.get(3).copied());
+            let outcome = crate::engine_installs::download_model(query, quant, &|done, total| {
+                po_tui::set_progress(Some(format!("{} {} / {} Mo", t!("installs.stage.downloading"), done >> 20, total >> 20)));
+            })
+            .await;
+            po_tui::set_progress(None);
+            match outcome {
+                Ok(path) => {
+                    reply.accent(t!("models.downloaded", path = path.display()));
+                    detect(local, engines).await;
+                }
+                Err(error) => reply.warn(error),
+            }
+        }
         Some("detecter" | "détecter" | "detect") => {
             detect(local, engines).await;
             reply.accent(t!("engines.detected"));

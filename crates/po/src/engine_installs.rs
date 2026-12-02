@@ -209,3 +209,67 @@ pub fn use_from_phone(folder: Option<&str>) -> Result<String, String> {
         }
     }
 }
+
+// ---- Models ----
+
+/// The model to download: the card asked for (`id` or part of its name) or the best this PC can
+/// run, at the quantization asked for or the one advised for this PC.
+pub fn model_to_fetch(query: Option<&str>, quant: Option<&str>) -> Result<(&'static po_local::recommend::Card, &'static po_local::recommend::Quant), String> {
+    use po_local::recommend::{self, LLAMA_CARDS};
+    let capacity = recommend::Capacity::of(&po_local::Hardware::detect());
+    let card: &'static recommend::Card = match query.map(str::to_lowercase) {
+        Some(q) => LLAMA_CARDS
+            .iter()
+            .copied()
+            .find(|c| c.id == q || c.name.to_lowercase().contains(&q))
+            .ok_or_else(|| t!("models.unknown", name = q).to_owned())?,
+        None => recommend::advise(&capacity, &[], false)
+            .into_iter()
+            .find(|a| a.fit.usable() && a.card.engine == recommend::Engine::LlamaCpp)
+            .map(|a| a.card)
+            .ok_or_else(|| t!("models.none_fits").to_owned())?,
+    };
+    let quant = match quant {
+        Some(name) => card.quants.iter().find(|q| q.name.eq_ignore_ascii_case(name)).ok_or_else(|| t!("models.unknown_quant", quant = name).to_owned())?,
+        None => recommend::advise_llama(card, &capacity).0,
+    };
+    Ok((card, quant))
+}
+
+/// Downloads a model into the models folder; that folder is added to llama.cpp's when it is Po's own.
+pub async fn download_model(query: Option<&str>, quant: Option<&str>, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<std::path::PathBuf, String> {
+    let (card, quant) = model_to_fetch(query, quant)?;
+    let into = po_local::fetch::models_dir();
+    let path = po_local::fetch::download(card.repo, quant.file, &into, progress).await?;
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    if prefs.add_models_dir(&into.display().to_string()) {
+        let _ = prefs.save();
+    }
+    Ok(path)
+}
+
+/// `po models download [model] [quant]`.
+pub async fn models_command(argument: Option<&str>) -> Result<(), String> {
+    let words: Vec<&str> = argument.unwrap_or("").split_whitespace().collect();
+    match words.as_slice() {
+        ["download" | "telecharger" | "télécharger", rest @ ..] => {
+            let (card, quant) = model_to_fetch(rest.first().copied(), rest.get(1).copied())?;
+            println!("{}", t!("models.downloading", model = card.name, quant = quant.name, size = mib(quant.bytes), dir = po_local::fetch::models_dir().display()));
+            let path = download_model(rest.first().copied(), rest.get(1).copied(), &|done, total| {
+                print!("\r  {} / {} Mo   ", mib(done), mib(total));
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            })
+            .await?;
+            println!("\n{}", t!("models.downloaded", path = path.display()));
+            Ok(())
+        }
+        _ => {
+            println!("{}", t!("models.usage"));
+            for card in po_local::recommend::LLAMA_CARDS {
+                let names: Vec<&str> = card.quants.iter().map(|q| q.name).collect();
+                println!("  {:<18} {}  ({})", card.id, card.name, names.join(", "));
+            }
+            Ok(())
+        }
+    }
+}
