@@ -202,6 +202,9 @@ and `edit` or `write` to change a file - never `sed -i`, `echo >` or a script th
 They number the lines, cut long outputs to size, and `edit` checks the exact text it replaces.
 - Keep `bash` for what only a shell does: building, running tests and programs, git, the \
 machine's state, network APIs.
+- For Po itself - its local engines (llama.cpp, Strata) and their versions, the models it can \
+download, ComfyUI, the video workflows, the Studio's gallery - use `engines` and `studio`: they \
+know what Po uses and act as its app does. Not its files nor `po` commands.
 - Calls that do not depend on each other go in the same reply: read several files, run several \
 searches at once. Calls that only read run together. Each reply costs a round trip, so do not \
 spend one per file.
@@ -753,6 +756,10 @@ pub async fn run(
     if crate::video::load_config().is_some() {
         registry.register(Arc::new(crate::video::VideoTool));
     }
+    // Po managing itself: the Studio (ComfyUI, workflows, models, gallery), the engines and models,
+    // as the app's screens and the `po` commands do.
+    registry.register(Arc::new(crate::manage::StudioTool));
+    registry.register(Arc::new(crate::manage::EnginesTool));
     extras.skills = po_tools::skills::discover(&workspace_dir);
     if !extras.skills.is_empty() {
         registry.register(Arc::new(po_tools::skills::SkillTool::new(extras.skills.clone())));

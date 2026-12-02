@@ -18,6 +18,7 @@ mod engine_installs;
 mod engines_ops;
 mod studio;
 mod support;
+mod manage;
 mod video;
 mod engines_survey;
 mod engines_ui;

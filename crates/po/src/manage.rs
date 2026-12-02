@@ -1,0 +1,353 @@
+//! Po managing itself from a session: the `studio` and `engines` tools give the model what the
+//! phone's Studio and Engines screens and the `po video` / `po engines` / `po models` commands
+//! give the user - the same functions, so that a session, the terminal and the app can all do
+//! the same things. Looking is free; anything that changes the PC (installing, switching,
+//! removing, downloading, adding a workflow, asking GitHub for support) is the user's call.
+
+use std::path::Path;
+
+use po_core::ToolOutcome;
+use po_core::tool::Permission;
+use serde_json::{Value, json};
+
+fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
+    input.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn pretty(value: &impl serde::Serialize) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_default()
+}
+
+fn answer(id: &str, done: Result<String, String>) -> ToolOutcome {
+    match done {
+        Ok(text) => ToolOutcome::ok(id, text),
+        Err(message) => ToolOutcome::error(id, message),
+    }
+}
+
+// ---- Studio ----
+
+pub struct StudioTool;
+
+const STUDIO_READS: &[&str] = &["status", "workflows", "models", "gallery", "task"];
+
+#[async_trait::async_trait]
+impl po_tools::Tool for StudioTool {
+    fn name(&self) -> &str {
+        "studio"
+    }
+
+    fn spec(&self) -> po_core::ToolSpec {
+        po_core::ToolSpec::new(
+            "studio",
+            "ComfyUI and the Studio of Po on this PC: which ComfyUI and version Po uses, installing or updating it, the video \
+             workflows (list, add, remove, default, where their files are), the model files ComfyUI reads, the generated \
+             videos. The same as the Studio screen of Po's app; prefer it to reading Po's files. To generate, use `video`. \
+             Actions: \
+             `status` (ComfyUI: version, installed by Po or the user's own, running, card, folders, the generation running); \
+             `workflows` (each with its file's path, kind, models and missing ones, size/length; to change one, edit its file \
+             with your file tools - Po reads it again at each use); \
+             `add_workflow` (`name`, and `json` or `path`: a ComfyUI workflow, interface or API format); \
+             `remove_workflow` (`name`; kept in the workflows folder's `.removed`); \
+             `default_workflow` (`name`); \
+             `models` (the model files ComfyUI reads, by kind); \
+             `gallery` (`limit`; what was generated, latest first, with its prompt); \
+             `remove_item` (`path` of a generated file); \
+             `install_comfy` (installs or updates ComfyUI to the latest stable, in the background; follow it with `task`); \
+             `use_comfy` (`which`: \"po\" for Po's own, or \"own\" for the user's own ComfyUI); \
+             `task` (how the ComfyUI install goes).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "task"]},
+                    "name": {"type": "string", "description": "A workflow's name"},
+                    "json": {"type": "string", "description": "add_workflow: the workflow itself"},
+                    "path": {"type": "string", "description": "add_workflow: a workflow file; remove_item: a generated file"},
+                    "which": {"type": "string", "enum": ["po", "own"]},
+                    "limit": {"type": "integer"}
+                },
+                "required": ["action"]
+            }),
+        )
+    }
+
+    fn permission(&self, input: &Value) -> Permission {
+        match text(input, "action") {
+            Some(action) if STUDIO_READS.contains(&action) => Permission::Allow,
+            _ => Permission::Ask,
+        }
+    }
+
+    async fn run(&self, id: &str, input: Value, ctx: &po_tools::ToolContext) -> ToolOutcome {
+        let action = text(&input, "action").unwrap_or("status").to_owned();
+        let needs_setup = || "ComfyUI is not set up on this PC yet: `install_comfy` installs it (or the user runs `po video setup` for their own)".to_owned();
+        let config = crate::video::load_config();
+        let done: Result<String, String> = match action.as_str() {
+            "status" => {
+                let info = crate::studio::info().await;
+                Ok(pretty(&json!({
+                    "set_up": info.set_up,
+                    "comfy_dir": info.comfy_dir,
+                    "comfy_version": info.comfy_version,
+                    "installed_by_po": info.comfy_managed,
+                    "po_versions": info.comfy_installs,
+                    "users_own": info.comfy_outside,
+                    "ready": info.comfy_ready,
+                    "running": info.comfy_running,
+                    "card": info.gpu,
+                    "output_dir": info.output_dir,
+                    "workflows_dir": config.as_ref().map(|c| c.workflows_dir.clone()),
+                    "default_workflow": config.as_ref().and_then(|c| c.default_workflow.clone()),
+                    "extra_nodes": info.nodes,
+                    "generation_running": info.job,
+                    "install_running": crate::engine_installs::comfy_task(),
+                })))
+            }
+            "workflows" => match &config {
+                None => Err(needs_setup()),
+                Some(config) => {
+                    let info = crate::studio::info().await;
+                    let list: Vec<Value> = info
+                        .workflows
+                        .iter()
+                        .map(|w| {
+                            json!({
+                                "name": w.name,
+                                "path": Path::new(&config.workflows_dir).join(format!("{}.json", w.name)).display().to_string(),
+                                "kind": w.kind,
+                                "from_an_image": w.needs_image,
+                                "default": w.default,
+                                "models": w.models,
+                                "missing_models": w.missing,
+                                "width": w.width, "height": w.height, "frames": w.frames, "fps": w.fps,
+                            })
+                        })
+                        .collect();
+                    Ok(pretty(&json!({"workflows_dir": config.workflows_dir, "workflows": list})))
+                }
+            },
+            "add_workflow" => {
+                let body = match (text(&input, "json"), text(&input, "path")) {
+                    (Some(json), _) => Ok(json.to_owned()),
+                    (None, Some(path)) => ctx.workspace.resolve_for_read(path).map_err(|e| e.to_string()).and_then(|p| std::fs::read_to_string(p).map_err(|e| format!("{path}: {e}"))),
+                    (None, None) => Err("give the workflow: `json`, or `path` to its file".to_owned()),
+                };
+                let name = text(&input, "name").map(str::to_owned).or_else(|| text(&input, "path").and_then(|p| Path::new(p).file_stem()).map(|s| s.to_string_lossy().into_owned()));
+                match (body, name) {
+                    (Ok(body), Some(name)) => crate::studio::import_workflow(&name, &body).map(|n| format!("workflow {n} added")),
+                    (Err(e), _) => Err(e),
+                    (_, None) => Err("give it a `name`".into()),
+                }
+            }
+            "remove_workflow" => match (&config, text(&input, "name")) {
+                (None, _) => Err(needs_setup()),
+                (_, None) => Err("which workflow? (`name`)".into()),
+                (Some(config), Some(name)) => remove_workflow(config, name),
+            },
+            "default_workflow" => match text(&input, "name") {
+                None => Err("which workflow? (`name`)".into()),
+                Some(name) => set_default_workflow(name),
+            },
+            "models" => match &config {
+                None => Err(needs_setup()),
+                Some(config) => Ok(pretty(&crate::studio::models(config))),
+            },
+            "gallery" => match &config {
+                None => Err(needs_setup()),
+                Some(config) => {
+                    let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
+                    Ok(pretty(&crate::studio::gallery(config, limit)))
+                }
+            },
+            "remove_item" => match text(&input, "path") {
+                None => Err("which file? (`path`, from `gallery`)".into()),
+                Some(path) => crate::studio::remove(path).map(|()| format!("{path} removed")),
+            },
+            "install_comfy" => crate::engine_installs::start_comfy_install().map(|()| "ComfyUI's install has started (the latest stable): follow it with `task`; Po uses it once it is done".into()),
+            "use_comfy" => match text(&input, "which") {
+                Some("own") => crate::video::use_comfy(None).map(|()| "the user's own ComfyUI is used again".into()),
+                Some("po") => match po_local::install::active_comfy() {
+                    Some(paths) => crate::video::use_comfy(Some(paths)).map(|()| "Po's ComfyUI is used".into()),
+                    None => Err("Po has not installed ComfyUI: `install_comfy` first".into()),
+                },
+                _ => Err("`which`: \"po\" or \"own\"".into()),
+            },
+            "task" => Ok(crate::engine_installs::comfy_task().map(|t| pretty(&t)).unwrap_or_else(|| "no ComfyUI install running".into())),
+            other => Err(format!("unknown action {other}")),
+        };
+        answer(id, done)
+    }
+}
+
+/// Moves a workflow aside (`.removed` in its folder): nothing the user made is lost.
+fn remove_workflow(config: &crate::video::VideoConfig, name: &str) -> Result<String, String> {
+    let dir = Path::new(&config.workflows_dir);
+    let file = dir.join(format!("{}.json", name.trim_end_matches(".json")));
+    if !file.is_file() || file.parent() != Some(dir) {
+        return Err(format!("no workflow {name} in {}", dir.display()));
+    }
+    let aside = dir.join(".removed");
+    std::fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
+    let target = aside.join(file.file_name().unwrap_or_default());
+    std::fs::rename(&file, &target).map_err(|e| e.to_string())?;
+    if config.default_workflow.as_deref() == Some(name) {
+        let mut changed = config.clone();
+        changed.default_workflow = None;
+        save(&changed)?;
+    }
+    Ok(format!("workflow {name} removed (kept in {})", target.display()))
+}
+
+fn set_default_workflow(name: &str) -> Result<String, String> {
+    let mut config = crate::video::load_config().ok_or("ComfyUI is not set up on this PC")?;
+    let names = crate::video::workflows(&config);
+    let found = names.iter().find(|(n, _)| n == name).or_else(|| names.iter().find(|(n, _)| n.to_lowercase().contains(&name.to_lowercase()))).map(|(n, _)| n.clone());
+    let Some(found) = found else {
+        return Err(format!("no workflow {name} - there are: {}", names.iter().map(|n| n.0.as_str()).collect::<Vec<_>>().join(", ")));
+    };
+    config.default_workflow = Some(found.clone());
+    save(&config)?;
+    Ok(format!("{found} is now the default workflow"))
+}
+
+fn save(config: &crate::video::VideoConfig) -> Result<(), String> {
+    let path = crate::video::config_path().ok_or("no data folder")?;
+    std::fs::write(&path, toml::to_string_pretty(config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+// ---- Engines ----
+
+pub struct EnginesTool;
+
+const ENGINE_READS: &[&str] = &["list", "task", "model_offers", "model_task", "support_draft"];
+
+#[async_trait::async_trait]
+impl po_tools::Tool for EnginesTool {
+    fn name(&self) -> &str {
+        "engines"
+    }
+
+    fn spec(&self) -> po_core::ToolSpec {
+        po_core::ToolSpec::new(
+            "engines",
+            "Po's local engines (llama.cpp, Strata...) and models on this PC: which version is in use and whether it is the \
+             one Po checked, installing, updating, switching or removing a version, the models Po recommends and downloading \
+             one, asking Po's developers to support a version. The same as the Engines and Models screens of Po's app; \
+             prefer it to reading Po's files. Actions: \
+             `list` (each engine: version, the version checked with this Po, the latest, ports, loaded models, the versions \
+             Po installed); \
+             `install` (llama.cpp: `latest` false = the version checked with Po, true = the latest stable; in the background, \
+             follow it with `task`); \
+             `use` (`version`: a folder Po installed, from `list`; none = the user's own engine found on the PC); \
+             `remove` (`version`, not the one in use); \
+             `task` (how the engine install goes); \
+             `model_offers` (models Po recommends for this PC, with their quantizations and sizes); \
+             `model_download` (`id`, `quant`; several GB: only when the user asked; follow it with `model_task`); \
+             `model_task`; \
+             `support_draft` (`engine`: llama.cpp, strata or comfyui, `extra`: what breaks or is missing - shows the GitHub \
+             issue that would ask Po's developers to support that version; nothing personal goes in it); \
+             `support_send` (sends it: only once the user saw the draft and wants it sent).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "install", "use", "remove", "task", "model_offers", "model_download", "model_task", "support_draft", "support_send"]},
+                    "latest": {"type": "boolean"},
+                    "version": {"type": "string", "description": "A version's folder, as `list` gives it"},
+                    "id": {"type": "string", "description": "A model's id, from `model_offers`"},
+                    "quant": {"type": "string"},
+                    "engine": {"type": "string", "enum": ["llama.cpp", "strata", "comfyui"]},
+                    "extra": {"type": "string"}
+                },
+                "required": ["action"]
+            }),
+        )
+    }
+
+    fn permission(&self, input: &Value) -> Permission {
+        match text(input, "action") {
+            Some(action) if ENGINE_READS.contains(&action) => Permission::Allow,
+            _ => Permission::Ask,
+        }
+    }
+
+    async fn run(&self, id: &str, input: Value, _ctx: &po_tools::ToolContext) -> ToolOutcome {
+        use crate::engine_installs as installs;
+        let action = text(&input, "action").unwrap_or("list").to_owned();
+        let done: Result<String, String> = match action.as_str() {
+            "list" => {
+                let (engines, _) = crate::engines_survey::survey().await;
+                Ok(pretty(&engines))
+            }
+            "install" => {
+                let which = if input.get("latest").and_then(Value::as_bool).unwrap_or(false) { installs::Which::Latest } else { installs::Which::Checked };
+                installs::start(which).map(|()| "llama.cpp's install has started: follow it with `task`; Po uses it once it is done".into())
+            }
+            "use" => installs::use_from_phone(text(&input, "version")),
+            "remove" => match text(&input, "version") {
+                None => Err("which version? (`version`, from `list`)".into()),
+                Some(folder) => po_local::install::remove(po_local::install::LLAMA, folder).map(|()| format!("{folder} removed")),
+            },
+            "task" => Ok(installs::task().map(|t| pretty(&t)).unwrap_or_else(|| "no engine install running".into())),
+            "model_offers" => Ok(pretty(&tokio::task::spawn_blocking(installs::offers).await.unwrap_or_default())),
+            "model_download" => match text(&input, "id") {
+                None => Err("which model? (`id`, from `model_offers`)".into()),
+                Some(model) => installs::start_download(model.to_owned(), text(&input, "quant").map(str::to_owned)).map(|()| "the download has started: follow it with `model_task`".into()),
+            },
+            "model_task" => Ok(installs::model_task().map(|t| pretty(&t)).unwrap_or_else(|| "no model download running".into())),
+            "support_draft" => match text(&input, "engine") {
+                None => Err("which engine? (`engine`)".into()),
+                Some(engine) => match crate::support::facts(engine).await {
+                    Ok(facts) => {
+                        let system = tokio::task::spawn_blocking(crate::support::system_line).await.unwrap_or_default();
+                        let draft = crate::support::draft(&facts, &system, text(&input, "extra").unwrap_or(""));
+                        Ok(format!("To github.com/{}:\n\n{}\n\n{}\nShow it to the user; send it with `support_send` only if they want it sent.", draft.repo, draft.title, draft.body))
+                    }
+                    Err(e) => Err(e),
+                },
+            },
+            "support_send" => match text(&input, "engine") {
+                None => Err("which engine? (`engine`)".into()),
+                Some(engine) => match crate::support::send(engine, text(&input, "extra").unwrap_or("")).await {
+                    Ok(crate::support::Sent::Done { url, new: true }) => Ok(format!("issue created: {url}")),
+                    Ok(crate::support::Sent::Done { url, new: false }) => Ok(format!("this version was already asked for: the request was added to {url}")),
+                    Ok(crate::support::Sent::Login { url, code }) => Ok(format!("Po must first be connected to GitHub (once): the user opens {url} and enters the code {code}, then you send again")),
+                    Err(e) => Err(e),
+                },
+            },
+            other => Err(format!("unknown action {other}")),
+        };
+        answer(id, done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use po_tools::Tool;
+
+    /// Looking is free; changing the PC is the user's call.
+    #[test]
+    fn only_looking_runs_without_asking() {
+        assert_eq!(StudioTool.permission(&json!({"action": "workflows"})), Permission::Allow);
+        assert_eq!(StudioTool.permission(&json!({"action": "install_comfy"})), Permission::Ask);
+        assert_eq!(StudioTool.permission(&json!({"action": "remove_workflow", "name": "x"})), Permission::Ask);
+        assert_eq!(EnginesTool.permission(&json!({"action": "list"})), Permission::Allow);
+        assert_eq!(EnginesTool.permission(&json!({"action": "support_draft"})), Permission::Allow);
+        assert_eq!(EnginesTool.permission(&json!({"action": "support_send"})), Permission::Ask);
+        assert_eq!(EnginesTool.permission(&json!({"action": "model_download", "id": "x"})), Permission::Ask);
+        assert_eq!(EnginesTool.permission(&json!({"action": "nonsense"})), Permission::Ask);
+    }
+
+    /// A workflow removed is moved aside, and no longer the default one.
+    #[test]
+    fn a_removed_workflow_is_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("w.json"), "{}").unwrap();
+        let config = crate::video::VideoConfig { workflows_dir: dir.path().display().to_string(), ..Default::default() };
+        assert!(remove_workflow(&config, "nope").is_err());
+        assert!(remove_workflow(&config, "../w").is_err(), "only a workflow of the folder");
+        remove_workflow(&config, "w").unwrap();
+        assert!(!dir.path().join("w.json").exists());
+        assert!(dir.path().join(".removed").join("w.json").exists());
+    }
+}
