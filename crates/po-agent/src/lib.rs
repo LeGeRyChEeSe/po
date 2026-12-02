@@ -7665,6 +7665,8 @@ EOF"});
 
     #[tokio::test]
     async fn compaction_targets_local_model_window_in_offline_mode_even_with_larger_cloud_model() {
+        // The notice is read in English: said here, not left to whichever test ran before.
+        po_i18n::set_lang(po_i18n::Lang::En);
         let dir = tempfile::tempdir().unwrap();
         let ctx = ToolContext::new(Workspace::new(dir.path()));
         let mut local = test_model("local", Tier::Small, true);

@@ -1448,32 +1448,53 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
  *  to zoom in or back). */
 @Composable
 private fun ImageRow(state: AppState, path: String) {
-    var bitmap by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var shown by remember(path) { mutableStateOf<Any?>(null) }
     var full by remember(path) { mutableStateOf(false) }
-    LaunchedEffect(path) { state.image(path) { bitmap = it } }
+    LaunchedEffect(path) { state.image(path) { shown = it } }
     val name = path.substringAfterLast('/').substringAfterLast('\\').replace(STAMP, "")
-    val shown = bitmap
-    if (shown == null) {
+    val static = shown as? android.graphics.Bitmap
+    val animated = shown as? android.graphics.drawable.AnimatedImageDrawable
+    if (static == null && animated == null) {
         AttachedChip(name)
         return
     }
-    androidx.compose.foundation.Image(
-        shown.asImageBitmap(),
-        contentDescription = name,
-        modifier = Modifier
-            .widthIn(max = 260.dp)
-            .heightIn(max = 260.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { full = true },
-        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-    )
-    if (full) ImageViewer(shown, name) { full = false }
+    val clickable = Modifier
+        .widthIn(max = 260.dp)
+        .heightIn(max = 260.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .clickable { full = true }
+    if (static != null) {
+        androidx.compose.foundation.Image(
+            static.asImageBitmap(),
+            contentDescription = name,
+            modifier = clickable,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        )
+    } else {
+        // An animated GIF plays: Android animates the frames inside a view of its own.
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { context ->
+                android.widget.ImageView(context).apply {
+                    adjustViewBounds = true
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    setImageDrawable(animated)
+                }
+            },
+            modifier = clickable,
+        )
+    }
+    when {
+        static != null -> ImageViewer(static, name) { full = false }
+        animated != null -> ImageViewer(animated, name) { full = false }
+    }
 }
 
 @Composable
-private fun ImageViewer(bitmap: android.graphics.Bitmap, name: String, onClose: () -> Unit) {
+private fun ImageViewer(image: Any, name: String, onClose: () -> Unit) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val static = image as? android.graphics.Bitmap
+    val animated = image as? android.graphics.drawable.AnimatedImageDrawable
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier
@@ -1496,12 +1517,27 @@ private fun ImageViewer(bitmap: android.graphics.Bitmap, name: String, onClose: 
                     })
                 }
         ) {
-            androidx.compose.foundation.Image(
-                bitmap.asImageBitmap(),
-                contentDescription = name,
-                modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            )
+            val layered = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
+            if (static != null) {
+                androidx.compose.foundation.Image(
+                    static.asImageBitmap(),
+                    contentDescription = name,
+                    modifier = layered,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
+            } else {
+                // A GIF shown full screen keeps playing.
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { context ->
+                        android.widget.ImageView(context).apply {
+                            adjustViewBounds = true
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                            setImageDrawable(animated)
+                        }
+                    },
+                    modifier = layered,
+                )
+            }
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 Icon(Icons.Default.Close, stringResource(R.string.close), tint = Color.White)
             }

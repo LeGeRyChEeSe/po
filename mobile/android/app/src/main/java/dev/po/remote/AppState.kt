@@ -826,23 +826,35 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     // Images of the conversation: fetched from the PC once, kept while the app runs.
-    private val images = android.util.LruCache<String, android.graphics.Bitmap>(24)
+    // Images of the conversation: fetched from the PC once, kept while the app runs. An animated
+    // GIF is kept whole, with its frames; the rest are one static bitmap.
+    private val images = android.util.LruCache<String, Any>(24)
 
     /** The image at [path] (a row of kind IMAGE), reduced to what a phone screen shows; null
-     *  when the PC cannot give it. */
-    fun image(path: String, done: (android.graphics.Bitmap?) -> Unit) {
+     *  when the PC cannot give it. An animated GIF is given as an `ImageDrawable` that plays. */
+    fun image(path: String, done: (Any?) -> Unit) {
         images.get(path)?.let { done(it); return }
         val (pc, key) = open ?: return done(null)
         app.io.execute {
-            val bitmap = runCatching { decodeImage(app.core.image(pc, key, path)) }.getOrNull()
+            val shown = runCatching { decodeImage(app.core.image(pc, key, path), path.endsWith(".gif")) }.getOrNull()
             ui {
-                if (bitmap != null) images.put(path, bitmap)
-                done(bitmap)
+                if (shown != null) images.put(path, shown)
+                done(shown)
             }
         }
     }
 
-    private fun decodeImage(bytes: ByteArray): android.graphics.Bitmap? {
+    private fun decodeImage(bytes: ByteArray, gif: Boolean): Any? {
+        // API 28 (Android 9): a GIF is read frame by frame, so it plays instead of looking frozen.
+        if (gif && android.os.Build.VERSION.SDK_INT >= 28) {
+            val animated = runCatching {
+                // API 28 (Android 9): `decodeDrawable` gives an animated GIF as a drawable that
+                // plays its frames; a still file gives a plain Drawable, which we ignore.
+                val source = android.graphics.ImageDecoder.createSource(bytes)
+                android.graphics.ImageDecoder.decodeDrawable(source) as? android.graphics.drawable.AnimatedImageDrawable
+            }.getOrNull()
+            if (animated != null) return animated
+        }
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line as TuiLine, Span};
@@ -23,13 +24,65 @@ pub struct Pixels {
     pub cells: Vec<([u8; 3], [u8; 3])>,
 }
 
+/// The frames of an animated GIF: decoded once, shown one after the other. `total` is the sum
+/// of the frame delays, always non-zero (a missing delay gets a default one).
+#[derive(Debug, Clone)]
+pub struct Animation {
+    frames: Vec<Pixels>,
+    delays: Vec<Duration>,
+    total: Duration,
+}
+
+impl Animation {
+    /// The frame showing `elapsed` after the loop started: the GIF plays over and over.
+    pub fn frame_at(&self, elapsed: Duration) -> &Pixels {
+        // `Duration` has no remainder operator: the timeline is followed in whole milliseconds.
+        let total = self.total.as_millis().max(1);
+        let mut t = elapsed.as_millis() % total;
+        for (frame, delay) in self.frames.iter().zip(self.delays.iter()) {
+            let delay = delay.as_millis().max(1);
+            if t < delay {
+                return frame;
+            }
+            t -= delay;
+        }
+        self.frames.last().expect("at least one frame")
+    }
+}
+
+/// A file's preview: a still thumbnail, plus its frames when the file is an animated GIF.
+#[derive(Debug, Clone)]
+struct Preview {
+    still: Pixels,
+    animation: Option<Animation>,
+}
+
 /// Decoded once per path and size: the screen is drawn many times a second.
-type Decoded = HashMap<(String, u32), Option<Pixels>>;
+type Decoded = HashMap<(String, u32), Option<Preview>>;
 static CACHE: Mutex<Option<Decoded>> = Mutex::new(None);
 
 /// The thumbnail of the image at `path`, at most `max_cols` wide; `None` when the file cannot be
-/// read as an image.
+/// read as an image. An animated GIF gives its first frame: [`animated_frame`] shows the rest.
 pub fn pixels(path: &str, max_cols: u32) -> Option<Pixels> {
+    preview(path, max_cols).map(|p| p.still)
+}
+
+/// The frame of an animated GIF that should be drawn right now; `None` for a still image (or a
+/// single-frame GIF): [`pixels`] then shows it. The animation follows the wall clock: Po redraws
+/// while it is on screen (see [`crate::render::take_animation`]).
+pub fn animated_frame(path: &str, max_cols: u32) -> Option<Pixels> {
+    let animation = preview(path, max_cols)?.animation?;
+    let elapsed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(animation.frame_at(elapsed).clone())
+}
+
+/// Whether the file at `path` is an animated GIF: the loop knows it must redraw for its frames
+/// to play (see [`crate::render::take_animation`]).
+pub fn is_animated(path: &str, max_cols: u32) -> bool {
+    preview(path, max_cols).and_then(|p| p.animation).is_some()
+}
+
+fn preview(path: &str, max_cols: u32) -> Option<Preview> {
     let key = (path.to_owned(), max_cols);
     if let Ok(mut cache) = CACHE.lock()
         && let Some(found) = cache.get_or_insert_with(HashMap::new).get(&key)
@@ -43,13 +96,53 @@ pub fn pixels(path: &str, max_cols: u32) -> Option<Pixels> {
     decoded
 }
 
-fn decode(path: &Path, max_cols: u32) -> Option<Pixels> {
+/// A GIF with more frames than this never fills the memory of a terminal.
+const MAX_FRAMES: usize = 120;
+
+fn decode(path: &Path, max_cols: u32) -> Option<Preview> {
     // A huge file is not decoded on the interface's thread for a thumbnail.
     if std::fs::metadata(path).ok()?.len() > 40 * 1024 * 1024 {
         return None;
     }
-    let image = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?.into_rgb8();
-    from_rgb(&image, max_cols)
+    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    // An animated GIF is decoded frame by frame: a still file keeps its single thumbnail.
+    if matches!(reader.format(), Some(image::ImageFormat::Gif))
+        && let Some(animated) = decode_gif(path, max_cols)
+    {
+        return Some(animated);
+    }
+    let image = reader.decode().ok()?.into_rgb8();
+    Some(Preview { still: from_rgb(&image, max_cols)?, animation: None })
+}
+
+fn decode_gif(path: &Path, max_cols: u32) -> Option<Preview> {
+    use image::{AnimationDecoder as _, ImageDecoder as _};
+    // The decoder composes the partial frames of a GIF onto the whole canvas.
+    let file = std::fs::File::open(path).ok()?;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)).ok()?;
+    if decoder.dimensions().1 > MAX_FRAMES as u32 * MAX_ROWS * 2 {
+        // A frame-perfect GIF of huge frames is not worth keeping all of them.
+        return None;
+    }
+    let mut frames: Vec<Pixels> = Vec::new();
+    let mut delays: Vec<Duration> = Vec::new();
+    for frame in decoder.into_frames() {
+        let frame = frame.ok()?;
+        // A GIF with no delay (or an absurd one) still needs a beat to follow.
+        let delay = Duration::from(frame.delay()).clamp(Duration::from_millis(20), Duration::from_secs(3));
+        let image = image::DynamicImage::from(frame.into_buffer()).into_rgb8();
+        frames.push(from_rgb(&image, max_cols)?);
+        delays.push(delay);
+        if frames.len() >= MAX_FRAMES {
+            break;
+        }
+    }
+    if frames.is_empty() {
+        return None;
+    }
+    let still = frames[0].clone();
+    let animation = (frames.len() > 1).then(|| Animation { total: delays.iter().sum(), frames, delays });
+    Some(Preview { still, animation })
 }
 
 /// Scales an image into cells: a terminal cell is about twice as tall as wide, so one cell holds
@@ -182,5 +275,57 @@ mod tests {
         assert_eq!(color([255, 0, 0], false), Color::Indexed(196));
         assert_eq!(color([0, 0, 0], false), Color::Indexed(16));
         assert_eq!(color([1, 2, 3], true), Color::Rgb(1, 2, 3));
+    }
+
+    /// A GIF whose three frames are pure red, green, blue, each lasting 100 ms.
+    fn write_gif(dir: &tempfile::TempDir) -> String {
+        let path = dir.path().join("anim.gif");
+        let frames = [
+            ([255u8, 0, 0], 100u32),
+            ([0, 255, 0], 100),
+            ([0, 0, 255], 100),
+        ];
+        let file = std::fs::File::create(&path).unwrap();
+        let mut encoder = image::codecs::gif::GifEncoder::new(file);
+        let frames = frames.iter().map(|(rgb, delay)| {
+            let buffer = image::RgbaImage::from_pixel(8, 4, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+            image::Frame::from_parts(buffer, 0, 0, image::Delay::from_numer_denom_ms(*delay, 1))
+        });
+        encoder.encode_frames(frames).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn an_animated_gif_plays_its_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_gif(&dir);
+        assert!(is_animated(&path, 40), "a 3-frame GIF is animated");
+        let preview = preview(&path, 40).expect("decoded");
+        let anim = preview.animation.expect("an animation beside the first frame");
+        assert_eq!(anim.frames.len(), 3);
+        // The still thumbnail shown first is the first frame.
+        assert_eq!(preview.still.cells[0].0, [255, 0, 0]);
+        // The wall clock picks the frame for its time, and the loop wraps around.
+        assert_eq!(anim.frame_at(Duration::from_millis(50)).cells[0].0, [255, 0, 0]);
+        assert_eq!(anim.frame_at(Duration::from_millis(150)).cells[0].0, [0, 255, 0]);
+        assert_eq!(anim.frame_at(Duration::from_millis(250)).cells[0].0, [0, 0, 255]);
+        assert_eq!(anim.frame_at(Duration::from_millis(299)).cells[0].0, [0, 0, 255]);
+        assert_eq!(anim.frame_at(Duration::from_millis(300)).cells[0].0, [255, 0, 0], "the GIF plays over and over");
+        // A frame asked for right now is one of the three colors, never nothing.
+        let frame = animated_frame(&path, 40).expect("a frame showing now");
+        let first = frame.cells[0].0;
+        assert!(first == [255, 0, 0] || first == [0, 255, 0] || first == [0, 0, 255]);
+    }
+
+    #[test]
+    fn a_still_image_has_no_animation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.png");
+        let image = image::RgbaImage::from_pixel(8, 4, image::Rgba([3, 4, 5, 255]));
+        image.save(&path).unwrap();
+        assert!(!is_animated(path.to_str().unwrap(), 40));
+        assert!(animated_frame(path.to_str().unwrap(), 40).is_none());
+        let p = pixels(path.to_str().unwrap(), 40).expect("a thumbnail");
+        assert_eq!(p.cells[0].0, [3, 4, 5]);
     }
 }

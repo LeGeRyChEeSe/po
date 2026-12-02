@@ -82,33 +82,56 @@ impl Lang {
 /// 0: not chosen yet (first read), 1: French, 2: English.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
-/// Current language. On the first read: the saved one, otherwise the system's, otherwise
-/// English.
+std::thread_local! {
+    /// A language for this thread only (0: none, the process's). Tests run side by side in one
+    /// process: one that reads English must not change what the one beside it reads (a French
+    /// text came out in English one run in five).
+    static HERE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+fn code_of(lang: Lang) -> u8 {
+    if lang == Lang::Fr { 1 } else { 2 }
+}
+
+fn from_code(code: u8) -> Option<Lang> {
+    match code {
+        1 => Some(Lang::Fr),
+        2 => Some(Lang::En),
+        _ => None,
+    }
+}
+
+/// Current language: this thread's if it set one ([`set_lang`]), else the interface's. On the
+/// first read: the saved one, otherwise the system's, otherwise English.
 pub fn lang() -> Lang {
-    match CURRENT.load(Ordering::Relaxed) {
-        1 => Lang::Fr,
-        2 => Lang::En,
-        _ => {
+    if let Some(lang) = from_code(HERE.with(std::cell::Cell::get)) {
+        return lang;
+    }
+    match from_code(CURRENT.load(Ordering::Relaxed)) {
+        Some(lang) => lang,
+        None => {
             // `PO_LANG` wins: scripts, tests, one-off trials.
             let lang = std::env::var("PO_LANG")
                 .ok()
                 .and_then(|l| Lang::parse(&l))
                 .or_else(|| prefs::get_str("language").and_then(|l| Lang::parse(&l)))
                 .unwrap_or_else(system_lang);
-            set_lang(lang);
+            CURRENT.store(code_of(lang), Ordering::Relaxed);
             lang
         }
     }
 }
 
-/// Changes the language for the whole interface, immediately.
+/// The language for the calling thread only: what a test reads, without touching the others
+/// running beside it. The interface changes its language with [`choose`].
 pub fn set_lang(lang: Lang) {
-    CURRENT.store(if lang == Lang::Fr { 1 } else { 2 }, Ordering::Relaxed);
+    HERE.with(|here| here.set(code_of(lang)));
 }
 
-/// Changes the language and remembers it for later sessions.
+/// Changes the language of the whole interface, immediately, and remembers it for later sessions.
 pub fn choose(lang: Lang) -> std::io::Result<()> {
-    set_lang(lang);
+    CURRENT.store(code_of(lang), Ordering::Relaxed);
+    HERE.with(|here| here.set(0));
     prefs::set_str("language", lang.code())
 }
 
@@ -327,6 +350,17 @@ mod tests {
             }
         }
         assert!(found.is_empty(), "{} text(s) to write again:\n{}", found.len(), found.join("\n"));
+    }
+
+    #[test]
+    fn a_language_set_by_one_test_is_not_read_by_another() {
+        set_lang(Lang::En);
+        let other = std::thread::spawn(|| {
+            set_lang(Lang::Fr);
+            lang()
+        });
+        assert_eq!(other.join().unwrap(), Lang::Fr);
+        assert_eq!(lang(), Lang::En, "this thread keeps its own");
     }
 
     #[test]

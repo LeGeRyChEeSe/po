@@ -820,14 +820,18 @@ impl App {
     }
 
     /// Delay before the next animation frame: short for a turning card, slower for a color
-    /// wave, which needs no more to look smooth.
-    pub fn animation_delay(&self, wave: bool) -> Option<Duration> {
+    /// wave, which needs no more to look smooth. `anim` is true when an animated GIF thumbnail
+    /// was drawn at the last frame: its frames play at their own pace (GIFs are slow enough not
+    /// to drain a PC).
+    pub fn animation_delay(&self, wave: bool, anim: bool) -> Option<Duration> {
         if self.animating() {
             Some(Duration::from_millis(16))
         } else if self.welcome_shown() {
             // The mascot bounces, then only blinks: frames can space out.
             let moving = mascot::moving(self.welcome.0.elapsed());
             Some(Duration::from_millis(if moving { 40 } else { 120 }))
+        } else if anim {
+            Some(Duration::from_millis(120))
         } else if wave {
             Some(Duration::from_millis(90))
         } else {
@@ -4967,14 +4971,16 @@ async fn event_loop(
     let mut alive = tokio::time::interval(Duration::from_millis(250));
     alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut jobs_seen = std::time::Instant::now();
-    // A color wave was on screen at the last draw.
+    // A color wave was on screen at the last draw, same for an animated GIF thumbnail.
     let mut wave = render::take_wave();
+    let mut anim = render::take_animation();
     // A turn that ended is saved to disk once the session has been quiet for a while (see
     // `IDLE_PARK`): `None` while nothing new is to save.
     let mut park_at: Option<std::time::Instant> = None;
     let mut turns_seen = app.turns_done;
     loop {
         wave |= render::take_wave();
+        anim |= render::take_animation();
         // A command typed during the turn that stopped for it.
         if let Some(command) = app.stop_then.take() {
             app.pending_command = Some(command);
@@ -5000,6 +5006,7 @@ async fn event_loop(
             }
             backend.draw(&app, terminal)?;
             wave = render::take_wave();
+            anim = render::take_animation();
             continue;
         }
         if take_restart_request() {
@@ -5364,10 +5371,11 @@ async fn event_loop(
             continue;
         }
         tokio::select! {
-            // Turning card or color wave: closely spaced frames.
-            _ = tokio::time::sleep(app.animation_delay(wave).unwrap_or_default()), if app.animation_delay(wave).is_some() => {
+            // Turning card, color wave or animated GIF: closely spaced frames.
+            _ = tokio::time::sleep(app.animation_delay(wave, anim).unwrap_or_default()), if app.animation_delay(wave, anim).is_some() => {
                 backend.draw(&app, terminal)?;
                 wave = render::take_wave();
+                anim = render::take_animation();
             }
             Some(result) = voice_rx.recv() => {
                 app.voice_result(result);

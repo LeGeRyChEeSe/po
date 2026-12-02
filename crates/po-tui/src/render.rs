@@ -333,6 +333,18 @@ pub fn take_wave() -> bool {
     WAVE_DRAWN.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// An animated thumbnail (an animated GIF) was drawn: the loop then redraws regularly so its
+/// frames play. Like [`take_wave`], it is read and cleared once per frame of the loop.
+static ANIM_DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_animation() -> bool {
+    ANIM_DRAWN.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn mark_animation() {
+    ANIM_DRAWN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Text in a scrolling wave of colors: reserved for what should stand out (Po Labs).
 /// In true color, a continuous gradient; otherwise, the six basic colors.
 pub fn wave(text: &str, colors: &Palette, bold: bool) -> Vec<Span<'static>> {
@@ -609,11 +621,17 @@ fn render_block(
             for line in block {
                 let path = line.text.as_str();
                 let name = std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
-                if colors.shows_images()
-                    && opts.unicode >= UnicodeLevel::Bmp
-                    && let Some(pixels) = crate::thumbnail::pixels(path, (width as u32).saturating_sub(4))
-                {
-                    rows.extend(crate::thumbnail::lines(&pixels, "  ", colors.truecolor()));
+                let cols = (width as u32).saturating_sub(4);
+                if colors.shows_images() && opts.unicode >= UnicodeLevel::Bmp {
+                    // An animated GIF plays: the frame showing now, not its first one frozen.
+                    let pixels = crate::thumbnail::animated_frame(path, cols).or_else(|| crate::thumbnail::pixels(path, cols));
+                    if let Some(pixels) = pixels {
+                        if crate::thumbnail::is_animated(path, cols) {
+                            // The loop must redraw for the next frame to show.
+                            crate::render::mark_animation();
+                        }
+                        rows.extend(crate::thumbnail::lines(&pixels, "  ", colors.truecolor()));
+                    }
                 }
                 // Underlined, it is a link: a click opens the image in the system's viewer.
                 let label = format!("{} {name}", if g.boxed { "↗" } else { ">" });
