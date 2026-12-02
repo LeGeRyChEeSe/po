@@ -39,6 +39,9 @@ pub struct VideoConfig {
     pub timeout_secs: Option<u64>,
     /// The card counts as free under this much used memory (MiB).
     pub max_used_mib: Option<u64>,
+    /// The ComfyUI used before Po's (its folder and Python), to go back to it.
+    pub outside_comfy_dir: Option<String>,
+    pub outside_python: Option<String>,
 }
 
 impl VideoConfig {
@@ -312,6 +315,8 @@ async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> 
     if !loaded.is_empty() {
         return Err(format!("a model is still loaded ({}): nothing was generated", loaded.join(", ")));
     }
+    // The nodes the workflow needs are added before ComfyUI starts: it loads them only then.
+    ensure_nodes(config, spec).await?;
     say("3/6 starting ComfyUI");
     let mut ours = None;
     if !comfy_up(config).await {
@@ -330,6 +335,76 @@ async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> 
     let _ = client().post(format!("{}/free", config.base())).json(&json!({"unload_models": true, "free_memory": true})).send().await;
     stop_comfy(ours);
     result
+}
+
+/// The Studio uses a ComfyUI Po installed (`Some`), or the one used before Po's again (`None`).
+pub fn use_comfy(managed: Option<(PathBuf, PathBuf)>) -> Result<(), String> {
+    let mut config = load_config().unwrap_or_default();
+    let ours = po_local::install::root();
+    let is_ours = |dir: &str| Path::new(dir).starts_with(&ours);
+    match managed {
+        Some((comfy, python)) => {
+            if !config.comfy_dir.is_empty() && !is_ours(&config.comfy_dir) {
+                config.outside_comfy_dir = Some(config.comfy_dir.clone());
+                config.outside_python = Some(config.python.clone());
+            }
+            config.comfy_dir = comfy.display().to_string();
+            config.python = python.display().to_string();
+        }
+        None => {
+            let (Some(dir), Some(python)) = (config.outside_comfy_dir.clone(), config.outside_python.clone()) else {
+                return Err("no other ComfyUI known".into());
+            };
+            config.comfy_dir = dir;
+            config.python = python;
+        }
+    }
+    let path = config_path().ok_or("no data folder")?;
+    std::fs::write(&path, toml::to_string_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// ComfyUI's version in its folder (`comfyui_version.py`).
+pub fn comfy_version(dir: &str) -> Option<String> {
+    let text = std::fs::read_to_string(Path::new(dir).join("comfyui_version.py")).ok()?;
+    text.lines().find_map(|l| l.trim().strip_prefix("__version__")).map(|v| v.trim_start_matches([' ', '=']).trim().trim_matches('"').to_owned())
+}
+
+/// The node packs Po knows how to add, by the node types they bring.
+const NODE_PACKS: &[(&str, &str, &str)] = &[
+    ("GGUF", "ComfyUI-GGUF", "https://github.com/city96/ComfyUI-GGUF"),
+    ("VHS_", "ComfyUI-VideoHelperSuite", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"),
+];
+
+/// The extra nodes a workflow needs, added to ComfyUI when missing (cloned, their requirements
+/// installed with ComfyUI's own Python). Done while ComfyUI is stopped: it loads them at start.
+async fn ensure_nodes(config: &VideoConfig, spec: &Spec) -> Result<(), String> {
+    let file = Path::new(&config.workflows_dir).join(format!("{}.json", spec.workflow));
+    let workflow: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let kinds: Vec<String> = nodes(&workflow).into_iter().map(|(_, k, _)| k).collect();
+    let custom = Path::new(&config.comfy_dir).join("custom_nodes");
+    for (marker, folder, repo) in NODE_PACKS {
+        if !kinds.iter().any(|k| k.contains(marker)) {
+            continue;
+        }
+        let present = std::fs::read_dir(&custom).map(|e| e.flatten().any(|d| d.file_name().to_string_lossy().eq_ignore_ascii_case(folder))).unwrap_or(false);
+        if present {
+            continue;
+        }
+        say(format!("   adding the {folder} nodes the workflow needs"));
+        let target = custom.join(folder);
+        let cloned = tokio::process::Command::new("git").args(["clone", "--depth", "1", repo]).arg(&target).output().await.map_err(|e| format!("git: {e}"))?;
+        if !cloned.status.success() {
+            return Err(format!("{folder}: {}", String::from_utf8_lossy(&cloned.stderr).trim()));
+        }
+        let requirements = target.join("requirements.txt");
+        if requirements.is_file() {
+            let installed = tokio::process::Command::new(&config.python).args(["-s", "-m", "pip", "install", "-r"]).arg(&requirements).output().await.map_err(|e| e.to_string())?;
+            if !installed.status.success() {
+                return Err(format!("{folder}: {}", String::from_utf8_lossy(&installed.stderr).lines().last().unwrap_or("").trim()));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn start_comfy(config: &VideoConfig) -> Result<std::process::Child, String> {
@@ -484,6 +559,40 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             Ok(())
         }
         "run" => run(rest).await,
+        // ComfyUI installed by Po in its own folder (the latest stable portable build, checked).
+        "install" => {
+            let variant = po_local::install::comfy_variant(po_local::install::nvidia_driver());
+            let plan = po_local::install::plan_comfy((!rest.is_empty()).then_some(rest), variant).await?;
+            println!("{}", po_i18n::t!("video.installing", folder = format!("{} {}", plan.release, plan.backend), size = plan.bytes() >> 20));
+            let last = std::sync::Mutex::new(None::<po_local::install::Stage>);
+            let installed = po_local::install::install_comfy(&plan, &|stage, done, total| {
+                let mut seen = last.lock().unwrap_or_else(|e| e.into_inner());
+                if stage == po_local::install::Stage::Downloading {
+                    print!("\r  {} / {} Mo   ", done >> 20, total >> 20);
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                } else if *seen != Some(stage) {
+                    println!("
+  {stage:?}");
+                }
+                *seen = Some(stage);
+            })
+            .await?;
+            println!("{}", po_i18n::t!("video.installed", path = installed.path.display()));
+            Ok(())
+        }
+        // The Studio uses the ComfyUI Po installed (the models and workflows stay where they are).
+        "use-po" => {
+            let (comfy, python) = po_local::install::active_comfy().ok_or("no ComfyUI installed by Po (po video install)")?;
+            let mut config = load_config().unwrap_or_default();
+            if config.output_dir.is_empty() || config.workflows_dir.is_empty() {
+                setup(None)?;
+                config = load_config().unwrap_or_default();
+            }
+            use_comfy(Some((comfy.clone(), python)))?;
+            let _ = config;
+            println!("{}", po_i18n::t!("video.using_po", path = comfy.display()));
+            Ok(())
+        }
         _ => {
             let studio = crate::studio::info().await;
             if !studio.set_up {

@@ -1203,6 +1203,18 @@ impl Backend for Service {
             }
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
             Request::EngineTask { kind } if kind == "model" => Reply::EngineTask { task: crate::engine_installs::model_task() },
+            Request::EngineTask { kind } if kind == "comfyui" => Reply::EngineTask { task: crate::engine_installs::comfy_task() },
+            Request::StudioInstallComfy => match crate::engine_installs::start_comfy_install() {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::StudioUseComfy { folder } => {
+                let paths = folder.and_then(|f| po_local::install::use_version(po_local::install::COMFY, &f).ok()).and_then(|()| po_local::install::active_comfy());
+                match crate::video::use_comfy(paths) {
+                    Ok(()) => Reply::Done { text: String::new() },
+                    Err(message) => Reply::Error { message },
+                }
+            }
             Request::EngineTask { .. } => Reply::EngineTask { task: crate::engine_installs::task() },
             Request::Studio => Reply::Studio { studio: Box::new(crate::studio::info().await) },
             Request::StudioThumb { path } => match tokio::task::spawn_blocking(move || crate::studio::thumbnail(Path::new(&path))).await {

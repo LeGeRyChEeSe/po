@@ -105,7 +105,7 @@ fun StudioScreen(state: AppState) {
                 Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
                 return@Column
             }
-            ComfyLine(studio)
+            ComfyLine(state, pc, studio)
             if (!studio.setUp) {
                 Text(stringResource(R.string.st_not_set_up), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Column
@@ -132,9 +132,24 @@ fun StudioScreen(state: AppState) {
     playing?.let { item -> PlayerDialog(state, pc ?: return, item) { playing = null } }
 }
 
-/** ComfyUI: set up, ready, running. */
+/** ComfyUI: set up, ready, running; its version, Po's own installs, installing or switching. */
 @Composable
-private fun ComfyLine(studio: StudioRec) {
+private fun ComfyLine(state: AppState, pc: String, studio: StudioRec) {
+    var task by remember { mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
+    var following by remember { mutableStateOf(false) }
+    LaunchedEffect(pc) { state.engineTask(pc, "comfyui") { t -> task = t; following = t != null && t.stage != "done" && t.stage != "failed" } }
+    LaunchedEffect(following) {
+        while (following) {
+            delay(1500)
+            state.engineTask(pc, "comfyui") { t ->
+                task = t
+                if (t == null || t.stage == "done" || t.stage == "failed") {
+                    following = false
+                    state.loadStudio(pc)
+                }
+            }
+        }
+    }
     val (text, color) = when {
         !studio.setUp -> stringResource(R.string.st_comfy_none) to MaterialTheme.colorScheme.error
         studio.comfyRunning -> stringResource(R.string.st_comfy_running) to LocalPo.current.ok
@@ -145,6 +160,24 @@ private fun ComfyLine(studio: StudioRec) {
         Text("ComfyUI \u00B7 $text", fontWeight = FontWeight.SemiBold, color = color, fontSize = 14.sp)
         if (studio.comfyDir.isNotBlank()) Text(studio.comfyDir, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
         studio.gpu?.let { Text(stringResource(R.string.st_gpu, it), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        studio.comfyVersion?.let { v ->
+            Text(stringResource(if (studio.comfyManaged) R.string.st_comfy_po else R.string.st_comfy_yours, v), fontSize = 12.sp, color = if (studio.comfyManaged) LocalPo.current.ok else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val running = task
+        if (running != null && (following || running.stage == "failed")) {
+            val fraction = if (running.totalBytes > 0u) (running.doneBytes.toFloat() / running.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+            Text("${running.folder} \u00B7 ${running.stage} \u00B7 ${running.doneBytes / 1_048_576u} / ${running.totalBytes / 1_048_576u} Mo", fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            if (running.stage != "failed") LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            running.error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+        }
+        if (!following) Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioPill(stringResource(if (studio.comfyInstalls.isEmpty()) R.string.st_comfy_install else R.string.st_comfy_update), false) {
+                state.studioInstallComfy(pc) { following = true }
+            }
+            val ours = studio.comfyInstalls.firstOrNull { it.active }
+            if (ours != null && !studio.comfyManaged) StudioPill(stringResource(R.string.st_comfy_use_po), false) { state.studioUseComfy(pc, ours.folder) }
+            if (studio.comfyManaged && studio.comfyOutside != null) StudioPill(stringResource(R.string.st_comfy_use_yours), false) { state.studioUseComfy(pc, null) }
+        }
     }
 }
 

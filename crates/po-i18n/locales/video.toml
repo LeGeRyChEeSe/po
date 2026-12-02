@@ -32,6 +32,18 @@ en = "Models:"
 fr = "Galerie ({n}) :"
 en = "Gallery ({n}):"
 
+[video.installing]
+fr = "Installation de ComfyUI {folder} ({size} Mo à télécharger, somme de contrôle vérifiée)…"
+en = "Installing ComfyUI {folder} ({size} MB to download, checksum verified)…"
+
+[video.installed]
+fr = "ComfyUI installé par Po : {path} (po video use-po pour que le Studio l'utilise)"
+en = "ComfyUI installed by Po: {path} (po video use-po for the Studio to use it)"
+
+[video.using_po]
+fr = "Le Studio utilise maintenant le ComfyUI de Po : {path}"
+en = "The Studio now uses Po's ComfyUI: {path}"
+
 [video.kept]
 fr = "génération vidéo ({workflow}) gardée pour la fin du tour"
 en = "video generation ({workflow}) kept for the end of the turn"

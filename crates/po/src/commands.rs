@@ -448,6 +448,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             }
         }
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
+        "/studio" => studio(&mut reply).await,
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/rewind" | "/retour" if argument == Some("to") => rewind_to(agent, &rest, &mut reply),
@@ -1738,6 +1739,34 @@ async fn mcp(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, res
     }
 }
 
+/// `/studio`: what Po generates - ComfyUI's state, the workflows (and the models they lack), the
+/// models by kind, the latest of the gallery.
+async fn studio(reply: &mut Reply) {
+    use po_i18n::t;
+    let studio = crate::studio::info().await;
+    if !studio.set_up {
+        reply.warn(t!("video.no_setup"));
+        return;
+    }
+    reply.section("Studio");
+    let state = if studio.comfy_running { "●" } else if studio.comfy_ready { "○" } else { "✗" };
+    reply.item(format!("ComfyUI {state} {}", studio.comfy_version.as_deref().unwrap_or("")), studio.comfy_dir.clone());
+    for w in &studio.workflows {
+        let detail = format!("{}{}", w.kind, if w.needs_image { t!("video.needs_image") } else { "" });
+        reply.item(format!("{}{}", if w.default { "★ " } else { "" }, w.name), detail);
+        for missing in &w.missing {
+            reply.warn(format!("  {}", t!("studio.missing", file = missing)));
+        }
+    }
+    for g in &studio.models {
+        reply.item(g.kind.clone(), format!("{} · {:.1} Go", g.files.len(), g.bytes as f64 / 1e9));
+    }
+    reply.dim(t!("studio.gallery", n = studio.gallery.len()));
+    for item in studio.gallery.iter().take(5) {
+        reply.item(item.name.clone(), item.prompt.clone().unwrap_or_default());
+    }
+}
+
 /// Plugs in a server. Returns the configuration on failure, so that it stays on offer.
 async fn connect(agent: &mut Agent, extras: &mut Extras, config: ServerConfig, reply: &mut Reply) -> Result<(), Box<ServerConfig>> {
     use po_i18n::t;
@@ -2393,7 +2422,7 @@ mod tests {
         let commands = [
             "/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills",
             "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/exit", "/voice", "/criteria", "/server",
-            "/engines",
+            "/engines", "/studio",
         ];
         let names = |lang| po_tui::complete::commands_from_help(po_i18n::text_in("cmd.help.text", lang).unwrap());
         let (fr, en) = (names(Lang::Fr), names(Lang::En));

@@ -577,4 +577,10 @@
     <string name="st_kind_audio">sound</string>
     <string name="st_from_image">from an image</string>
     <string name="st_workflows_hint">Workflows are ComfyUI files (saved from its interface or as API) in the workflows folder set on the PC.</string>
+    <string name="st_comfy_po">version %1$s, installed by Po</string>
+    <string name="st_comfy_yours">version %1$s, your own install</string>
+    <string name="st_comfy_install">Install it by Po</string>
+    <string name="st_comfy_update">Update (latest stable)</string>
+    <string name="st_comfy_use_po">Use Po\'s</string>
+    <string name="st_comfy_use_yours">Back to mine</string>
 </resources>

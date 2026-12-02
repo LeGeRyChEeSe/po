@@ -246,6 +246,13 @@ pub struct StudioInfo {
     pub nodes: Vec<String>,
     /// The generation running from the Studio.
     pub job: Option<StudioJobInfo>,
+    /// ComfyUI's version, and whether it is the one Po installed.
+    pub comfy_version: Option<String>,
+    pub comfy_managed: bool,
+    /// The ComfyUI versions Po installed (the one used first).
+    pub comfy_installs: Vec<EngineInstallInfo>,
+    /// Another ComfyUI (the user's own) to go back to.
+    pub comfy_outside: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,6 +508,14 @@ pub enum Request {
     },
     /// Removes a generated file.
     StudioRemove { path: String },
+    /// Po installs ComfyUI in its own folder (the latest stable portable build); followed with
+    /// [`Request::EngineTask`] kind `comfyui`.
+    StudioInstallComfy,
+    /// The Studio uses a ComfyUI Po installed (`folder`), or the user's own again (none).
+    StudioUseComfy {
+        #[serde(default)]
+        folder: Option<String>,
+    },
     /// Po downloads a recommended model (followed with [`Request::EngineTask`], kind `model`).
     ModelDownload {
         id: String,

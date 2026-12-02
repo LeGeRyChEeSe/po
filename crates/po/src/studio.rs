@@ -243,6 +243,13 @@ pub async fn info() -> StudioInfo {
         gallery,
         nodes,
         job: crate::studio::current_job(),
+        comfy_version: crate::video::comfy_version(&config.comfy_dir),
+        comfy_managed: Path::new(&config.comfy_dir).starts_with(po_local::install::root()),
+        comfy_installs: po_local::install::installs(po_local::install::COMFY)
+            .into_iter()
+            .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
+            .collect(),
+        comfy_outside: config.outside_comfy_dir.clone().or_else(|| (!Path::new(&config.comfy_dir).starts_with(po_local::install::root())).then(|| config.comfy_dir.clone())),
     }
 }
 

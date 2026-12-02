@@ -260,6 +260,16 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name) }) { loadStudio(pc) }
     }
 
+    /** Po installs ComfyUI (followed with `engineTask(pc, "comfyui")`). */
+    fun studioInstallComfy(pc: String, started: () -> Unit) {
+        work(null, { app.core.studioInstallComfy(pc) }) { started() }
+    }
+
+    /** The Studio uses a ComfyUI Po installed (`folder`), or the user's own again (null). */
+    fun studioUseComfy(pc: String, folder: String?) {
+        work(null, { app.core.studioUseComfy(pc, folder) }) { loadStudio(pc) }
+    }
+
     fun studioRemove(pc: String, path: String) {
         work(null, { app.core.studioRemove(pc, path) }) { loadStudio(pc) }
     }

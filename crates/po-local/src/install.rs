@@ -478,6 +478,103 @@ fn backend_of(bin: &Path) -> String {
     }
 }
 
+// ---- ComfyUI (the Studio's engine) ----
+
+/// ComfyUI's folder under [`root`].
+pub const COMFY: &str = "comfyui";
+
+/// The portable build for this machine: NVIDIA with a recent driver (CUDA 13), CUDA 12.6 with an
+/// older one, else AMD or Intel.
+pub fn comfy_variant(nvidia_driver: Option<f32>) -> &'static str {
+    match nvidia_driver {
+        Some(driver) if driver >= 580.0 => "nvidia",
+        Some(_) => "nvidia_cu126",
+        None => "amd",
+    }
+}
+
+/// Plans a ComfyUI install: the latest stable portable build (or `release`), its SHA-256 from
+/// GitHub.
+pub async fn plan_comfy(release_tag: Option<&str>, variant: &str) -> Result<Plan, String> {
+    let repo = "Comfy-Org/ComfyUI";
+    let found = release(repo, &release_tag.map_or("latest".into(), |t| format!("tags/{t}"))).await?;
+    let name = format!("ComfyUI_windows_portable_{variant}.7z");
+    let asset = found.assets.iter().find(|a| a.name == name).ok_or_else(|| format!("{}: no file {name}", found.tag_name))?;
+    let sha256 = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).ok_or_else(|| format!("{name}: no checksum to verify it against - refused"))?;
+    Ok(Plan {
+        release: found.tag_name.clone(),
+        build: found.tag_name,
+        backend: variant.to_owned(),
+        assets: vec![Asset { name, url: asset.browser_download_url.clone(), size: asset.size, sha256: sha256.to_lowercase() }],
+    })
+}
+
+/// Where an installed ComfyUI is: its `ComfyUI` folder and its own Python.
+pub fn comfy_paths(install: &Path) -> Option<(PathBuf, PathBuf)> {
+    let base = std::fs::read_dir(install).ok()?.flatten().map(|e| e.path()).find(|p| p.join("python_embeded").is_dir()).or_else(|| install.join("python_embeded").is_dir().then(|| install.to_path_buf()))?;
+    let python = base.join("python_embeded").join("python.exe");
+    let comfy = base.join("ComfyUI");
+    (python.is_file() && comfy.join("main.py").is_file()).then_some((comfy, python))
+}
+
+/// The ComfyUI Po installed and uses: its folder and Python.
+pub fn active_comfy() -> Option<(PathBuf, PathBuf)> {
+    let active = state(COMFY).active?;
+    comfy_paths(&engine_dir(COMFY).join(active))
+}
+
+/// Installs a planned ComfyUI and makes it the one used (the previous kept to go back): the
+/// archive checked, unpacked, then tried - its Python must load PyTorch and see CUDA on NVIDIA.
+pub async fn install_comfy(plan: &Plan, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<Install, String> {
+    let _lock = Lock::take(COMFY)?;
+    let base = engine_dir(COMFY);
+    let folder = format!("{}-{}", plan.release, plan.backend);
+    let target = base.join(&folder);
+    if target.join("receipt.json").is_file() {
+        use_version(COMFY, &folder)?;
+        return installs(COMFY).into_iter().find(|i| i.folder == folder).ok_or_else(|| "installed".into());
+    }
+    let staging = base.join(".staging").join(&folder);
+    let _ = std::fs::remove_dir_all(&staging);
+    let downloads = staging.join("dl");
+    std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
+    let total = plan.bytes();
+    let mut done = 0;
+    let mut archives = Vec::new();
+    for asset in &plan.assets {
+        archives.push(download(asset, &downloads, &mut done, total, progress).await?);
+    }
+    progress(Stage::Extracting, done, total);
+    for archive in archives {
+        let into = staging.clone();
+        tokio::task::spawn_blocking(move || sevenz_rust2::decompress_file(&archive, &into).map_err(|e| format!("{}: {e}", archive.display())))
+            .await
+            .map_err(|e| e.to_string())??;
+    }
+    let _ = std::fs::remove_dir_all(&downloads);
+    progress(Stage::Testing, done, total);
+    let (_, python) = comfy_paths(&staging).ok_or("the archive holds no ComfyUI with its Python")?;
+    let probe = try_server(&python, &["-c", "import torch; print('torch', torch.__version__, torch.cuda.is_available())"])?;
+    if plan.backend.starts_with("nvidia") && !probe.contains("True") {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("ComfyUI's PyTorch sees no NVIDIA card here: {}", probe.lines().last().unwrap_or("").trim()));
+    }
+    progress(Stage::Activating, done, total);
+    let receipt = Receipt {
+        release: plan.release.clone(),
+        build: plan.build.clone(),
+        backend: plan.backend.clone(),
+        assets: plan.assets.iter().map(|a| (a.name.clone(), a.sha256.clone())).collect(),
+        installed_at: chrono_now(),
+        po: env!("CARGO_PKG_VERSION").into(),
+    };
+    std::fs::write(staging.join("receipt.json"), serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&staging, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    use_version(COMFY, &folder)?;
+    progress(Stage::Done, done, total);
+    installs(COMFY).into_iter().find(|i| i.folder == folder).ok_or_else(|| "installed, but not found again".into())
+}
+
 fn find_exe(dir: &Path) -> Option<PathBuf> {
     let direct = dir.join(server_exe());
     if direct.is_file() {
@@ -528,6 +625,13 @@ mod tests {
 
     /// Tests that touch the engines folder each get their own, through `PO_ENGINES_DIR`: run one at a time.
     static ROOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn comfyui_s_build_is_chosen_from_the_driver() {
+        assert_eq!(comfy_variant(Some(621.4)), "nvidia");
+        assert_eq!(comfy_variant(Some(560.0)), "nvidia_cu126");
+        assert_eq!(comfy_variant(None), "amd");
+    }
 
     #[test]
     fn the_build_is_chosen_from_the_driver() {

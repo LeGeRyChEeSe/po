@@ -353,3 +353,58 @@ static MODEL_TASK: std::sync::Mutex<Option<po_wire::EngineTaskInfo>> = std::sync
 pub fn model_task() -> Option<po_wire::EngineTaskInfo> {
     MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
+
+// ---- ComfyUI, installed from the phone ----
+
+static COMFY_TASK: std::sync::Mutex<Option<po_wire::EngineTaskInfo>> = std::sync::Mutex::new(None);
+
+pub fn comfy_task() -> Option<po_wire::EngineTaskInfo> {
+    COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Installs ComfyUI in the background of the service; the Studio uses it once installed.
+pub fn start_comfy_install() -> Result<(), String> {
+    {
+        let mut task = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner());
+        if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
+            return Err(t!("installs.busy").to_owned());
+        }
+        *task = Some(po_wire::EngineTaskInfo { kind: "comfyui".into(), stage: "downloading".into(), ..Default::default() });
+    }
+    tokio::spawn(async move {
+        let outcome = async {
+            let variant = install::comfy_variant(install::nvidia_driver());
+            let plan = install::plan_comfy(None, variant).await?;
+            if let Some(t) = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.folder = format!("{} {}", plan.release, plan.backend);
+                t.total_bytes = plan.bytes();
+            }
+            let installed = install::install_comfy(&plan, &|stage, done, total| {
+                if let Some(t) = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.stage = stage_key(stage).into();
+                    t.done_bytes = done;
+                    t.total_bytes = total;
+                }
+            })
+            .await?;
+            if let Some(paths) = install::comfy_paths(&installed.path) {
+                crate::video::use_comfy(Some(paths))?;
+            }
+            Ok::<_, String>(installed)
+        }
+        .await;
+        if let Some(t) = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            match outcome {
+                Ok(installed) => {
+                    t.stage = "done".into();
+                    t.folder = installed.folder;
+                }
+                Err(error) => {
+                    t.stage = "failed".into();
+                    t.error = Some(error);
+                }
+            }
+        }
+    });
+    Ok(())
+}

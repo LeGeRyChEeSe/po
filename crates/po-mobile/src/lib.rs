@@ -599,6 +599,16 @@ impl PoCore {
         self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name }, 60)
     }
 
+    /// Po installs ComfyUI (followed with `engine_task(pc, "comfyui")`).
+    pub fn studio_install_comfy(&self, pc: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::StudioInstallComfy, 30)
+    }
+
+    /// The Studio uses a ComfyUI Po installed (`folder`), or the user's own again (none).
+    pub fn studio_use_comfy(&self, pc: String, folder: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::StudioUseComfy { folder }, 30)
+    }
+
     pub fn studio_remove(&self, pc: String, path: String) -> Result<String, CoreError> {
         self.done(&pc, Request::StudioRemove { path }, 20)
     }

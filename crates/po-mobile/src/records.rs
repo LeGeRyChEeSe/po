@@ -203,6 +203,10 @@ pub struct StudioRec {
     pub gallery: Vec<StudioItemRec>,
     pub nodes: Vec<String>,
     pub job: Option<StudioJobRec>,
+    pub comfy_version: Option<String>,
+    pub comfy_managed: bool,
+    pub comfy_installs: Vec<EngineInstallRec>,
+    pub comfy_outside: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -265,6 +269,14 @@ impl From<po_wire::StudioInfo> for StudioRec {
                 .collect(),
             nodes: s.nodes,
             job: s.job.map(|j| StudioJobRec { id: j.id, step: j.step, video: j.video, error: j.error, done: j.done }),
+            comfy_version: s.comfy_version,
+            comfy_managed: s.comfy_managed,
+            comfy_installs: s
+                .comfy_installs
+                .into_iter()
+                .map(|i| EngineInstallRec { folder: i.folder, release: i.release, build: i.build, backend: i.backend, bytes: i.bytes, active: i.active })
+                .collect(),
+            comfy_outside: s.comfy_outside,
         }
     }
 }
