@@ -214,8 +214,14 @@ fun CockpitScreen(state: AppState) {
     if (labsOpen && overview != null) LabsSheet(state, overview.state, { labsOpen = false }, overview)
 }
 
-/** "D:\Projets\comfyui" is "comfyui". */
-internal fun projectName(path: String): String = path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/')
+/** "D:\Projets\comfyui" is "comfyui"; a folder of another machine is named as the PC names it, not by its anchor. */
+internal fun projectName(path: String): String =
+    ProjectNames.known[path.trimEnd('\\', '/').lowercase()] ?: path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/')
+
+/** The names the PC gives its projects, by folder (filled each time the projects are read). */
+internal object ProjectNames {
+    val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+}
 
 /** A session waiting for the user: an approval answered here, or a question opened. */
 @Composable

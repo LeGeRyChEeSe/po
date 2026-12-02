@@ -464,6 +464,8 @@ class AppState(private val app: PoApp) : Listener {
                 if (!quiet) projectsLoading[pc] = false
                 result.onSuccess {
                     projects[pc] = it
+                    // A project's own name for the lists that only have its folder (a remote one's anchor).
+                    it.forEach { p -> dev.po.remote.ui.ProjectNames.known[p.path.trimEnd('\\', '/').lowercase()] = p.name }
                     // A model loading for a session on a PC shows before that session is opened
                     // (started from the terminal); an open session says it itself.
                     if (open == null) globalLoading = projects.values.flatten().firstNotNullOfOrNull { p -> p.loading }
