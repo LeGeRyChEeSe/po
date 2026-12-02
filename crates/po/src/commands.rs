@@ -1723,7 +1723,12 @@ async fn mcp(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, res
                 reply.warn(t!("cmd.mcp.not_connected", name = name));
                 return;
             };
-            let path = extras.workspace.join(".mcp.json");
+            // `everywhere`: kept for every project, started with each session; else in this project's `.mcp.json`.
+            let everywhere = matches!(rest.get(1).copied(), Some("everywhere" | "partout" | "global"));
+            let path = match (everywhere, global_mcp_path()) {
+                (true, Some(path)) => path,
+                _ => extras.workspace.join(".mcp.json"),
+            };
             match save_mcp_json(&path, &entry.config) {
                 Ok(()) => reply.accent(t!("cmd.mcp.saved", name = name, path = path.display())),
                 Err(err) => reply.warn(t!("cmd.mcp.write_failed", path = path.display(), err = err)),
@@ -1765,6 +1770,16 @@ fn command_line(config: &ServerConfig) -> String {
         text.push_str(arg);
     }
     text
+}
+
+/// Po's own list of MCP servers for every project, in the `.mcp.json` format.
+pub fn global_mcp_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("po").join("mcp.json"))
+}
+
+/// The servers kept for every project: started with each session, like those of `po.toml`.
+pub fn global_mcp() -> Vec<ServerConfig> {
+    global_mcp_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| po_mcp::read_mcp_json(&t)).unwrap_or_default()
 }
 
 /// Adds or replaces a server in `.mcp.json`, keeping the rest of the file.

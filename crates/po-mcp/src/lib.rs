@@ -734,3 +734,24 @@ for line in sys.stdin:
         assert!(!name.contains('/') && !name.contains(' '), "{name}");
     }
 }
+
+#[cfg(test)]
+mod real_servers {
+    /// context7 (up-to-date library docs) over HTTP, the example of the Po Labs request: its
+    /// tools come in, and one answers. Network: `PO_TEST_MCP=1`.
+    #[tokio::test]
+    #[ignore]
+    async fn context7_answers_over_http() {
+        if std::env::var("PO_TEST_MCP").is_err() {
+            return;
+        }
+        let config = super::ServerConfig::http("context7", "https://mcp.context7.com/mcp");
+        let tools = super::connect_one(&config).await.unwrap();
+        let names: Vec<String> = tools.iter().map(|t| t.name().to_owned()).collect();
+        assert!(names.iter().any(|n| n.contains("resolve")), "{names:?}");
+        let resolve = tools.iter().find(|t| t.name().contains("resolve")).unwrap();
+        let ctx = po_tools::ToolContext::new(po_tools::Workspace::new(std::env::temp_dir()));
+        let out = resolve.run("1", serde_json::json!({"libraryName": "tokio", "query": "tokio runtime"}), &ctx).await;
+        assert!(!out.is_error && out.content.to_lowercase().contains("tokio"), "{}", &out.content[..out.content.len().min(400)]);
+    }
+}

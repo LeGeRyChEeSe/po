@@ -706,8 +706,15 @@ pub async fn run(
     // Declared MCP servers are launched before the session: their tools join the registry and
     // become, for the model, tools like any other.
     let mut registry = Registry::with_builtins();
-    if !config.mcp.is_empty() {
-        let (tools, failures) = po_mcp::connect_all(&config.mcp).await;
+    // The servers of `po.toml`, then those kept for every project (`/mcp keep <name> everywhere`).
+    let mut mcp_servers = config.mcp.clone();
+    for server in crate::commands::global_mcp() {
+        if !mcp_servers.iter().any(|s| s.name == server.name) {
+            mcp_servers.push(server);
+        }
+    }
+    if !mcp_servers.is_empty() {
+        let (tools, failures) = po_mcp::connect_all(&mcp_servers).await;
         let count = tools.len();
         for tool in tools {
             registry.register(tool);
@@ -716,7 +723,7 @@ pub async fn run(
             println!(
                 "{}  {}{}",
                 palette.dim,
-                po_i18n::t!("chat.mcp.connected", count = count, servers = config.mcp.len() - failures.len()),
+                po_i18n::t!("chat.mcp.connected", count = count, servers = mcp_servers.len() - failures.len()),
                 palette.reset
             );
         }
@@ -727,7 +734,7 @@ pub async fn run(
 
     let workspace_dir = std::env::current_dir().unwrap_or_default();
     let mut extras = Extras { workspace: workspace_dir.clone(), ..Default::default() };
-    for server in &config.mcp {
+    for server in &mcp_servers {
         let tools = registry.names().iter().filter(|n| n.starts_with(&po_mcp::tool_prefix(&server.name))).count();
         if tools > 0 {
             extras.mcp.push(commands::McpEntry { config: server.clone(), tools });

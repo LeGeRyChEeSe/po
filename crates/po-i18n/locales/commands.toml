@@ -829,8 +829,8 @@ fr = "{name} n'est pas branché"
 en = "{name} is not connected"
 
 [cmd.mcp.usage_keep]
-fr = "usage : /mcp keep <nom>"
-en = "usage: /mcp keep <name>"
+fr = "usage : /mcp keep <nom> [everywhere] - dans ce projet, ou pour tous (lancé à chaque session)"
+en = "usage: /mcp keep <name> [everywhere] - in this project, or for every project (started with each session)"
 
 [cmd.mcp.saved]
 fr = "{name} enregistré dans {path}"
