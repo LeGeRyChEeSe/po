@@ -17,6 +17,7 @@ mod config;
 mod engine_installs;
 mod engines_ops;
 mod studio;
+mod support;
 mod video;
 mod engines_survey;
 mod engines_ui;
@@ -171,6 +172,8 @@ async fn run(args: &[String]) -> Result<(), String> {
         Some("engines" | "moteurs") => crate::engine_installs::command(extra.as_deref()).await,
         // Video generation through ComfyUI: setup, list, run (a job the video tool starts).
         Some("video" | "vidéo") => crate::video::command(extra.as_deref()).await,
+        // Ask for support of an engine's version on GitHub (shown first, sent with --send).
+        Some("support") => crate::support::command(extra.as_deref()).await,
         // A recommended model, downloaded and checked: `po models download [model] [quant]`.
         Some("models" | "modeles" | "modèles") => crate::engine_installs::models_command(extra.as_deref()).await,
         // A folder of another machine: its anchor here, and a session opened in it.

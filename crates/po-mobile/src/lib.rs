@@ -621,6 +621,22 @@ impl PoCore {
         self.done(&pc, Request::StudioRemove { path }, 20)
     }
 
+    /// What a support request for an engine's version (`llama.cpp`, `strata`, `comfyui`) would send.
+    pub fn support_draft(&self, pc: String, kind: String, extra: String) -> Result<SupportDraftRec, CoreError> {
+        match self.call(&pc, Request::SupportDraft { kind, extra }, 60)? {
+            Reply::SupportDraft { title, body, repo } => Ok(SupportDraftRec { title, body, repo }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Sends it from the PC (Po's GitHub connection).
+    pub fn support_send(&self, pc: String, kind: String, extra: String) -> Result<SupportSentRec, CoreError> {
+        match self.call(&pc, Request::SupportSend { kind, extra }, 60)? {
+            Reply::SupportSent { url, new, login_url, login_code } => Ok(SupportSentRec { url, new, login_url, login_code }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// The models Po recommends for this PC and can download.
     pub fn model_offers(&self, pc: String) -> Result<Vec<ModelOfferRec>, CoreError> {
         match self.call(&pc, Request::ModelOffers, 30)? {

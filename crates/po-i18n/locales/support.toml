@@ -1,0 +1,25 @@
+# Asking for support of an engine's version (a GitHub issue on Po's repository).
+
+[support.usage]
+fr = "  po support <llama.cpp|strata|comfyui> [ce qui ne va pas, ce qui manque]   montre la demande ; --send l'envoie"
+en = "  po support <llama.cpp|strata|comfyui> [what breaks, what is missing]   shows the request; --send sends it"
+
+[support.preview]
+fr = "Demande de support qui serait envoyée sur github.com/{repo} (aucune information personnelle : ni chemin, ni nom, ni fichier, ni conversation) :"
+en = "Support request that would be sent to github.com/{repo} (no personal information: no path, name, file or conversation):"
+
+[support.how_to_send]
+fr = "Ajoutez --send pour l'envoyer."
+en = "Add --send to send it."
+
+[support.created]
+fr = "Demande envoyée : {url}"
+en = "Request sent: {url}"
+
+[support.commented]
+fr = "Cette version était déjà demandée : votre demande s'y ajoute ({url})"
+en = "This version was already asked for: your request was added to it ({url})"
+
+[support.login]
+fr = "Po doit d'abord être relié à GitHub (une seule fois) : ouvrez {url} et saisissez le code {code}, puis renvoyez."
+en = "Po must first be connected to GitHub (once): open {url} and enter the code {code}, then send again."

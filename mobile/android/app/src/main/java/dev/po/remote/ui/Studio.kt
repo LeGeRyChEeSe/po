@@ -137,6 +137,7 @@ fun StudioScreen(state: AppState) {
 private fun ComfyLine(state: AppState, pc: String, studio: StudioRec) {
     var task by remember { mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
     var following by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
     LaunchedEffect(pc) { state.engineTask(pc, "comfyui") { t -> task = t; following = t != null && t.stage != "done" && t.stage != "failed" } }
     LaunchedEffect(following) {
         while (following) {
@@ -177,7 +178,9 @@ private fun ComfyLine(state: AppState, pc: String, studio: StudioRec) {
             val ours = studio.comfyInstalls.firstOrNull { it.active }
             if (ours != null && !studio.comfyManaged) StudioPill(stringResource(R.string.st_comfy_use_po), false) { state.studioUseComfy(pc, ours.folder) }
             if (studio.comfyManaged && studio.comfyOutside != null) StudioPill(stringResource(R.string.st_comfy_use_yours), false) { state.studioUseComfy(pc, null) }
+            if (studio.comfyVersion != null) StudioPill(stringResource(R.string.sp_ask), false) { asking = true }
         }
+        if (asking) SupportSheet(state, pc, "comfyui", "ComfyUI") { asking = false }
     }
 }
 

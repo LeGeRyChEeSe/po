@@ -589,4 +589,18 @@
     <string name="st_longer_note">Longer or larger takes more time and memory.</string>
     <string name="st_import">Import a workflow (.json)</string>
     <string name="st_imported">Workflow %1$s added</string>
+    <string name="sp_ask">Ask for support of this version</string>
+    <string name="sp_title">Support for %1$s</string>
+    <string name="sp_intro">This version works badly with Po, or something is missing? Po asks its developers for it: an issue on its GitHub, sent from your PC.</string>
+    <string name="sp_what">What will be sent to github.com/%1$s:</string>
+    <string name="sp_private">No personal information is sent, ever: no path, no name, no file, no conversation. Only the facts above and what you add below.</string>
+    <string name="sp_extra">What breaks, or what is missing (optional)</string>
+    <string name="sp_extra_hint">e.g. the generation fails at the SaveVideo node; this model is not offered…</string>
+    <string name="sp_send">Send the request</string>
+    <string name="sp_created">Request sent. Thank you!</string>
+    <string name="sp_commented">This version was already asked for: your request was added to it. Thank you!</string>
+    <string name="sp_see">See it on GitHub</string>
+    <string name="sp_login">Po must be connected to GitHub first (once): open the page and enter the code %1$s.</string>
+    <string name="sp_open_github">Open GitHub</string>
+    <string name="sp_send_again">Done: send the request</string>
 </resources>

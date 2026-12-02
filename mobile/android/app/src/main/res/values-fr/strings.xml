@@ -590,4 +590,18 @@
     <string name="st_longer_note">Plus long ou plus grand demande plus de temps et de mémoire.</string>
     <string name="st_import">Importer un workflow (.json)</string>
     <string name="st_imported">Workflow %1$s ajouté</string>
+    <string name="sp_ask">Demander le support de cette version</string>
+    <string name="sp_title">Support de %1$s</string>
+    <string name="sp_intro">Cette version marche mal avec Po, ou il manque quelque chose ? Po le demande à ses développeurs : une issue sur son GitHub, envoyée depuis votre PC.</string>
+    <string name="sp_what">Ce qui sera envoyé sur github.com/%1$s :</string>
+    <string name="sp_private">Aucune information personnelle n\'est transmise, et ne le sera jamais : ni chemin, ni nom, ni fichier, ni conversation. Seulement les faits ci-dessus et ce que vous ajoutez ci-dessous.</string>
+    <string name="sp_extra">Ce qui ne marche pas, ou ce qui manque (facultatif)</string>
+    <string name="sp_extra_hint">ex. : la génération échoue au nœud SaveVideo ; ce modèle n\'est pas proposé…</string>
+    <string name="sp_send">Envoyer la demande</string>
+    <string name="sp_created">Demande envoyée. Merci !</string>
+    <string name="sp_commented">Cette version était déjà demandée : votre demande s\'y ajoute. Merci !</string>
+    <string name="sp_see">La voir sur GitHub</string>
+    <string name="sp_login">Po doit d\'abord être relié à GitHub (une seule fois) : ouvrez la page et saisissez le code %1$s.</string>
+    <string name="sp_open_github">Ouvrir GitHub</string>
+    <string name="sp_send_again">C\'est fait : envoyer la demande</string>
 </resources>

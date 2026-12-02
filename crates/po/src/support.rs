@@ -63,7 +63,8 @@ fn os_version() -> String {
         use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("cmd").args(["/C", "ver"]).creation_flags(0x0800_0000).output().ok();
         let text = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
-        let version = text.rsplit("Version ").next().unwrap_or("").trim_end_matches(']').trim().to_owned();
+        // `Microsoft Windows [Version 10.0.26300.9974]`, `[version …]` on a French system.
+        let version = text.rsplit("ersion ").next().filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).unwrap_or("").trim_end_matches(']').trim().to_owned();
         if version.is_empty() { "Windows".into() } else { format!("Windows {version}") }
     }
     #[cfg(not(windows))]

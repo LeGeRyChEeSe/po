@@ -1238,6 +1238,18 @@ impl Backend for Service {
                     Err(e) => Reply::Error { message: e.to_string() },
                 }
             }
+            Request::SupportDraft { kind, extra } => match crate::support::facts(&kind).await {
+                Ok(facts) => {
+                    let draft = crate::support::draft(&facts, &tokio::task::spawn_blocking(crate::support::system_line).await.unwrap_or_default(), &extra);
+                    Reply::SupportDraft { title: draft.title, body: draft.body, repo: draft.repo }
+                }
+                Err(message) => Reply::Error { message },
+            },
+            Request::SupportSend { kind, extra } => match crate::support::send(&kind, &extra).await {
+                Ok(crate::support::Sent::Done { url, new }) => Reply::SupportSent { url: Some(url), new, login_url: None, login_code: None },
+                Ok(crate::support::Sent::Login { url, code }) => Reply::SupportSent { url: None, new: false, login_url: Some(url), login_code: Some(code) },
+                Err(message) => Reply::Error { message },
+            },
             Request::StudioImportWorkflow { name, text } => match crate::studio::import_workflow(&name, &text) {
                 Ok(name) => Reply::Done { text: name },
                 Err(message) => Reply::Error { message },

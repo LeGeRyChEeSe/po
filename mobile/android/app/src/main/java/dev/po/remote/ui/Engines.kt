@@ -82,6 +82,15 @@ internal fun EnginesBlock(state: AppState, pc: String?) {
                     if (e.recommended) Text(stringResource(R.string.en_recommended), fontSize = 11.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
                 }
                 if (e.installable && pc != null) PoInstalls(state, pc, e)
+                // A version that works badly with Po: one touch asks for its support.
+                if (e.recommended && pc != null && e.version != null) {
+                    var asking by remember { mutableStateOf(false) }
+                    Text(
+                        stringResource(R.string.sp_ask), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 36.dp, bottom = 10.dp).clip(RoundedCornerShape(8.dp)).clickable { asking = true }.padding(vertical = 4.dp),
+                    )
+                    if (asking) SupportSheet(state, pc, e.kind, e.name) { asking = false }
+                }
             }
         }
     }

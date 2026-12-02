@@ -265,6 +265,16 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.studioImportWorkflow(pc, name, text) }) { toast = app.getString(R.string.st_imported, it); loadStudio(pc) }
     }
 
+    /** What a support request for an engine's version would send. */
+    fun supportDraft(pc: String, kind: String, done: (uniffi.po_mobile.SupportDraftRec?) -> Unit) {
+        work(null, { app.core.supportDraft(pc, kind, "") }, failed = { done(null) }, done = done)
+    }
+
+    /** Sends it (a GitHub issue, from the PC). */
+    fun supportSend(pc: String, kind: String, extra: String, done: (uniffi.po_mobile.SupportSentRec?) -> Unit) {
+        work(null, { app.core.supportSend(pc, kind, extra) }, failed = { done(null) }, done = done)
+    }
+
     /** Po installs ComfyUI (followed with `engineTask(pc, "comfyui")`). */
     fun studioInstallComfy(pc: String, started: () -> Unit) {
         work(null, { app.core.studioInstallComfy(pc) }) { started() }

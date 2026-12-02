@@ -296,6 +296,23 @@ impl From<po_wire::StudioInfo> for StudioRec {
     }
 }
 
+/// What a support request would send.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SupportDraftRec {
+    pub title: String,
+    pub body: String,
+    pub repo: String,
+}
+
+/// How sending it ended: the issue, or the page and code to connect Po to GitHub first.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SupportSentRec {
+    pub url: Option<String>,
+    pub new: bool,
+    pub login_url: Option<String>,
+    pub login_code: Option<String>,
+}
+
 /// A model Po recommends for this PC and can download.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ModelOfferRec {

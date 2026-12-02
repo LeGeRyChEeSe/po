@@ -518,6 +518,18 @@ pub enum Request {
         #[serde(default)]
         seconds: Option<u32>,
     },
+    /// What a support request for an engine's version would send ([`Reply::SupportDraft`]).
+    SupportDraft {
+        kind: String,
+        #[serde(default)]
+        extra: String,
+    },
+    /// Sends it: a GitHub issue on Po's repository, or a comment on the one already open.
+    SupportSend {
+        kind: String,
+        #[serde(default)]
+        extra: String,
+    },
     /// Adds a workflow to the Studio (ComfyUI JSON).
     StudioImportWorkflow { name: String, text: String },
     /// Removes a generated file.
@@ -746,6 +758,15 @@ pub enum Reply {
     RemoteProbe { probe: RemoteProbeInfo },
     EngineTask { task: Option<EngineTaskInfo> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
+    SupportDraft { title: String, body: String, repo: String },
+    /// The issue (`new`: created, else commented on), or the page and code to connect Po to
+    /// GitHub first (`login_url`, `login_code`).
+    SupportSent {
+        url: Option<String>,
+        new: bool,
+        login_url: Option<String>,
+        login_code: Option<String>,
+    },
     Studio { studio: Box<StudioInfo> },
     Remote { state: RemoteState },
     Sessions { sessions: Vec<SessionInfo> },
