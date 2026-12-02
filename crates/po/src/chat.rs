@@ -752,9 +752,9 @@ pub async fn run(
             .collect();
     }
     stopwatch.lap("MCP");
-    // Video generation through ComfyUI, once set up on this PC (`po video setup`).
+    // Video generation through ComfyUI, once set up on this PC (`po studio setup`).
     if crate::video::load_config().is_some() {
-        registry.register(Arc::new(crate::video::VideoTool));
+        registry.register(Arc::new(crate::video::GenerateTool));
     }
     // Po managing itself: the Studio (ComfyUI, workflows, models, gallery), the engines and models,
     // as the app's screens and the `po` commands do.

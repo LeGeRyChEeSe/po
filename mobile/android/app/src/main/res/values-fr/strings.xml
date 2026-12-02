@@ -547,7 +547,7 @@
     <string name="md_download">Télécharger</string>
     <string name="st_title">Studio</string>
     <string name="st_no_pc">Aucun PC connecté.</string>
-    <string name="st_not_set_up">Le Studio n\'est pas encore réglé sur ce PC : sur le PC, lancez po video setup (Po trouve ComfyUI).</string>
+    <string name="st_not_set_up">Le Studio n\'est pas encore réglé sur ce PC : sur le PC, lancez po studio setup (Po trouve ComfyUI).</string>
     <string name="st_comfy_none">introuvable</string>
     <string name="st_comfy_running">en marche</string>
     <string name="st_comfy_ready">prêt (démarré pour chaque génération)</string>
@@ -624,4 +624,5 @@
     <string name="st_add_sound">Ajouter le son</string>
     <string name="st_add_sound_go">Ajouter ce son</string>
     <string name="st_sound_started">Le son est en cours d\'ajout sur le PC : la nouvelle vidéo apparaîtra dans la galerie.</string>
+    <string name="st_takes_image">Facultatif : la vidéo part alors de cette image.</string>
 </resources>

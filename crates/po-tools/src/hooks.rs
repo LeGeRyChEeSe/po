@@ -6,7 +6,7 @@
 //!
 //! ```json
 //! {
-//!   "before_tool": [{"tool": "bash", "matches": "start_comfy", "command": "echo use nsfw_app >&2; exit 2"}],
+//!   "before_tool": [{"tool": "bash", "matches": "start_comfy", "command": "echo use comfy_app >&2; exit 2"}],
 //!   "turn_end": [{"command": "git status --short > .po/last-status.txt"}]
 //! }
 //! ```
@@ -147,14 +147,14 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".po")).unwrap();
         std::fs::write(
             dir.path().join(".po").join("hooks.json"),
-            r#"{"before_tool": [{"tool": "bash", "matches": "start_comfy", "command": "echo use nsfw_app >&2; exit 2"},
+            r#"{"before_tool": [{"tool": "bash", "matches": "start_comfy", "command": "echo use comfy_app >&2; exit 2"},
                                  {"tool": "bash", "command": "exit 0"}]}"#,
         )
         .unwrap();
         // SAFETY: the global file is pointed at a missing one, for this test only.
         unsafe { std::env::set_var("PO_HOOKS_FILE", dir.path().join("none.json")) };
         let blocked = before_tool(dir.path(), "bash", &serde_json::json!({"command": "cmd /c start_comfy_4070s.bat"}));
-        assert_eq!(blocked, Err("use nsfw_app".to_owned()));
+        assert_eq!(blocked, Err("use comfy_app".to_owned()));
         assert!(before_tool(dir.path(), "bash", &serde_json::json!({"command": "ls"})).is_ok(), "not its input");
         assert!(before_tool(dir.path(), "read", &serde_json::json!({"path": "start_comfy.bat"})).is_ok(), "not its tool");
     }

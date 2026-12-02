@@ -271,7 +271,7 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
         item {
             OutlinedTextField(negative, { negative = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.st_negative)) })
         }
-        if (chosen?.needsImage == true) item {
+        if (chosen?.needsImage == true || chosen?.takesImage == true) item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val shown = image?.let { remember(it) { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }
                 if (shown != null) {
@@ -282,7 +282,7 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
                     pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             }
-            Text(stringResource(R.string.st_needs_image), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Text(stringResource(if (chosen?.needsImage == true) R.string.st_needs_image else R.string.st_takes_image), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
         item {
             val ready = prompt.isNotBlank() && (chosen?.needsImage != true || image != null) && job?.done != false

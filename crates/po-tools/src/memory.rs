@@ -257,17 +257,17 @@ mod tests {
         let ctx = crate::ToolContext::new(crate::Workspace::new(project.path()));
         let save = |name: &str, desc: &str| {
             json!({"action": "save", "scope": "project", "name": name, "type": "feedback", "description": desc,
-                   "content": "Never start ComfyUI by hand.\nWhy: it shares the card with Strata.\nHow to apply: go through nsfw_app."})
+                   "content": "Never start ComfyUI by hand.\nWhy: it shares the card with Strata.\nHow to apply: go through comfy_app."})
         };
-        let saved = MemoryTool.run("m", save("Never start ComfyUI by hand", "ComfyUI only through nsfw_app"), &ctx).await;
+        let saved = MemoryTool.run("m", save("Never start ComfyUI by hand", "ComfyUI only through comfy_app"), &ctx).await;
         assert!(!saved.is_error, "{}", saved.content);
         let dir = project_dir(project.path()).unwrap();
         assert!(dir.join("never-start-comfyui-by-hand.md").is_file());
         // The same name again updates it, no twin.
-        MemoryTool.run("m", save("never-start-comfyui-by-hand", "ComfyUI only through nsfw_app or the watchdog"), &ctx).await;
+        MemoryTool.run("m", save("never-start-comfyui-by-hand", "ComfyUI only through comfy_app or the watchdog"), &ctx).await;
         assert_eq!(list(&dir).len(), 1);
         let block = prompt_block(project.path());
-        assert!(block.contains("ComfyUI only through nsfw_app or the watchdog"), "{block}");
+        assert!(block.contains("ComfyUI only through comfy_app or the watchdog"), "{block}");
         assert!(block.contains("### Global memory\n(nothing yet)"));
         let read = MemoryTool.run("m", json!({"action": "read", "name": "never-start-comfyui-by-hand"}), &ctx).await;
         assert!(read.content.contains("How to apply"));

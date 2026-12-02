@@ -208,6 +208,7 @@ pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflow
                 fps: own.fps,
                 default: config.default_workflow.as_deref() == Some(name.as_str()),
                 needs_image: crate::video::needs_image(&workflow),
+                takes_image: crate::video::takes_image(&workflow),
                 kind: output_kind(&workflow).into(),
                 models,
                 missing,
@@ -288,7 +289,7 @@ pub fn generate(
     sound: Option<String>,
 ) -> Result<String, String> {
     use base64::Engine;
-    let config = load_config().ok_or("no Studio set up (po video setup)")?;
+    let config = load_config().ok_or("no Studio set up (po studio setup)")?;
     if current_job().is_some_and(|j| !j.done) {
         return Err(po_i18n::t!("studio.busy").to_owned());
     }
@@ -319,7 +320,7 @@ pub fn generate(
 
 /// Adds a sound to a video of the gallery (MMAudio), as a job of its own.
 pub fn add_sound(path: &str, sound: Option<String>) -> Result<String, String> {
-    let config = load_config().ok_or("no Studio set up (po video setup)")?;
+    let config = load_config().ok_or("no Studio set up (po studio setup)")?;
     if current_job().is_some_and(|j| !j.done) {
         return Err(po_i18n::t!("studio.busy").to_owned());
     }
@@ -342,7 +343,7 @@ fn launch(spec: &crate::video::Spec, dir: &Path, stamp: &str) -> Result<String, 
     let spec_path = dir.join(format!("{stamp}.json"));
     std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
-    let command = format!("\"{po}\" video run \"{}\"", spec_path.display());
+    let command = format!("\"{po}\" studio run \"{}\"", spec_path.display());
     let what = if spec.sound_only.is_some() { "sound" } else { "studio" };
     let job = po_tools::jobs::start(&command, dir, &format!("{what}: {}", spec.prompt.chars().take(50).collect::<String>()), None)?;
     *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.id.clone());

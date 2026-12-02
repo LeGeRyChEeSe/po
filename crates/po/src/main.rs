@@ -174,7 +174,8 @@ async fn run(args: &[String]) -> Result<(), String> {
         // The engines Po installs itself: list, install (checked or latest stable), use, back, remove.
         Some("engines" | "moteurs") => crate::engine_installs::command(extra.as_deref()).await,
         // Video generation through ComfyUI: setup, list, run (a job the video tool starts).
-        Some("video" | "vidéo") => crate::video::command(extra.as_deref()).await,
+        // The Studio (`po video` stays as another name for it).
+        Some("studio" | "video" | "vidéo") => crate::video::command(extra.as_deref()).await,
         // Ask for support of an engine's version on GitHub (shown first, sent with --send).
         Some("support") => crate::support::command(extra.as_deref()).await,
         // A recommended model, downloaded and checked: `po models download [model] [quant]`.

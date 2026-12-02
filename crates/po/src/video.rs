@@ -1,6 +1,6 @@
 //! Video generation, native to Po, through ComfyUI on this PC.
 //!
-//! The model asks with the `video` tool (the user always confirms it). Nothing runs during the
+//! The model asks with the `generate` tool (the user always confirms it). Nothing runs during the
 //! model's turn: the generation is a job of its own, started once the turn is over, that
 //! survives the session. It pauses the local engine (`po hold`), waits until the card is truly
 //! free, starts ComfyUI, sends the workflow with the prompt and the image, waits for the video,
@@ -86,11 +86,24 @@ pub fn needs_image(workflow: &Value) -> bool {
     nodes(workflow).iter().any(|(_, kind, _)| kind == "LoadImage")
 }
 
+/// A node's mode in the interface format: 0 runs, 2 is muted, 4 is bypassed (its inputs pass
+/// through to what it feeds).
+fn mode(node: &Value) -> i64 {
+    node.get("mode").and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// The workflow can start from an image without needing one: its image loader is bypassed until
+/// an image is given (ComfyUI's text-or-image templates).
+pub fn takes_image(workflow: &Value) -> bool {
+    workflow.get("nodes").and_then(Value::as_array).into_iter().flatten().any(|n| mode(n) == 4 && n.get("type").and_then(Value::as_str) == Some("LoadImage"))
+}
+
 /// `(id, class, node)` of every node, whatever the format (interface or API).
 fn nodes(workflow: &Value) -> Vec<(String, String, Value)> {
     match workflow.get("nodes").and_then(Value::as_array) {
         Some(list) => list
             .iter()
+            .filter(|n| mode(n) == 0)
             .filter_map(|n| Some((n.get("id")?.to_string(), n.get("type")?.as_str()?.to_owned(), n.clone())))
             .collect(),
         None => workflow
@@ -155,7 +168,7 @@ fn known_widgets(kind: &str) -> Option<&'static [&'static str]> {
         "CLIPLoaderGGUF" => &["clip_name", "type"],
         "VAELoader" => &["vae_name"],
         "CLIPTextEncode" => &["text"],
-        "WanImageToVideo" => &["width", "height", "length", "batch_size"],
+        "WanImageToVideo" | "Wan22ImageToVideoLatent" => &["width", "height", "length", "batch_size"],
         "EmptyHunyuanLatentVideo" => &["width", "height", "length", "batch_size"],
         "CreateVideo" => &["fps"],
         "SaveVideo" => &["filename_prefix", "format", "codec"],
@@ -215,7 +228,7 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
     let mut positive_nodes = Vec::new();
     let mut negative_nodes = Vec::new();
     if let Some(list) = workflow.get("nodes").and_then(Value::as_array) {
-        let links: std::collections::HashMap<i64, (i64, i64)> = workflow
+        let links: std::collections::HashMap<i64, (i64, i64, String)> = workflow
             .get("links")
             .and_then(Value::as_array)
             .map(|l| {
@@ -223,17 +236,45 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
                     .filter_map(|x| {
                         // [id, origin, origin_slot, target, target_slot, type] or an object.
                         match x {
-                            Value::Array(a) => Some((a.first()?.as_i64()?, (a.get(1)?.as_i64()?, a.get(2)?.as_i64()?))),
-                            Value::Object(o) => Some((o.get("id")?.as_i64()?, (o.get("origin_id")?.as_i64()?, o.get("origin_slot")?.as_i64()?))),
+                            Value::Array(a) => Some((a.first()?.as_i64()?, (a.get(1)?.as_i64()?, a.get(2)?.as_i64()?, a.get(5).and_then(Value::as_str).unwrap_or("").to_owned()))),
+                            Value::Object(o) => Some((
+                                o.get("id")?.as_i64()?,
+                                (o.get("origin_id")?.as_i64()?, o.get("origin_slot")?.as_i64()?, o.get("type").and_then(Value::as_str).unwrap_or("").to_owned()),
+                            )),
                             _ => None,
                         }
                     })
                     .collect()
             })
             .unwrap_or_default();
+        // A bypassed image loader runs when an image is given: the workflow then starts from it.
+        let runs = |n: &Value| match mode(n) {
+            0 => true,
+            4 => image.is_some() && n.get("type").and_then(Value::as_str) == Some("LoadImage"),
+            _ => false,
+        };
+        let by_id: std::collections::HashMap<i64, &Value> = list.iter().filter_map(|n| Some((n.get("id")?.as_i64()?, n))).collect();
+        // Where a link truly comes from: through a bypassed node, from its input of the same
+        // type; from a muted node, from nowhere.
+        let resolve = |link: i64| -> Option<(i64, i64)> {
+            let mut current = links.get(&link)?.clone();
+            for _ in 0..32 {
+                let (origin, slot, kind) = &current;
+                let node = by_id.get(origin)?;
+                if runs(node) {
+                    return Some((*origin, *slot));
+                }
+                if mode(node) != 4 {
+                    return None;
+                }
+                let through = node.get("inputs").and_then(Value::as_array).into_iter().flatten().find(|i| i.get("type").and_then(Value::as_str) == Some(kind.as_str()))?;
+                current = links.get(&through.get("link")?.as_i64()?)?.clone();
+            }
+            None
+        };
         for node in list {
             let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
-            if matches!(kind, "Note" | "MarkdownNote" | "Reroute") {
+            if matches!(kind, "Note" | "MarkdownNote" | "Reroute") || !runs(node) {
                 continue;
             }
             let id = node.get("id").map(Value::to_string).ok_or("a node without id")?;
@@ -241,7 +282,7 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
             let mut inputs = serde_json::Map::new();
             for input in node.get("inputs").and_then(Value::as_array).into_iter().flatten() {
                 let Some(link) = input.get("link").and_then(Value::as_i64) else { continue };
-                let Some((origin, slot)) = links.get(&link) else { continue };
+                let Some((origin, slot)) = resolve(link) else { continue };
                 let name = input.get("name").and_then(Value::as_str).unwrap_or("");
                 inputs.insert(name.to_owned(), json!([origin.to_string(), slot]));
                 if name == "positive" {
@@ -293,7 +334,7 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
                 }
                 None => return Err("this workflow starts from an image: none was given".into()),
             },
-            "SaveVideo" | "SaveAnimatedWEBP" | "VHS_VideoCombine" => {
+            "SaveVideo" | "SaveAnimatedWEBP" | "VHS_VideoCombine" | "SaveImage" | "SaveAudio" | "SaveAudioMP3" => {
                 inputs.insert("filename_prefix".into(), json!(prefix));
             }
             "KSamplerAdvanced" if first_sampler && inputs.get("add_noise").and_then(Value::as_str) == Some("enable") => {
@@ -312,7 +353,7 @@ fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image:
     Ok(Value::Object(api))
 }
 
-/// What a generation is asked for: written by the tool, read by `po video run`.
+/// What a generation is asked for: written by the tool, read by `po studio run`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Spec {
     pub prompt: String,
@@ -345,7 +386,7 @@ pub struct Settings {
 }
 
 /// The latent video nodes, which carry the size and the length.
-const LATENT_VIDEO: &[&str] = &["WanImageToVideo", "EmptyHunyuanLatentVideo", "WanFirstLastFrameToVideo", "EmptyLTXVLatentVideo"];
+const LATENT_VIDEO: &[&str] = &["WanImageToVideo", "Wan22ImageToVideoLatent", "EmptyHunyuanLatentVideo", "WanFirstLastFrameToVideo", "EmptyLTXVLatentVideo"];
 
 pub fn settings(workflow: &Value) -> Settings {
     let mut out = Settings::default();
@@ -401,10 +442,10 @@ fn card_used_mib(config: &VideoConfig) -> Option<u64> {
         .max()
 }
 
-/// The generation itself (`po video run <spec>`): every step said as it goes; the engine is
+/// The generation itself (`po studio run <spec>`): every step said as it goes; the engine is
 /// started again whatever happens.
 pub async fn run(spec_path: &str) -> Result<(), String> {
-    let config = load_config().ok_or("no video setup (po video setup)")?;
+    let config = load_config().ok_or("no video setup (po studio setup)")?;
     let spec: Spec = serde_json::from_str(&std::fs::read_to_string(spec_path).map_err(|e| format!("{spec_path}: {e}"))?).map_err(|e| e.to_string())?;
     // The engine pauses: the card is ComfyUI's for the time of the generation.
     say("1/6 pausing the local engine (po hold)");
@@ -664,11 +705,11 @@ pub(crate) async fn queue(config: &VideoConfig, prompt: Value) -> Result<PathBuf
         }
         let outputs = entry.get("outputs").and_then(Value::as_object);
         for files in outputs.into_iter().flat_map(|o| o.values()) {
-            for key in ["videos", "gifs", "images"] {
+            for key in ["videos", "gifs", "images", "audio"] {
                 for file in files.get(key).and_then(Value::as_array).into_iter().flatten() {
                     let name = file.get("filename").and_then(Value::as_str).unwrap_or("");
                     let lower = name.to_lowercase();
-                    if [".mp4", ".webm", ".mov", ".gif", ".webp"].iter().any(|x| lower.ends_with(x)) {
+                    if [".mp4", ".webm", ".mov", ".gif", ".webp", ".png", ".jpg", ".jpeg", ".flac", ".mp3", ".wav"].iter().any(|x| lower.ends_with(x)) {
                         let sub = file.get("subfolder").and_then(Value::as_str).unwrap_or("");
                         return Ok(Path::new(&config.output_dir).join(sub).join(name));
                     }
@@ -681,7 +722,27 @@ pub(crate) async fn queue(config: &VideoConfig, prompt: Value) -> Result<PathBuf
     }
 }
 
-/// `po video setup [workflows folder]`: finds ComfyUI on this PC and writes the setup.
+/// The one workflow Po comes with: ComfyUI's own Wan 2.2 5B template (MIT), a video from a text
+/// or from an image, small enough for a 8 GB card. Its models carry their addresses: the Studio
+/// downloads them, checked. Nothing else is offered by default.
+pub const BASE_WORKFLOW: (&str, &str) = ("Video_Wan22_5B", include_str!("workflows/Video_Wan22_5B.json"));
+
+/// Po's own workflows folder.
+pub fn own_workflows_dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_default().join("po").join("workflows")
+}
+
+/// Puts the base workflow in a folder that has no workflow yet; its name when it did.
+pub fn seed_base(dir: &Path) -> Option<String> {
+    let has_one = std::fs::read_dir(dir).ok()?.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("json")));
+    if has_one {
+        return None;
+    }
+    std::fs::write(dir.join(format!("{}.json", BASE_WORKFLOW.0)), BASE_WORKFLOW.1).ok()?;
+    Some(BASE_WORKFLOW.0.to_owned())
+}
+
+/// `po studio setup [workflows folder]`: finds ComfyUI on this PC and writes the setup.
 pub fn setup(workflows: Option<&str>) -> Result<String, String> {
     let home = dirs::home_dir().ok_or("no home folder")?;
     let mut found = None;
@@ -709,13 +770,15 @@ pub fn setup(workflows: Option<&str>) -> Result<String, String> {
         extra_args.push("--extra-model-paths-config".into());
         extra_args.push(shared.display().to_string());
     }
-    let workflows_dir = workflows.map(PathBuf::from).unwrap_or_else(|| dirs::config_dir().unwrap_or_default().join("po").join("workflows"));
+    let workflows_dir = workflows.map(PathBuf::from).unwrap_or_else(own_workflows_dir);
     std::fs::create_dir_all(&workflows_dir).map_err(|e| e.to_string())?;
+    let base = (workflows.is_none()).then(|| seed_base(&workflows_dir)).flatten();
     let config = VideoConfig {
         comfy_dir: comfy.display().to_string(),
         python: python.display().to_string(),
         output_dir: home.join("Videos").join("comfyui").display().to_string(),
         workflows_dir: workflows_dir.display().to_string(),
+        default_workflow: base,
         extra_args,
         ..VideoConfig::default()
     };
@@ -724,7 +787,7 @@ pub fn setup(workflows: Option<&str>) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
-/// `po video …`: `setup [workflows folder]`, `list`, `run <spec>`.
+/// `po studio …`: `setup [workflows folder]`, `list`, `run <spec>`.
 pub async fn command(argument: Option<&str>) -> Result<(), String> {
     let argument = argument.unwrap_or("").trim();
     let (verb, rest) = argument.split_once(' ').map_or((argument, ""), |(v, r)| (v, r.trim()));
@@ -741,9 +804,9 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         "sound" => {
             let (path, heard) = rest.split_once(' ').map_or((rest, ""), |(p, h)| (p, h.trim()));
             if path.is_empty() {
-                return Err("po video sound <video> [what is heard]".into());
+                return Err("po studio sound <video> [what is heard]".into());
             }
-            let config = load_config().ok_or("no Studio set up (po video setup)")?;
+            let config = load_config().ok_or("no Studio set up (po studio setup)")?;
             crate::sound::models(&config)?;
             let about: Value = std::fs::read_to_string(crate::studio::sidecar(Path::new(path))).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
             let spec = Spec {
@@ -760,7 +823,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         }
         // (`models` shows; `fetch` downloads.)
         "models" | "fetch" => {
-            let config = load_config().ok_or("no Studio set up (po video setup)")?;
+            let config = load_config().ok_or("no Studio set up (po studio setup)")?;
             let fetch = verb == "fetch";
             let words: Vec<&str> = rest.split_whitespace().collect();
             let Some(workflow) = words.first().map(|w| (*w).to_owned()).or_else(|| config.default_workflow.clone()) else {
@@ -825,7 +888,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         }
         // The Studio uses the ComfyUI Po installed (the models and workflows stay where they are).
         "use-po" => {
-            let (comfy, python) = po_local::install::active_comfy().ok_or("no ComfyUI installed by Po (po video install)")?;
+            let (comfy, python) = po_local::install::active_comfy().ok_or("no ComfyUI installed by Po (po studio install)")?;
             let mut config = load_config().unwrap_or_default();
             if config.output_dir.is_empty() || config.workflows_dir.is_empty() {
                 setup(None)?;
@@ -870,25 +933,38 @@ Workflows :");
 
 // ---- The tool the model calls ----
 
-pub struct VideoTool;
+pub struct GenerateTool;
 
 #[async_trait::async_trait]
-impl po_tools::Tool for VideoTool {
+impl po_tools::Tool for GenerateTool {
     fn name(&self) -> &str {
-        "video"
+        "generate"
     }
 
     fn spec(&self) -> po_core::ToolSpec {
         let list = load_config().map(|c| workflows(&c)).unwrap_or_default();
-        let names: Vec<String> = list.iter().map(|(n, image)| if *image { format!("{n} (from an image)") } else { n.clone() }).collect();
+        let optional = |n: &str| {
+            load_config()
+                .and_then(|c| std::fs::read_to_string(Path::new(&c.workflows_dir).join(format!("{n}.json"))).ok())
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .is_some_and(|w| takes_image(&w))
+        };
+        let names: Vec<String> = list
+            .iter()
+            .map(|(n, image)| match (*image, optional(n)) {
+                (true, _) => format!("{n} (from an image)"),
+                (false, true) => format!("{n} (from a text, or an image if given)"),
+                _ => n.clone(),
+            })
+            .collect();
         po_core::ToolSpec::new(
-            "video",
+            "generate",
             format!(
-                "Generates a video on this PC with ComfyUI. The user confirms each generation. It runs once your turn is over, \
+                "Generates a video (with its sound if asked) on this PC with ComfyUI, from a text or an image. The user confirms each generation. It runs once your turn is over, \
                  as a job of its own: the local engine (you) pauses during it, so say what you have to say, then end your \
                  turn (`done`) without another call; you are told when the video is ready, with its path - read it to show it. \
                  A workflow \"from an image\" needs `image`: the one the user attached, else ask them for one first. Workflows: {}.",
-                if names.is_empty() { "none set up (po video setup)".to_owned() } else { names.join(", ") }
+                if names.is_empty() { "none set up (po studio setup)".to_owned() } else { names.join(", ") }
             ),
             json!({
                 "type": "object",
@@ -915,7 +991,7 @@ impl po_tools::Tool for VideoTool {
     async fn run(&self, id: &str, input: Value, ctx: &po_tools::ToolContext) -> po_core::ToolOutcome {
         use po_core::ToolOutcome;
         let Some(config) = load_config() else {
-            return ToolOutcome::error(id, "no video setup on this PC: the user runs `po video setup` first");
+            return ToolOutcome::error(id, "no video setup on this PC: the user runs `po studio setup` first");
         };
         let Some(prompt) = input.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
             return ToolOutcome::error(id, "`prompt` is missing: what should the video show?");
@@ -954,8 +1030,8 @@ impl po_tools::Tool for VideoTool {
             return ToolOutcome::error(id, e.to_string());
         }
         let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
-        let command = format!("\"{po}\" video run \"{}\"", spec_path.display());
-        let label = format!("video: {}", prompt.chars().take(50).collect::<String>());
+        let command = format!("\"{po}\" studio run \"{}\"", spec_path.display());
+        let label = format!("studio: {}", prompt.chars().take(50).collect::<String>());
         if !po_tools::jobs::defer(&command, ctx.workspace.root(), &label) {
             return ToolOutcome::ok(id, "This generation is already kept: it starts when your turn is over. End your turn now (`done`).");
         }
@@ -1028,5 +1104,53 @@ mod learned {
             // A newer ComfyUI may add widgets after the known ones: older workflows stay valid.
             assert_eq!(&learned[..known.len()], &known[..], "{kind}");
         }
+    }
+}
+
+#[cfg(test)]
+mod base_workflow {
+    use super::*;
+
+    /// The base workflow: from a text, its bypassed image loader stays out; from an image, it
+    /// runs and feeds the latent; size and length come from the latent node.
+    #[test]
+    fn the_base_workflow_runs_from_a_text_or_an_image() {
+        let workflow: Value = serde_json::from_str(BASE_WORKFLOW.1).unwrap();
+        assert!(!needs_image(&workflow), "a text is enough");
+        assert!(takes_image(&workflow));
+        let text = api_prompt(&workflow, "a red fox in the snow", None, None, "po/x", 5).unwrap();
+        assert!(!text.as_object().unwrap().values().any(|n| n["class_type"] == "LoadImage"));
+        let latent = text.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
+        assert!(latent["inputs"].get("start_image").is_none());
+        let image = api_prompt(&workflow, "a red fox", None, Some("po_fox.png"), "po/x", 5).unwrap();
+        let loader = image.as_object().unwrap().iter().find(|(_, n)| n["class_type"] == "LoadImage").map(|(id, _)| id.clone()).unwrap();
+        let latent = image.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
+        assert_eq!(latent["inputs"]["start_image"][0], loader);
+        assert_eq!(settings(&workflow).width, Some(1280));
+        let sized = api_prompt_with(&workflow, "x", None, None, "p", 1, Some((640, 352)), Some(3.0)).unwrap();
+        let latent = sized.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
+        assert_eq!(latent["inputs"]["width"], 640);
+        let models = crate::studio_models::needed(&workflow);
+        assert_eq!(models.len(), 3);
+        assert!(models.iter().all(|m| m.url.as_deref().is_some_and(|u| u.starts_with("https://huggingface.co/Comfy-Org/"))));
+    }
+
+    /// A bypassed node passes on what it receives (its input of the same type); a muted one,
+    /// nothing.
+    #[test]
+    fn a_bypassed_node_passes_through() {
+        let workflow = json!({
+            "nodes": [
+                {"id": 1, "type": "UNETLoader", "mode": 0, "widgets_values": ["m.safetensors", "default"], "outputs": [{"type": "MODEL", "links": [10]}]},
+                {"id": 2, "type": "LoraLoaderModelOnly", "mode": 4, "inputs": [{"name": "model", "type": "MODEL", "link": 10}], "widgets_values": ["l.safetensors", 1.0]},
+                {"id": 3, "type": "KSampler", "mode": 0, "inputs": [{"name": "model", "type": "MODEL", "link": 11}, {"name": "positive", "type": "CONDITIONING", "link": 12}], "widgets_values": [1, "fixed", 4, 1.0, "euler", "simple", 1.0]},
+                {"id": 4, "type": "CLIPTextEncode", "mode": 0, "widgets_values": ["x"]},
+                {"id": 5, "type": "CLIPTextEncode", "mode": 2, "widgets_values": ["muted"]}
+            ],
+            "links": [[10, 1, 0, 2, 0, "MODEL"], [11, 2, 0, 3, 0, "MODEL"], [12, 4, 0, 3, 1, "CONDITIONING"]]
+        });
+        let api = api_prompt(&workflow, "p", None, None, "x", 1).unwrap();
+        assert_eq!(api["3"]["inputs"]["model"], json!(["1", 0]), "through the bypassed LoRA");
+        assert!(api.get("2").is_none() && api.get("5").is_none());
     }
 }

@@ -42,7 +42,7 @@ impl po_tools::Tool for StudioTool {
             "studio",
             "ComfyUI and the Studio of Po on this PC: which ComfyUI and version Po uses, installing or updating it, the video \
              workflows (list, add, remove, default, where their files are), the model files ComfyUI reads, the generated \
-             videos. The same as the Studio screen of Po's app; prefer it to reading Po's files. To generate, use `video`. \
+             videos. The same as the Studio screen of Po's app; prefer it to reading Po's files. To generate, use `generate`. \
              Actions: \
              `status` (ComfyUI: version, installed by Po or the user's own, running, card, folders, the generation running); \
              `workflows` (each with its file's path, kind, models and missing ones, size/length; to change one, edit its file \
@@ -90,7 +90,7 @@ impl po_tools::Tool for StudioTool {
 
     async fn run(&self, id: &str, input: Value, ctx: &po_tools::ToolContext) -> ToolOutcome {
         let action = text(&input, "action").unwrap_or("status").to_owned();
-        let needs_setup = || "ComfyUI is not set up on this PC yet: `install_comfy` installs it (or the user runs `po video setup` for their own)".to_owned();
+        let needs_setup = || "ComfyUI is not set up on this PC yet: `install_comfy` installs it (or the user runs `po studio setup` for their own)".to_owned();
         let config = crate::video::load_config();
         let done: Result<String, String> = match action.as_str() {
             "status" => {

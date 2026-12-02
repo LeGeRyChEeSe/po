@@ -278,6 +278,8 @@ pub struct StudioWorkflowInfo {
     /// `video`, `image`, `audio`.
     pub kind: String,
     pub needs_image: bool,
+    /// It starts from a text, or from an image when one is given.
+    pub takes_image: bool,
     pub default: bool,
     /// The model files it names, and those not on the PC.
     pub models: Vec<String>,

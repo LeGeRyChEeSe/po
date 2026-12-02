@@ -310,7 +310,7 @@ mod tests {
         for (file, kind) in [
             ("wan_2.1_vae.safetensors", "vae"),
             ("wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "loras"),
-            ("wan_umt5-xxl_fp8_scaled.safetensors", "text_encoders"),
+            ("umt5_xxl_fp8_e4m3fn_scaled.safetensors", "text_encoders"),
         ] {
             let source = find(&Needed { file: file.into(), kind, url: None }).await.unwrap_or_else(|e| panic!("{e}"));
             assert!(source.file.path.ends_with(file), "{file} in {}", source.repo);
