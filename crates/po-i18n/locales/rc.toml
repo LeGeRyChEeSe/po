@@ -627,3 +627,11 @@ en = "{model} is already loading."
 [service.loading_model]
 fr = "Chargement de {model}…"
 en = "Loading {model}…"
+
+[projects.not_an_image]
+fr = "{name} n'est pas une image (PNG, JPEG, GIF, WebP ou BMP)."
+en = "{name} is not an image (PNG, JPEG, GIF, WebP or BMP)."
+
+[projects.image_too_big]
+fr = "Image trop lourde ({max} Mo au plus)."
+en = "Image too large ({max} MB at most)."

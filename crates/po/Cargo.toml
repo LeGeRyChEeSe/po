@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+image.workspace = true
 chrono.workspace = true
 po-i18n.workspace = true
 anyhow.workspace = true

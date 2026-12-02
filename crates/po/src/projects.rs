@@ -20,6 +20,71 @@ pub struct Project {
     pub added: String,
     /// Taken off the list by the user: its sessions stay, the folder no longer shows.
     pub hidden: bool,
+    /// An image (or a GIF) the user chose as its icon, and one as its background: copies kept in
+    /// Po's folder (`%APPDATA%/po/projects/<id>/`), whatever happens to where they came from.
+    pub icon_image: Option<String>,
+    pub background: Option<String>,
+}
+
+/// The image kinds a project takes, and what suits each: an icon square, a background tall.
+pub const ICON_SIZE: (u32, u32) = (512, 512);
+pub const BACKGROUND_SIZE: (u32, u32) = (1080, 1920);
+
+fn images_dir(path: &str) -> Option<PathBuf> {
+    let base = file()?.parent()?.join("projects");
+    // One folder per project, named by a short fingerprint of its path.
+    let key = path.to_lowercase().replace('\\', "/");
+    let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    Some(base.join(format!("{hash:016x}")))
+}
+
+/// Sets a project's icon (`kind` "icon") or background ("background") from `bytes` named `name`,
+/// or clears it with empty bytes. What suits that kind, and the image's own size, for the phone
+/// to say whether it will be stretched.
+pub fn set_image(path: &str, kind: &str, name: &str, bytes: &[u8]) -> Result<(Project, Option<(u32, u32)>), String> {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if !bytes.is_empty() && !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
+        return Err(po_i18n::t!("projects.not_an_image", name = name));
+    }
+    let mut list = load();
+    let at = match list.iter().position(|p| same(&p.path, path)) {
+        Some(at) => at,
+        None => {
+            list.push(Project { path: path.to_owned(), name: folder_name(path), added: now(), ..Default::default() });
+            list.len() - 1
+        }
+    };
+    let dir = images_dir(path).ok_or_else(|| "no settings folder".to_owned())?;
+    let target = match kind {
+        "icon" => &mut list[at].icon_image,
+        "background" => &mut list[at].background,
+        other => return Err(format!("unknown image kind: {other}")),
+    };
+    // The previous one goes: a project keeps one icon and one background.
+    if let Some(old) = target.take() {
+        let _ = std::fs::remove_file(old);
+    }
+    let mut size = None;
+    if !bytes.is_empty() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(format!("{kind}-{}.{ext}", now().replace([':', '-'], "")));
+        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        size = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+        *target = Some(file.display().to_string());
+    }
+    let project = list[at].clone();
+    save(&list)?;
+    Ok((project, size))
+}
+
+/// An image of the PC (`source`) taken as a project's icon or background.
+pub fn set_image_from(path: &str, kind: &str, source: &str) -> Result<(Project, Option<(u32, u32)>), String> {
+    let meta = std::fs::metadata(source).map_err(|e| format!("{source}: {e}"))?;
+    if meta.len() > 20 * 1024 * 1024 {
+        return Err(po_i18n::t!("projects.image_too_big", max = 20));
+    }
+    let bytes = std::fs::read(source).map_err(|e| format!("{source}: {e}"))?;
+    set_image(path, kind, source, &bytes)
 }
 
 fn file() -> Option<PathBuf> {
@@ -159,18 +224,34 @@ pub use po_wire::PlaceInfo as Place;
 
 /// The folders in `path`, by name; without a path, where to start: the user's folders and the
 /// drives. Hidden and system folders are left out.
-pub fn browse(path: Option<&str>) -> Result<Vec<Place>, String> {
+/// With `images`, the folder's images come after its subfolders (to take one from the PC).
+pub fn browse_with(path: Option<&str>, images: bool) -> Result<Vec<Place>, String> {
     let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else { return Ok(starts()) };
     let entries = std::fs::read_dir(path).map_err(|e| po_i18n::t!("projects.cannot_read", path = path, err = e))?;
+    let entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
+    let mut pictures: Vec<Place> = Vec::new();
+    if images {
+        pictures = entries
+            .iter()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter(|e| {
+                let p = e.path();
+                p.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"))
+            })
+            .map(|e| Place { name: e.file_name().to_string_lossy().into_owned(), path: e.path().display().to_string(), file: true })
+            .collect();
+        pictures.sort_by_key(|p| p.name.to_lowercase());
+    }
     let mut places: Vec<Place> = entries
-        .flatten()
+        .into_iter()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            (!name.starts_with('.') && !name.starts_with('$') && !hidden(&e.path())).then(|| Place { name, path: e.path().display().to_string() })
+            (!name.starts_with('.') && !name.starts_with('$') && !hidden(&e.path())).then(|| Place { name, path: e.path().display().to_string(), file: false })
         })
         .collect();
     places.sort_by_key(|p| p.name.to_lowercase());
+    places.extend(pictures);
     Ok(places)
 }
 
@@ -192,20 +273,20 @@ fn starts() -> Vec<Place> {
         for sub in ["Documents", "Desktop", "Downloads"] {
             let dir = home.join(sub);
             if dir.is_dir() {
-                places.push(Place { name: sub.to_owned(), path: dir.display().to_string() });
+                places.push(Place { name: sub.to_owned(), path: dir.display().to_string(), file: false });
             }
         }
-        places.push(Place { name: folder_name(&home.display().to_string()), path: home.display().to_string() });
+        places.push(Place { name: folder_name(&home.display().to_string()), path: home.display().to_string(), file: false });
     }
     if cfg!(windows) {
         for letter in b'A'..=b'Z' {
             let root = format!("{}:\\", letter as char);
             if Path::new(&root).is_dir() {
-                places.push(Place { name: format!("{}:", letter as char), path: root });
+                places.push(Place { name: format!("{}:", letter as char), path: root, file: false });
             }
         }
     } else {
-        places.push(Place { name: "/".into(), path: "/".into() });
+        places.push(Place { name: "/".into(), path: "/".into(), file: false });
     }
     places
 }
@@ -262,8 +343,24 @@ mod tests {
         std::fs::create_dir(dir.path().join("A-project")).unwrap();
         std::fs::create_dir(dir.path().join(".git")).unwrap();
         std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
-        let names: Vec<String> = browse(Some(&dir.path().display().to_string())).unwrap().into_iter().map(|p| p.name).collect();
+        let names: Vec<String> = browse_with(Some(&dir.path().display().to_string()), false).unwrap().into_iter().map(|p| p.name).collect();
         assert_eq!(names, vec!["A-project", "b-project"]);
-        assert!(!browse(None).unwrap().is_empty(), "somewhere to start");
+        assert!(!browse_with(None, false).unwrap().is_empty(), "somewhere to start");
+    }
+}
+
+#[cfg(test)]
+mod images {
+    #[test]
+    fn the_picker_lists_a_folders_images_after_its_subfolders_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("b.png"), "x").unwrap();
+        std::fs::write(dir.path().join("a.GIF"), "x").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+        let root = dir.path().display().to_string();
+        let names: Vec<(String, bool)> = super::browse_with(Some(&root), true).unwrap().into_iter().map(|p| (p.name, p.file)).collect();
+        assert_eq!(names, vec![("sub".to_owned(), false), ("a.GIF".to_owned(), true), ("b.png".to_owned(), true)]);
+        assert_eq!(super::browse_with(Some(&root), false).unwrap().len(), 1);
     }
 }

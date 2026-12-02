@@ -182,9 +182,9 @@ fun ProjectsScreen(state: AppState) {
                         val open = { state.openProject(pc.id, p) }
                         val edit = { editing = pc.id to p }
                         when (view) {
-                            View.Cards -> ProjectCard(p, open, edit)
-                            View.Grid -> ProjectTile(p, open, edit)
-                            View.List -> ProjectLine(p, open, edit)
+                            View.Cards -> ProjectCard(state, pc.id, p, open, edit)
+                            View.Grid -> ProjectTile(state, pc.id, p, open, edit)
+                            View.List -> ProjectLine(state, pc.id, p, open, edit)
                         }
                     }
                 }
@@ -218,11 +218,16 @@ private fun EmptyProjects(onAdd: () -> Unit) {
     }
 }
 
-/** Its icon on its colour: the icon chosen, else the name's first letter. */
+/** Its icon on its colour: the image chosen, else the icon chosen, else the name's first letter. */
 @Composable
-private fun ProjectBadge(p: ProjectRec, size: Int) {
+private fun ProjectBadge(state: AppState, pc: String, p: ProjectRec, size: Int) {
     val color = projectColor(p)
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((size / 3.2).dp)).background(color.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+        val image = p.iconImage
+        if (image != null) {
+            PcImage(state, pc, image, Modifier.size(size.dp))
+            return@Box
+        }
         val icon = ProjectIcons.firstOrNull { it.first == p.icon }?.second
         if (icon != null) Icon(icon, null, Modifier.size((size * 0.5).dp), tint = color)
         else Text(p.name.take(1).uppercase(), color = color, fontWeight = FontWeight.Bold, fontSize = (size * 0.45).sp)
@@ -242,12 +247,20 @@ private fun Counts(p: ProjectRec) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectCard(p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
+private fun ProjectCard(state: AppState, pc: String, p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
     val color = projectColor(p)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = onOpen, onLongClick = onEdit)) {
-        CutCard(color) {
+    Box(Modifier.fillMaxWidth().clip(CardShape).combinedClickable(onClick = onOpen, onLongClick = onEdit)) {
+        // Its background, under the card: seen at the right, fading to the card's colour where
+        // its text is.
+        val back = p.background
+        if (back != null) {
+            val card = MaterialTheme.colorScheme.surfaceContainer
+            PcImage(state, pc, back, Modifier.matchParentSize(), alpha = 0.55f)
+            Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to card, 0.45f to card.copy(alpha = 0.85f), 1f to card.copy(alpha = 0.25f))))
+        }
+        CutCard(color, background = if (back != null) Color.Transparent else null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ProjectBadge(p, 44)
+                ProjectBadge(state, pc, p, 44)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -261,14 +274,14 @@ private fun ProjectCard(p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectTile(p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
+private fun ProjectTile(state: AppState, pc: String, p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
     val color = projectColor(p)
     Column(
         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
             .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(18.dp)).combinedClickable(onClick = onOpen, onLongClick = onEdit).padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        ProjectBadge(p, 48)
+        ProjectBadge(state, pc, p, 48)
         Column {
             Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) { Counts(p) }
@@ -278,12 +291,12 @@ private fun ProjectTile(p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectLine(p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
+private fun ProjectLine(state: AppState, pc: String, p: ProjectRec, onOpen: () -> Unit, onEdit: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onOpen, onLongClick = onEdit).padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ProjectBadge(p, 30)
+        ProjectBadge(state, pc, p, 30)
         Spacer(Modifier.width(12.dp))
         Text(p.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Counts(p)
@@ -298,14 +311,31 @@ private fun EditProjectSheet(state: AppState, pc: String, p: ProjectRec, onClose
     var color by remember { mutableStateOf(p.color) }
     var icon by remember { mutableStateOf(p.icon) }
     var removing by remember { mutableStateOf(false) }
+    var pickingOnPc by remember { mutableStateOf<String?>(null) }
+    var advice by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    pickingOnPc?.let { kind ->
+        ModalBottomSheet(onDismissRequest = { pickingOnPc = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
+                FolderPicker(state, pc, null, stringResource(R.string.pi_pick_image), onBack = { pickingOnPc = null }, images = true, onFile = { file ->
+                    pickingOnPc = null
+                    state.projectImage(pc, p.path, kind, file, null, file) { advice = adviceText(context, kind, it) }
+                }) { }
+            }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ProjectBadge(p.copy(name = name, color = color, icon = icon), 48)
+                ProjectBadge(state, pc, p.copy(name = name, color = color, icon = icon), 48)
                 Spacer(Modifier.width(14.dp))
                 OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.pj_name)) })
             }
             Text(p.path, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            advice?.let { Text(it, fontSize = 13.sp, color = LocalPo.current.warn) }
+            // The images: an icon and a background, from the phone or the PC.
+            Overline(stringResource(R.string.pi_title), modifier = Modifier.padding(top = 6.dp))
+            ProjectImagesEditor(state, pc, p.path, p.iconImage, p.background) { kind -> pickingOnPc = kind }
             Overline(stringResource(R.string.pj_color), modifier = Modifier.padding(top = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProjectColors.forEach { (key, c) ->
@@ -459,13 +489,13 @@ private fun ConnectShare(state: AppState, pc: String, onBack: () -> Unit, onConn
  * folder's subfolders; [pick] takes the folder shown.
  */
 @Composable
-private fun FolderPicker(state: AppState, pc: String, from: String?, pick: String, onBack: () -> Unit, onPick: (String) -> Unit) {
+private fun FolderPicker(state: AppState, pc: String, from: String?, pick: String, onBack: () -> Unit, images: Boolean = false, onFile: (String) -> Unit = {}, onPick: (String) -> Unit) {
     var path by remember { mutableStateOf(from) }
     var places by remember { mutableStateOf<List<PlaceRec>?>(null) }
     val trail = remember { mutableListOf<String?>() }
     LaunchedEffect(path) {
         places = null
-        state.browse(pc, path) { places = it }
+        state.browse(pc, path, images) { places = it }
     }
     BackHandler { if (trail.isNotEmpty()) path = trail.removeAt(trail.size - 1) else onBack() }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -481,10 +511,10 @@ private fun FolderPicker(state: AppState, pc: String, from: String?, pick: Strin
         else LazyColumn {
             items(list, key = { it.path }) { place ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { trail.add(path); path = place.path }.padding(vertical = 12.dp, horizontal = 8.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { if (place.file) onFile(place.path) else { trail.add(path); path = place.path } }.padding(vertical = 12.dp, horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(PoIcons.File, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(if (place.file) PoIcons.Image else PoIcons.File, null, Modifier.size(18.dp), tint = if (place.file) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(12.dp))
                     Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

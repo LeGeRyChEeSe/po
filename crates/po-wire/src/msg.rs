@@ -122,6 +122,9 @@ pub struct ProjectInfo {
     /// The colour and the icon the user gave it, by name (`None`: the app's choice).
     pub color: Option<String>,
     pub icon: Option<String>,
+    /// The images the user chose for it, on the PC (fetched with [`Request::Image`]).
+    pub icon_image: Option<String>,
+    pub background: Option<String>,
 }
 
 /// An engine of the PC: installed, serving, or both.
@@ -159,6 +162,8 @@ pub struct EngineInfo {
 pub struct PlaceInfo {
     pub name: String,
     pub path: String,
+    /// A file (an image), not a folder.
+    pub file: bool,
 }
 
 /// A session, open or saved.
@@ -278,6 +283,22 @@ pub enum Request {
     Browse {
         #[serde(default)]
         path: Option<String>,
+        /// The folder's images too, after its subfolders.
+        #[serde(default)]
+        images: bool,
+    },
+    /// A project's icon (`kind` "icon") or background ("background"): sent from the phone (`data`,
+    /// base64, named `name`), taken from the PC (`source`), or cleared (neither). The answer says
+    /// the size that suits it and the image's own.
+    ProjectImage {
+        path: String,
+        kind: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default)]
+        source: Option<String>,
     },
     /// Connects a network share (`\\server\share`) with its user and password; `remember`:
     /// the PC keeps the password.

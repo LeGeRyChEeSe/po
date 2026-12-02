@@ -53,12 +53,15 @@ pub struct ProjectRec {
     /// The colour and icon the user gave it, by name.
     pub color: Option<String>,
     pub icon: Option<String>,
+    /// The images the user chose for it, on the PC.
+    pub icon_image: Option<String>,
+    pub background: Option<String>,
 }
 
 impl From<po_wire::ProjectInfo> for ProjectRec {
     fn from(p: po_wire::ProjectInfo) -> Self {
         let loading = p.loading.map(|l| LoadingRec { model: l.model, stage: l.stage, since_ms: l.since_ms });
-        Self { path: p.path, name: p.name, saved: p.saved, live: p.live, last: p.last, loading, color: p.color, icon: p.icon }
+        Self { path: p.path, name: p.name, saved: p.saved, live: p.live, last: p.last, loading, color: p.color, icon: p.icon, icon_image: p.icon_image, background: p.background }
     }
 }
 
@@ -107,11 +110,13 @@ impl From<po_wire::EngineInfo> for EngineRec {
 pub struct PlaceRec {
     pub name: String,
     pub path: String,
+    /// An image file, not a folder.
+    pub file: bool,
 }
 
 impl From<po_wire::PlaceInfo> for PlaceRec {
     fn from(p: po_wire::PlaceInfo) -> Self {
-        Self { name: p.name, path: p.path }
+        Self { name: p.name, path: p.path, file: p.file }
     }
 }
 

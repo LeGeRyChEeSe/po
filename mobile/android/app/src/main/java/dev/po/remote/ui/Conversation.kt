@@ -395,6 +395,9 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
             }
         },
     ) { padding ->
+        // The project's background, behind the top of the conversation.
+        val backdrop = state.projects[screen.pc]?.firstOrNull { p -> status?.workspace?.let { sameFolder(it, p.path) } == true }?.background
+        if (backdrop != null) SessionBackdrop(state, screen.pc, backdrop)
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (state.loading) {
                 Loading(screen, link, status, state)
@@ -1479,7 +1482,7 @@ private fun ImageRow(state: AppState, path: String) {
             modifier = clickable,
         )
     }
-    when {
+    if (full) when {
         static != null -> ImageViewer(static, name) { full = false }
         animated != null -> ImageViewer(animated, name) { full = false }
     }

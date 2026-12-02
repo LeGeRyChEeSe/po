@@ -454,8 +454,28 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** The folders in `path` on the PC, or where to start. */
-    fun browse(pc: String, path: String?, done: (List<uniffi.po_mobile.PlaceRec>) -> Unit) {
-        work(null, { app.core.browse(pc, path) }, failed = { done(emptyList()) }, done = done)
+    fun browse(pc: String, path: String?, images: Boolean = false, done: (List<uniffi.po_mobile.PlaceRec>) -> Unit) {
+        work(null, { app.core.browse(pc, path, images) }, failed = { done(emptyList()) }, done = done)
+    }
+
+    /** A project's icon or background (`kind`): `bytes` from the phone, `source` on the PC, or neither to take it off. `done` gets the PC's answer ("512x512 800x600"). */
+    fun projectImage(pc: String, path: String, kind: String, name: String, bytes: ByteArray?, source: String?, done: (String) -> Unit) {
+        work(null, { app.core.projectImage(pc, path, kind, name, bytes, source) }) {
+            loadProjects(pc)
+            done(it)
+        }
+    }
+
+    /** An image kept on the PC at `path` (absolute: a project's icon or background), whatever conversation is open. */
+    fun imageAt(pc: String, path: String, done: (Any?) -> Unit) {
+        images.get(path)?.let { done(it); return }
+        app.io.execute {
+            val shown = runCatching { decodeImage(app.core.image(pc, "", path), path.endsWith(".gif", ignoreCase = true)) }.getOrNull()
+            ui {
+                if (shown != null) images.put(path, shown)
+                done(shown)
+            }
+        }
     }
 
     /** Connects a network share on the PC; `done` gets its path. */

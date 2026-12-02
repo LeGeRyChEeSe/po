@@ -543,12 +543,20 @@ impl PoCore {
     }
 
     /// The folders in `path` on the PC, or where to start.
-    pub fn browse(&self, pc: String, path: Option<String>) -> Result<Vec<PlaceRec>, CoreError> {
-        match self.call(&pc, Request::Browse { path }, 20)? {
+    pub fn browse(&self, pc: String, path: Option<String>, images: bool) -> Result<Vec<PlaceRec>, CoreError> {
+        match self.call(&pc, Request::Browse { path, images }, 20)? {
             Reply::Places { places } => Ok(places.into_iter().map(PlaceRec::from).collect()),
             Reply::Error { message } => Err(CoreError::Pc { reason: message }),
             other => Err(CoreError::Pc { reason: format!("{other:?}") }),
         }
+    }
+
+    /// A project's icon or background (`kind`): `bytes` from the phone, or `source` on the PC, or
+    /// cleared (neither). The answer: "512x512 800x600", the size that suits it then the image's own.
+    pub fn project_image(&self, pc: String, path: String, kind: String, name: String, bytes: Option<Vec<u8>>, source: Option<String>) -> Result<String, CoreError> {
+        use base64::Engine;
+        let data = bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+        self.done(&pc, Request::ProjectImage { path, kind, name, data, source }, 120)
     }
 
     /// Connects a network share with its user and password (`remember`: the PC keeps them).

@@ -59,14 +59,14 @@ private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f
 
 /** A cockpit card: the top-right corner cut, a fine edge in the card's colour. */
 @Composable
-internal fun CutCard(edge: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun CutCard(edge: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, background: Color? = null, content: @Composable ColumnScope.() -> Unit) {
     val shape = CardShape
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .background(background ?: MaterialTheme.colorScheme.surfaceContainer)
                 .border(1.dp, edge.copy(alpha = 0.55f), shape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 16.dp, vertical = 14.dp),

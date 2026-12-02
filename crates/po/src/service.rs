@@ -785,7 +785,16 @@ impl Service {
         let mut projects: Vec<ProjectInfo> = registry
             .iter()
             .filter(|p| !p.hidden && !crate::projects::technical(&p.path))
-            .map(|p| ProjectInfo { path: p.path.clone(), name: p.name.clone(), last: p.added.clone(), color: p.color.clone(), icon: p.icon.clone(), ..Default::default() })
+            .map(|p| ProjectInfo {
+                path: p.path.clone(),
+                name: p.name.clone(),
+                last: p.added.clone(),
+                color: p.color.clone(),
+                icon: p.icon.clone(),
+                icon_image: p.icon_image.clone(),
+                background: p.background.clone(),
+                ..Default::default()
+            })
             .collect();
         for saved in po_agent::SessionStore::default_location().list().into_iter().filter(|s| shown(&s.workspace)) {
             match projects.iter_mut().find(|p| same_folder(&p.path, &saved.workspace)) {
@@ -1180,7 +1189,27 @@ impl Backend for Service {
                 let (engines, millis) = crate::engines_survey::survey().await;
                 Reply::Engines { engines, millis }
             }
-            Request::Browse { path } => match crate::projects::browse(path.as_deref()) {
+            Request::ProjectImage { path, kind, name, data, source } => {
+                use base64::Engine;
+                let done = match (data, source) {
+                    (Some(data), _) => match base64::engine::general_purpose::STANDARD.decode(data.trim()) {
+                        Ok(bytes) if bytes.len() <= po_wire::MAX_UPLOAD => crate::projects::set_image(&path, &kind, &name, &bytes),
+                        Ok(_) => Err(t!("service.upload_too_big", max = po_wire::MAX_UPLOAD / (1024 * 1024))),
+                        Err(_) => Err(t!("service.upload_invalid").to_owned()),
+                    },
+                    (None, Some(source)) => crate::projects::set_image_from(&path, &kind, &source),
+                    (None, None) => crate::projects::set_image(&path, &kind, "", &[]),
+                };
+                match done {
+                    Ok((_, size)) => {
+                        let (w, h) = if kind == "icon" { crate::projects::ICON_SIZE } else { crate::projects::BACKGROUND_SIZE };
+                        let own = size.map(|(a, b)| format!("{a}x{b}")).unwrap_or_default();
+                        Reply::Done { text: format!("{w}x{h} {own}").trim().to_owned() }
+                    }
+                    Err(message) => Reply::Error { message },
+                }
+            }
+            Request::Browse { path, images } => match crate::projects::browse_with(path.as_deref(), images) {
                 Ok(places) => Reply::Places { places },
                 Err(message) => Reply::Error { message },
             },
