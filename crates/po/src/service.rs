@@ -1238,7 +1238,11 @@ impl Backend for Service {
                     Err(e) => Reply::Error { message: e.to_string() },
                 }
             }
-            Request::StudioGenerate { prompt, negative, workflow, image, data, name } => match crate::studio::generate(prompt, negative, workflow, image, data, name) {
+            Request::StudioImportWorkflow { name, text } => match crate::studio::import_workflow(&name, &text) {
+                Ok(name) => Reply::Done { text: name },
+                Err(message) => Reply::Error { message },
+            },
+            Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds } => match crate::studio::generate(prompt, negative, workflow, image, data, name, width.zip(height), seconds.map(|s| s as f32)) {
                 Ok(id) => Reply::Done { text: id },
                 Err(message) => Reply::Error { message },
             },

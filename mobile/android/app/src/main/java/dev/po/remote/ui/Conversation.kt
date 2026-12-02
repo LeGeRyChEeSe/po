@@ -1491,20 +1491,27 @@ private fun ImageRow(state: AppState, path: String) {
     }
 }
 
-/** A video of the conversation: it plays in the thread, looping and silent; a touch pauses it or plays it again. */
+/** A video of the conversation: it plays in the thread, looping, silent at first; a touch turns its sound on (and off again). */
 @Composable
 private fun VideoRow(file: java.io.File, name: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { context ->
                 android.widget.VideoView(context).apply {
+                    var player: android.media.MediaPlayer? = null
+                    var sound = false
                     setVideoPath(file.absolutePath)
-                    setOnPreparedListener { player ->
-                        player.isLooping = true
-                        player.setVolume(0f, 0f)
+                    setOnPreparedListener { p ->
+                        player = p
+                        p.isLooping = true
+                        p.setVolume(0f, 0f)
                         start()
                     }
-                    setOnClickListener { if (isPlaying) pause() else start() }
+                    setOnClickListener {
+                        sound = !sound
+                        val v = if (sound) 1f else 0f
+                        player?.setVolume(v, v)
+                    }
                 }
             },
             modifier = Modifier.widthIn(max = 300.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(12.dp)),

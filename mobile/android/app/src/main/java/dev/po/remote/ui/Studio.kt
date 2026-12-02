@@ -125,7 +125,7 @@ fun StudioScreen(state: AppState) {
                 StudioTab.Generate -> GenerateTab(state, pc, studio) { tab = StudioTab.Gallery }
                 StudioTab.Gallery -> GalleryTab(state, pc, studio) { playing = it }
                 StudioTab.Models -> ModelsTab(studio)
-                StudioTab.Workflows -> WorkflowsTab(studio)
+                StudioTab.Workflows -> WorkflowsTab(state, pc, studio)
             }
         }
     }
@@ -189,6 +189,9 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
     var workflow by remember { mutableStateOf(studio.workflows.firstOrNull { it.default }?.name ?: studio.workflows.firstOrNull()?.name) }
     var image by remember { mutableStateOf<ByteArray?>(null) }
     var imageName by remember { mutableStateOf("image.png") }
+    // Length and size: the workflow's own unless chosen.
+    var seconds by remember { mutableStateOf<UInt?>(null) }
+    var size by remember { mutableStateOf<Pair<UInt, UInt>?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         image = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
@@ -218,6 +221,28 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
             }
             chosen?.takeIf { it.missing.isNotEmpty() }?.let { Text(stringResource(R.string.st_missing, it.missing.size), fontSize = 12.sp, color = LocalPo.current.warn, modifier = Modifier.padding(top = 4.dp)) }
         }
+        if (chosen?.kind == "video") item {
+            val fps = chosen.fps ?: 16f
+            val own = chosen.frames?.let { ((it.toInt() - 1) / fps).toInt().coerceAtLeast(1) }
+            Text(stringResource(R.string.st_length), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioPill(stringResource(R.string.st_own, own?.let { "$it s" } ?: "-"), seconds == null) { seconds = null }
+                listOf(3u, 5u, 8u).filter { it.toInt() != own }.forEach { s -> StudioPill("$s s", seconds == s) { seconds = s } }
+            }
+            val w = chosen.width
+            val h = chosen.height
+            if (w != null && h != null) {
+                Text(stringResource(R.string.st_size), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioPill(stringResource(R.string.st_own, "${w}\u00D7${h}"), size == null) { size = null }
+                    val small = Pair(w * 2u / 3u / 16u * 16u, h * 2u / 3u / 16u * 16u)
+                    val large = Pair(w * 4u / 3u / 16u * 16u, h * 4u / 3u / 16u * 16u)
+                    StudioPill("${small.first}\u00D7${small.second}", size == small) { size = small }
+                    StudioPill("${large.first}\u00D7${large.second}", size == large) { size = large }
+                }
+            }
+            Text(stringResource(R.string.st_longer_note), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
         item {
             OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text(stringResource(R.string.st_prompt)) })
         }
@@ -242,7 +267,7 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
             Box(
                 Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp))
                     .background(if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .clickable(enabled = ready) { state.studioGenerate(pc, prompt.trim(), negative.trim().ifBlank { null }, workflow, image, imageName) },
+                    .clickable(enabled = ready) { state.studioGenerate(pc, prompt.trim(), negative.trim().ifBlank { null }, workflow, image, imageName, size, seconds) },
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.st_go), color = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold) }
             Text(stringResource(R.string.st_engine_note), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 24.dp))
@@ -292,7 +317,8 @@ private fun PlayerDialog(state: AppState, pc: String, item: StudioItemRec, onClo
                         factory = { context ->
                             android.widget.VideoView(context).apply {
                                 setVideoPath(shown.absolutePath)
-                                setOnPreparedListener { it.isLooping = true; start() }
+                                // With its sound, when it has one.
+                                setOnPreparedListener { it.isLooping = true; it.setVolume(1f, 1f); start() }
                                 setOnClickListener { if (isPlaying) pause() else start() }
                             }
                         },
@@ -338,8 +364,17 @@ private fun ModelsTab(studio: StudioRec) {
 }
 
 @Composable
-private fun WorkflowsTab(studio: StudioRec) {
+private fun WorkflowsTab(state: AppState, pc: String, studio: StudioRec) {
+    val context = LocalContext.current
+    // A ComfyUI JSON file from the phone (saved from its interface, or exported as API).
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull() ?: return@rememberLauncherForActivityResult
+        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.removeSuffix(".json") ?: "workflow"
+        state.studioImportWorkflow(pc, name, text)
+    }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { StudioPill(stringResource(R.string.st_import), false) { open.launch(arrayOf("application/json", "text/plain", "*/*")) } }
         items(studio.workflows, key = { it.name }) { w ->
             CutCard(if (w.missing.isEmpty()) LocalPo.current.ok.copy(alpha = 0.6f) else LocalPo.current.warn) {
                 Text((if (w.default) "\u2605 " else "") + w.name.replace('_', ' '), fontWeight = FontWeight.SemiBold)

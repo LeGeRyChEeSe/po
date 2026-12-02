@@ -200,7 +200,12 @@ pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflow
             let workflow: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
             let name = e.path().file_stem()?.to_string_lossy().into_owned();
             let (models, missing) = needed_models(&workflow, present);
+            let own = crate::video::settings(&workflow);
             Some(StudioWorkflowInfo {
+                width: own.width,
+                height: own.height,
+                frames: own.frames,
+                fps: own.fps,
                 default: config.default_workflow.as_deref() == Some(name.as_str()),
                 needs_image: crate::video::needs_image(&workflow),
                 kind: output_kind(&workflow).into(),
@@ -270,7 +275,17 @@ pub fn current_job() -> Option<po_wire::StudioJobInfo> {
 }
 
 /// Starts a generation from the Studio: the image comes from the PC (`image`) or the phone (`data`).
-pub fn generate(prompt: String, negative: Option<String>, workflow: Option<String>, image: Option<String>, data: Option<String>, name: Option<String>) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn generate(
+    prompt: String,
+    negative: Option<String>,
+    workflow: Option<String>,
+    image: Option<String>,
+    data: Option<String>,
+    name: Option<String>,
+    size: Option<(u32, u32)>,
+    seconds: Option<f32>,
+) -> Result<String, String> {
     use base64::Engine;
     let config = load_config().ok_or("no Studio set up (po video setup)")?;
     if current_job().is_some_and(|j| !j.done) {
@@ -297,7 +312,7 @@ pub fn generate(prompt: String, negative: Option<String>, workflow: Option<Strin
     if info.needs_image && image.is_none() {
         return Err(po_i18n::t!("studio.needs_image", workflow = chosen).to_owned());
     }
-    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen };
+    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen, width: size.map(|s| s.0), height: size.map(|s| s.1), seconds };
     let spec_path = dir.join(format!("{stamp}.json"));
     std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
@@ -305,6 +320,24 @@ pub fn generate(prompt: String, negative: Option<String>, workflow: Option<Strin
     let job = po_tools::jobs::start(&command, &dir, &format!("studio: {}", spec.prompt.chars().take(50).collect::<String>()), None)?;
     *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.id.clone());
     Ok(job.id)
+}
+
+/// Adds a workflow (ComfyUI JSON, interface or API format) to the Studio's folder.
+pub fn import_workflow(name: &str, text: &str) -> Result<String, String> {
+    let config = load_config().ok_or("no Studio set up")?;
+    let workflow: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a JSON file: {e}"))?;
+    let has_nodes = workflow.get("nodes").and_then(|n| n.as_array()).is_some_and(|n| !n.is_empty())
+        || workflow.as_object().is_some_and(|o| o.values().any(|n| n.get("class_type").is_some()));
+    if !has_nodes {
+        return Err("not a ComfyUI workflow".into());
+    }
+    let clean: String = name.trim().trim_end_matches(".json").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if clean.is_empty() {
+        return Err("no name".into());
+    }
+    let path = Path::new(&config.workflows_dir).join(format!("{clean}.json"));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(clean)
 }
 
 /// Removes a generated file (and what Po wrote beside it), only under the output folder.

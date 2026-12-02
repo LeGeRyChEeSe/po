@@ -255,7 +255,7 @@ pub struct StudioInfo {
     pub comfy_outside: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StudioWorkflowInfo {
     pub name: String,
@@ -266,6 +266,11 @@ pub struct StudioWorkflowInfo {
     /// The model files it names, and those not on the PC.
     pub models: Vec<String>,
     pub missing: Vec<String>,
+    /// Its own size, length (frames) and frame rate, when it says.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frames: Option<u32>,
+    pub fps: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,7 +510,16 @@ pub enum Request {
         data: Option<String>,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+        /// Its length, in whole seconds.
+        #[serde(default)]
+        seconds: Option<u32>,
     },
+    /// Adds a workflow to the Studio (ComfyUI JSON).
+    StudioImportWorkflow { name: String, text: String },
     /// Removes a generated file.
     StudioRemove { path: String },
     /// Po installs ComfyUI in its own folder (the latest stable portable build); followed with

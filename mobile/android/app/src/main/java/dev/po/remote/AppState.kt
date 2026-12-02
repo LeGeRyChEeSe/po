@@ -256,8 +256,13 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
-    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String) {
-        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name) }) { loadStudio(pc) }
+    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String, size: Pair<UInt, UInt>?, seconds: UInt?) {
+        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name, size?.first, size?.second, seconds) }) { loadStudio(pc) }
+    }
+
+    /** Adds a workflow to the Studio (a ComfyUI JSON file from the phone). */
+    fun studioImportWorkflow(pc: String, name: String, text: String) {
+        work(null, { app.core.studioImportWorkflow(pc, name, text) }) { toast = app.getString(R.string.st_imported, it); loadStudio(pc) }
     }
 
     /** Po installs ComfyUI (followed with `engineTask(pc, "comfyui")`). */

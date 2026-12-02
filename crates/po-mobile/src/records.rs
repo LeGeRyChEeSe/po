@@ -217,6 +217,10 @@ pub struct StudioWorkflowRec {
     pub default: bool,
     pub models: Vec<String>,
     pub missing: Vec<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frames: Option<u32>,
+    pub fps: Option<f32>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -259,7 +263,18 @@ impl From<po_wire::StudioInfo> for StudioRec {
             workflows: s
                 .workflows
                 .into_iter()
-                .map(|w| StudioWorkflowRec { name: w.name, kind: w.kind, needs_image: w.needs_image, default: w.default, models: w.models, missing: w.missing })
+                .map(|w| StudioWorkflowRec {
+                    name: w.name,
+                    kind: w.kind,
+                    needs_image: w.needs_image,
+                    default: w.default,
+                    models: w.models,
+                    missing: w.missing,
+                    width: w.width,
+                    height: w.height,
+                    frames: w.frames,
+                    fps: w.fps,
+                })
                 .collect(),
             models: s.models.into_iter().map(|g| StudioModelGroupRec { kind: g.kind, files: g.files, bytes: g.bytes }).collect(),
             gallery: s

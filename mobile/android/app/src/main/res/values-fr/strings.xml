@@ -577,11 +577,17 @@
     <string name="st_kind_image">image</string>
     <string name="st_kind_audio">son</string>
     <string name="st_from_image">à partir d\'une image</string>
-    <string name="st_workflows_hint">Les workflows sont des fichiers ComfyUI (enregistrés depuis son interface ou en API) du dossier de workflows réglé sur le PC.</string>
+    <string name="st_workflows_hint">Les workflows sont des fichiers ComfyUI (enregistrés depuis son interface ou exportés en API), dans le dossier de workflows réglé sur le PC. Ajoutez-en un ici, déposez-le dans ce dossier, ou modifiez-le là (à la main, depuis une session Po ou une autre IA) : Po les relit à chaque fois.</string>
     <string name="st_comfy_po">version %1$s, installée par Po</string>
     <string name="st_comfy_yours">version %1$s, votre installation</string>
     <string name="st_comfy_install">L\'installer par Po</string>
     <string name="st_comfy_update">Mettre à jour (dernière stable)</string>
     <string name="st_comfy_use_po">Utiliser celui de Po</string>
     <string name="st_comfy_use_yours">Reprendre le mien</string>
+    <string name="st_length">Durée</string>
+    <string name="st_size">Taille</string>
+    <string name="st_own">du workflow (%1$s)</string>
+    <string name="st_longer_note">Plus long ou plus grand demande plus de temps et de mémoire.</string>
+    <string name="st_import">Importer un workflow (.json)</string>
+    <string name="st_imported">Workflow %1$s ajouté</string>
 </resources>

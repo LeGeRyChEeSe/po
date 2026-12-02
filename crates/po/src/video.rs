@@ -97,8 +97,53 @@ fn nodes(workflow: &Value) -> Vec<(String, String, Value)> {
     }
 }
 
-/// The names of a node's widgets, in order, for the interface format (its values carry no names).
-fn widget_names(kind: &str) -> Option<&'static [&'static str]> {
+/// What ComfyUI itself says of every node it has (`/object_info`): the names of their widgets, in
+/// order, `""` for the slot the interface adds after a seed (`control_after_generate`). Learned
+/// before each generation, so that any workflow, whatever its nodes, is converted.
+static LEARNED: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> = std::sync::Mutex::new(None);
+
+/// Learns the widgets of every node from ComfyUI's `/object_info`.
+pub fn learn_widgets(info: &Value) {
+    let Some(classes) = info.as_object() else { return };
+    let mut learned = std::collections::HashMap::new();
+    for (class, node) in classes {
+        let mut names = Vec::new();
+        for part in ["required", "optional"] {
+            let order: Vec<String> = node.pointer(&format!("/input_order/{part}")).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            for name in order {
+                let Some(spec) = node.pointer(&format!("/input/{part}/{name}")).and_then(Value::as_array) else { continue };
+                let kind = spec.first();
+                let widget = match kind {
+                    Some(Value::Array(_)) => true,
+                    // `COMFY_DYNAMICCOMBO_V3` and the like: a choice too (ComfyUI 0.4x).
+                    Some(Value::String(t)) => matches!(t.as_str(), "INT" | "FLOAT" | "STRING" | "BOOLEAN") || t.contains("COMBO"),
+                    _ => false,
+                };
+                if !widget {
+                    continue;
+                }
+                names.push(name.clone());
+                let control = spec.get(1).and_then(|c| c.get("control_after_generate")).and_then(Value::as_bool).unwrap_or(false);
+                if control || (kind.and_then(Value::as_str) == Some("INT") && matches!(name.as_str(), "seed" | "noise_seed")) {
+                    names.push(String::new());
+                }
+            }
+        }
+        learned.insert(class.clone(), names);
+    }
+    *LEARNED.lock().unwrap_or_else(|e| e.into_inner()) = Some(learned);
+}
+
+/// The names of a node's widgets, in order, for the interface format (its values carry no names):
+/// what ComfyUI said, else what Po knows of the common nodes.
+fn widget_names(kind: &str) -> Option<Vec<String>> {
+    if let Some(names) = LEARNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|l| l.get(kind)) {
+        return Some(names.clone());
+    }
+    known_widgets(kind).map(|n| n.iter().map(|s| (*s).to_owned()).collect())
+}
+
+fn known_widgets(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "LoadImage" => &["image"],
         "UnetLoaderGGUF" => &["unet_name"],
@@ -123,7 +168,45 @@ fn widget_names(kind: &str) -> Option<&'static [&'static str]> {
 
 /// The workflow as ComfyUI's API takes it, with the prompt, the negative one, the image, the
 /// output prefix and a new seed put in.
+#[cfg(test)]
 pub fn api_prompt(workflow: &Value, prompt: &str, negative: Option<&str>, image: Option<&str>, prefix: &str, seed: u64) -> Result<Value, String> {
+    api_prompt_with(workflow, prompt, negative, image, prefix, seed, None, None)
+}
+
+/// [`api_prompt`] with a size (rounded to 16 pixels) and a length in seconds put in.
+#[allow(clippy::too_many_arguments)]
+pub fn api_prompt_with(
+    workflow: &Value,
+    prompt: &str,
+    negative: Option<&str>,
+    image: Option<&str>,
+    prefix: &str,
+    seed: u64,
+    size: Option<(u32, u32)>,
+    seconds: Option<f32>,
+) -> Result<Value, String> {
+    let mut api = api_prompt_raw(workflow, prompt, negative, image, prefix, seed)?;
+    let fps = settings(workflow).fps.unwrap_or(16.0);
+    if let Some(nodes) = api.as_object_mut() {
+        for node in nodes.values_mut() {
+            let kind = node.get("class_type").and_then(Value::as_str).unwrap_or("").to_owned();
+            if !LATENT_VIDEO.contains(&kind.as_str()) {
+                continue;
+            }
+            let Some(inputs) = node.get_mut("inputs").and_then(Value::as_object_mut) else { continue };
+            if let Some((w, h)) = size {
+                inputs.insert("width".into(), json!((w / 16).max(1) * 16));
+                inputs.insert("height".into(), json!((h / 16).max(1) * 16));
+            }
+            if let Some(seconds) = seconds {
+                inputs.insert("length".into(), json!(frames_for(seconds, fps)));
+            }
+        }
+    }
+    Ok(api)
+}
+
+fn api_prompt_raw(workflow: &Value, prompt: &str, negative: Option<&str>, image: Option<&str>, prefix: &str, seed: u64) -> Result<Value, String> {
     let mut api = serde_json::Map::new();
     // Which text node feeds a `positive` input, which a `negative` one.
     let mut positive_nodes = Vec::new();
@@ -151,7 +234,7 @@ pub fn api_prompt(workflow: &Value, prompt: &str, negative: Option<&str>, image:
                 continue;
             }
             let id = node.get("id").map(Value::to_string).ok_or("a node without id")?;
-            let names = widget_names(kind).ok_or_else(|| format!("the workflow uses a node Po does not know yet: {kind}"))?;
+            let names = widget_names(kind).ok_or_else(|| format!("the workflow uses a node ComfyUI does not have: {kind} (its node pack is missing)"))?;
             let mut inputs = serde_json::Map::new();
             for input in node.get("inputs").and_then(Value::as_array).into_iter().flatten() {
                 let Some(link) = input.get("link").and_then(Value::as_i64) else { continue };
@@ -167,7 +250,7 @@ pub fn api_prompt(workflow: &Value, prompt: &str, negative: Option<&str>, image:
             let values = node.get("widgets_values").and_then(Value::as_array).cloned().unwrap_or_default();
             for (name, value) in names.iter().zip(values) {
                 if !name.is_empty() {
-                    inputs.insert((*name).to_owned(), value);
+                    inputs.insert(name.clone(), value);
                 }
             }
             api.insert(id, json!({"class_type": kind, "inputs": inputs}));
@@ -234,6 +317,48 @@ pub struct Spec {
     /// The image to start from (absolute path), for an image-to-video workflow.
     pub image: Option<String>,
     pub workflow: String,
+    /// The size and the length asked for; the workflow's own otherwise.
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub seconds: Option<f32>,
+}
+
+/// A video workflow's own settings: its size, its length in frames, its frame rate.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frames: Option<u32>,
+    pub fps: Option<f32>,
+}
+
+/// The latent video nodes, which carry the size and the length.
+const LATENT_VIDEO: &[&str] = &["WanImageToVideo", "EmptyHunyuanLatentVideo", "WanFirstLastFrameToVideo", "EmptyLTXVLatentVideo"];
+
+pub fn settings(workflow: &Value) -> Settings {
+    let mut out = Settings::default();
+    for (_, kind, node) in nodes(workflow) {
+        let value = |name: &str, index: usize| -> Option<f64> {
+            node.pointer(&format!("/inputs/{name}")).and_then(Value::as_f64).or_else(|| node.get("widgets_values").and_then(|w| w.get(index)).and_then(Value::as_f64))
+        };
+        if LATENT_VIDEO.contains(&kind.as_str()) {
+            out.width = value("width", 0).map(|v| v as u32);
+            out.height = value("height", 1).map(|v| v as u32);
+            out.frames = value("length", 2).map(|v| v as u32);
+        } else if kind == "CreateVideo" {
+            out.fps = value("fps", 0).map(|v| v as f32);
+        }
+    }
+    out
+}
+
+/// Frames for a length in seconds: Wan takes 4k+1 of them.
+pub fn frames_for(seconds: f32, fps: f32) -> u32 {
+    let raw = (seconds.max(0.5) * fps).round() as u32;
+    (raw / 4) * 4 + 1
 }
 
 fn say(line: impl AsRef<str>) {
@@ -459,7 +584,14 @@ async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, S
     };
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64 % 1_000_000_000_000);
     let prefix = format!("po/{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
-    let prompt = api_prompt(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed)?;
+    // What ComfyUI has, node by node: any workflow converts, whatever its nodes.
+    if let Ok(response) = client().get(format!("{}/object_info", config.base())).timeout(std::time::Duration::from_secs(60)).send().await
+        && let Ok(info) = response.json::<Value>().await
+    {
+        learn_widgets(&info);
+    }
+    let size = spec.width.zip(spec.height);
+    let prompt = api_prompt_with(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed, size, spec.seconds)?;
     say(format!("4/6 generating ({})", spec.workflow));
     let answer: Value = client()
         .post(format!("{}/prompt", config.base()))
@@ -653,7 +785,10 @@ impl po_tools::Tool for VideoTool {
                     "prompt": {"type": "string", "description": "What the video shows, in English, concrete (subject, motion, camera, light)"},
                     "negative": {"type": "string", "description": "What to avoid (optional)"},
                     "image": {"type": "string", "description": "The image to start from (a path), for a workflow from an image"},
-                    "workflow": {"type": "string", "description": "Which workflow (the default one otherwise)"}
+                    "workflow": {"type": "string", "description": "Which workflow (the default one otherwise)"},
+                    "seconds": {"type": "number", "description": "Length in seconds (the workflow's own otherwise, often 5)"},
+                    "width": {"type": "integer", "description": "Width in pixels, with height (the workflow's own otherwise)"},
+                    "height": {"type": "integer"}
                 },
                 "required": ["prompt"]
             }),
@@ -688,7 +823,16 @@ impl po_tools::Tool for VideoTool {
         if from_image && image.is_none() {
             return ToolOutcome::error(id, format!("{workflow} starts from an image: ask the user for one (they can attach it), then call again with `image`"));
         }
-        let spec = Spec { prompt: prompt.to_owned(), negative: input.get("negative").and_then(Value::as_str).map(str::to_owned), image, workflow: workflow.clone() };
+        let number = |k: &str| input.get(k).and_then(Value::as_f64);
+        let spec = Spec {
+            prompt: prompt.to_owned(),
+            negative: input.get("negative").and_then(Value::as_str).map(str::to_owned),
+            image,
+            workflow: workflow.clone(),
+            width: number("width").map(|v| v as u32),
+            height: number("height").map(|v| v as u32),
+            seconds: number("seconds").map(|v| v as f32),
+        };
         let Some(dir) = dirs::config_dir().map(|d| d.join("po").join("video")) else { return ToolOutcome::error(id, "no data folder") };
         let _ = std::fs::create_dir_all(&dir);
         let spec_path = dir.join(format!("{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S")));
@@ -745,5 +889,30 @@ mod tests {
         assert_eq!(api["8"]["inputs"]["positive"], json!(["6", 0]));
         assert!(api.get("20").is_none(), "notes are not nodes");
         assert!(api_prompt(&workflow, "x", None, None, "p", 1).unwrap_err().contains("image"));
+        assert_eq!(settings(&workflow).width, Some(640));
+        assert_eq!(settings(&workflow).frames, Some(81));
+        let longer = api_prompt_with(&workflow, "x", None, Some("i.png"), "p", 1, Some((725, 480)), Some(3.0)).unwrap();
+        assert_eq!(longer["8"]["inputs"]["width"], 720, "a multiple of 16");
+        assert_eq!(longer["8"]["inputs"]["length"], 49, "3 s at 16 fps, as 4k+1");
+        assert_eq!(frames_for(5.0, 16.0), 81);
+    }
+}
+
+#[cfg(test)]
+mod learned {
+    /// With the `/object_info` of a real ComfyUI (`PO_TEST_OBJECT_INFO`), the widgets Po learns for
+    /// the common nodes begin with the ones it knows by heart, the seed's extra slot included.
+    #[test]
+    #[ignore]
+    fn the_widgets_comfyui_gives_match_the_known_ones() {
+        let Ok(path) = std::env::var("PO_TEST_OBJECT_INFO") else { return };
+        let info: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        super::learn_widgets(&info);
+        for kind in ["KSamplerAdvanced", "CLIPTextEncode", "WanImageToVideo", "LoadImage", "VAELoader", "CreateVideo", "SaveVideo", "LoraLoaderModelOnly"] {
+            let learned = super::widget_names(kind).unwrap();
+            let known: Vec<String> = super::known_widgets(kind).unwrap().iter().map(|s| (*s).to_owned()).collect();
+            // A newer ComfyUI may add widgets after the known ones: older workflows stay valid.
+            assert_eq!(&learned[..known.len()], &known[..], "{kind}");
+        }
     }
 }

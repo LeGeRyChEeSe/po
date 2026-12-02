@@ -593,10 +593,18 @@ impl PoCore {
         image: Option<String>,
         bytes: Option<Vec<u8>>,
         name: Option<String>,
+        width: Option<u32>,
+        height: Option<u32>,
+        seconds: Option<u32>,
     ) -> Result<String, CoreError> {
         use base64::Engine;
         let data = bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b));
-        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name }, 60)
+        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds }, 60)
+    }
+
+    /// Adds a workflow to the Studio (ComfyUI JSON); the answer is its name.
+    pub fn studio_import_workflow(&self, pc: String, name: String, text: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::StudioImportWorkflow { name, text }, 30)
     }
 
     /// Po installs ComfyUI (followed with `engine_task(pc, "comfyui")`).
