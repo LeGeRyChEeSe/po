@@ -238,6 +238,7 @@ internal fun LoadingRing(load: LoadProgressRec) {
 @Composable
 internal fun CockpitModelCard(state: AppState, pc: String) {
     var choosing by remember { mutableStateOf(false) }
+    var stopping by remember { mutableStateOf(false) }
     // The models are asked once: the start button then names the default one.
     LaunchedEffect(pc) { if (state.modelChoices == null) state.loadModelChoices(pc) }
     val usage = state.usage
@@ -269,14 +270,34 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
         }
         load?.error?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
         if (!loading) {
-            Text(
-                stringResource(R.string.md_change),
-                Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)).clickable { choosing = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.md_change),
+                    Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)).clickable { choosing = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                )
+                // Stopping it, one touch away: the card's memory back (a model writing is asked first).
+                val stoppable = loaded.filter { it.unloadable }
+                if (stoppable.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.md_stop),
+                        Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .clickable { if (stoppable.any { it.busy }) stopping = true else stoppable.forEach { state.unloadLoaded(pc, it) } }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
     if (choosing) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = { choosing = false; state.loadModel(pc, it.id) }) { choosing = false }
+    if (stopping) AlertDialog(
+        onDismissRequest = { stopping = false },
+        title = { Text(stringResource(R.string.md_stop_busy_title)) },
+        text = { Text(stringResource(R.string.md_stop_busy_text)) },
+        confirmButton = { TextButton(onClick = { stopping = false; loaded.filter { it.unloadable }.forEach { state.unloadLoaded(pc, it) } }) { Text(stringResource(R.string.md_stop), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { stopping = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 

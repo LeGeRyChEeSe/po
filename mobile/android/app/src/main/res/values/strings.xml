@@ -775,4 +775,7 @@
     <string name="mt_min_p">Min-p</string>
     <string name="mt_repeat">Repetition penalty</string>
     <string name="mt_max_output">Longest answer (tokens)</string>
+    <string name="md_stop">Stop</string>
+    <string name="md_stop_busy_title">It is writing</string>
+    <string name="md_stop_busy_text">A session or Po Labs waits for its answer: stopping it now cuts it off. The conversation stays saved.</string>
 </resources>

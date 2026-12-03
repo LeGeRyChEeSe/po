@@ -776,4 +776,7 @@
     <string name="mt_min_p">Min-p</string>
     <string name="mt_repeat">Pénalité de répétition</string>
     <string name="mt_max_output">Longueur maximale d\'une réponse (tokens)</string>
+    <string name="md_stop">Arrêter</string>
+    <string name="md_stop_busy_title">Il est en train d\'écrire</string>
+    <string name="md_stop_busy_text">Une session ou Po Labs attend sa réponse : l\'arrêter maintenant la coupe. La conversation reste enregistrée.</string>
 </resources>
