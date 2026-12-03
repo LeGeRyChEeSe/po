@@ -380,6 +380,14 @@ pub struct KeyImportRec {
     pub need: Option<String>,
 }
 
+/// One check of an engine's health.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HealthCheckRec {
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
 /// An engine's version against the one Po supports, and the issue already asking for it.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SupportStatusRec {

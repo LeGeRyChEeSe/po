@@ -221,6 +221,36 @@ internal fun EnginePage(state: AppState, kind: String) {
                             if (e.usesPo) ActionPill(stringResource(R.string.eg_use_yours)) { state.engineUse(pc, kind, null) }
                         }
                     }
+                    // Its health, checked on demand: what is right, what is not, and why.
+                    if (kind in listOf("llama.cpp", "strata", "comfyui") && e.path != null) {
+                        var checks by remember(kind) { mutableStateOf<List<uniffi.po_mobile.HealthCheckRec>?>(null) }
+                        var checking by remember(kind) { mutableStateOf(false) }
+                        val bad = checks?.any { !it.ok } == true
+                        CutCard(if (checks == null) MaterialTheme.colorScheme.outlineVariant else if (bad) po.warn else po.ok) {
+                            Overline(stringResource(R.string.eg_health_title))
+                            checks?.forEach { c ->
+                                Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
+                                    Text(if (c.ok) "✓" else "✗", color = if (c.ok) po.ok else po.warn, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(c.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                        Text(c.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            if (checking) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.eg_health_checking), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                ActionPill(stringResource(if (checks == null) R.string.eg_health_check else R.string.eg_health_again)) {
+                                    checking = true
+                                    state.engineHealth(pc, kind) { checks = it ?: checks; checking = false }
+                                }
+                            }
+                        }
+                    }
                     // What the engine itself recommends to run (Strata's README).
                     if (e.suggested.isNotEmpty()) {
                         CutCard(MaterialTheme.colorScheme.outlineVariant) {

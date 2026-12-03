@@ -751,4 +751,8 @@
     <string name="rk_keychain_short">Chiffrées sur le PC, pour votre compte Windows</string>
     <string name="ri_short">Un compte (clé et/ou mot de passe) réutilisable</string>
     <string name="labs_no_holder_short">Po Labs ne tourne pas encore sur ce PC</string>
+    <string name="eg_health_title">Santé</string>
+    <string name="eg_health_check">Vérifier</string>
+    <string name="eg_health_again">Vérifier à nouveau</string>
+    <string name="eg_health_checking">Vérification sur le PC…</string>
 </resources>

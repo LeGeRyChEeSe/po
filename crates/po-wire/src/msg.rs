@@ -239,6 +239,15 @@ pub struct EngineInfo {
     pub installable: bool,
 }
 
+/// One check of an engine's health: what was looked at, whether it is right, what was found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HealthCheck {
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
 /// The Studio: what Po generates, the workflows, the models, ComfyUI's state.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -612,6 +621,8 @@ pub enum Request {
     /// Whether an engine's installed version is the one Po supports, and whether its support was
     /// already asked for on GitHub ([`Reply::SupportStatus`]).
     SupportStatus { kind: String },
+    /// An engine's health, checked now ([`Reply::EngineHealth`]).
+    EngineHealth { kind: String },
     /// Sends it: a GitHub issue on Po's repository, or a comment on the one already open.
     SupportSend {
         kind: String,
@@ -900,6 +911,7 @@ pub enum Reply {
         supported: bool,
         issue: Option<String>,
     },
+    EngineHealth { checks: Vec<HealthCheck> },
     Keys { keys: Vec<KeyInfo> },
     Identities { identities: Vec<IdentityInfo> },
     /// The key added, or what is needed: `passphrase` (it is encrypted), `wrong` (that

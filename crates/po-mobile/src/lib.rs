@@ -656,6 +656,15 @@ impl PoCore {
     }
 
     /// Whether an engine's version is supported by Po, and the issue already asking for it.
+    /// An engine's health, checked now (its program, its cards, its models, its ports, its version).
+    pub fn engine_health(&self, pc: String, kind: String) -> Result<Vec<HealthCheckRec>, CoreError> {
+        match self.call(&pc, Request::EngineHealth { kind }, 150)? {
+            Reply::EngineHealth { checks } => Ok(checks.into_iter().map(|c| HealthCheckRec { label: c.label, ok: c.ok, detail: c.detail }).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     pub fn support_status(&self, pc: String, kind: String) -> Result<SupportStatusRec, CoreError> {
         match self.call(&pc, Request::SupportStatus { kind }, 30)? {
             Reply::SupportStatus { version, checked, supported, issue } => Ok(SupportStatusRec { version, checked, supported, issue }),

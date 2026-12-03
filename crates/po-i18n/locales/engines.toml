@@ -1015,3 +1015,107 @@ en = "Profile applied to the model: {model} started again, and its start configu
 [engines.profile.not_applied]
 fr = "Le redémarrage de {model} n'a pas pu être vérifié : le profil n'est peut-être pas appliqué au modèle (voir /engines)."
 en = "The restart of {model} could not be checked: the profile may not apply to the model (see /engines)."
+
+[health.version]
+fr = "Version"
+en = "Version"
+
+[health.version_ok]
+fr = "{version}, celle que Po supporte"
+en = "{version}, the one Po supports"
+
+[health.version_other]
+fr = "{version} : pas encore testée avec Po (Po supporte {checked})"
+en = "{version}: not tested with Po yet (Po supports {checked})"
+
+[health.version_unknown]
+fr = "Version introuvable"
+en = "Version not found"
+
+[health.program]
+fr = "Programme"
+en = "Program"
+
+[health.llama_missing]
+fr = "llama-server introuvable sur ce PC : Po peut l'installer"
+en = "llama-server not found on this PC: Po can install it"
+
+[health.starts]
+fr = "Démarre"
+en = "Starts"
+
+[health.no_answer]
+fr = "{program} ne répond pas"
+en = "{program} does not answer"
+
+[health.cards]
+fr = "Cartes graphiques"
+en = "Graphics cards"
+
+[health.no_cards]
+fr = "Une version CUDA qui ne voit aucune carte : pilote NVIDIA trop ancien ou fichiers CUDA manquants"
+en = "A CUDA build that sees no card: NVIDIA driver too old or CUDA files missing"
+
+[health.cpu_build]
+fr = "Version pour le processeur (sans carte graphique)"
+en = "A build for the processor (no graphics card)"
+
+[health.strata_missing]
+fr = "Strata introuvable sur ce PC"
+en = "Strata not found on this PC"
+
+[health.strata_broken]
+fr = "{dir} : son Python ou son serveur manque, il ne peut pas démarrer"
+en = "{dir}: its Python or its server is missing, it cannot start"
+
+[health.models]
+fr = "Modèles"
+en = "Models"
+
+[health.no_configs]
+fr = "Aucune configuration de modèle"
+en = "No model configuration"
+
+[health.configs_ok]
+fr = "{count} configurations, tous leurs fichiers présents"
+en = "{count} configurations, all their files present"
+
+[health.configs_missing]
+fr = "Fichiers manquants : {list}"
+en = "Files missing: {list}"
+
+[health.ports]
+fr = "Ports"
+en = "Ports"
+
+[health.ports_taken]
+fr = "Pris par un autre programme : {ports}"
+en = "Taken by another program: {ports}"
+
+[health.comfy_missing]
+fr = "ComfyUI n'est pas réglé sur ce PC"
+en = "ComfyUI is not set up on this PC"
+
+[health.python]
+fr = "Python"
+en = "Python"
+
+[health.python_missing]
+fr = "Son Python manque : {path}"
+en = "Its Python is missing: {path}"
+
+[health.torch_cuda]
+fr = "PyTorch {torch}, {count} carte(s) CUDA"
+en = "PyTorch {torch}, {count} CUDA card(s)"
+
+[health.torch_cpu]
+fr = "PyTorch {torch} ne voit aucune carte CUDA"
+en = "PyTorch {torch} sees no CUDA card"
+
+[health.nodes]
+fr = "Nœuds ajoutés"
+en = "Added nodes"
+
+[health.nodes_none]
+fr = "Aucun (Po les ajoute quand un workflow en a besoin)"
+en = "None (Po adds them when a workflow needs them)"

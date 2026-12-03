@@ -750,4 +750,8 @@
     <string name="rk_keychain_short">Encrypted on the PC, for your Windows account</string>
     <string name="ri_short">An account (key and/or password) to reuse</string>
     <string name="labs_no_holder_short">Po Labs is not running on this PC yet</string>
+    <string name="eg_health_title">Health</string>
+    <string name="eg_health_check">Check</string>
+    <string name="eg_health_again">Check again</string>
+    <string name="eg_health_checking">Checking on the PC…</string>
 </resources>

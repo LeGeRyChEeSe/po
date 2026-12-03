@@ -309,6 +309,14 @@ class AppState(private val app: PoApp) : Listener {
 
     /** What a support request for an engine's version would send. */
     /** Whether an engine's version is supported by Po, and the issue already asking for it. */
+    /** An engine's health, checked on the PC now (can take a minute: ComfyUI loads PyTorch). */
+    fun engineHealth(pc: String, kind: String, done: (List<uniffi.po_mobile.HealthCheckRec>?) -> Unit) {
+        app.io.execute {
+            val checks = runCatching { app.core.engineHealth(pc, kind) }
+            ui { done(checks.getOrNull()); checks.exceptionOrNull()?.let { toast = it.message } }
+        }
+    }
+
     fun supportStatus(pc: String, kind: String, done: (uniffi.po_mobile.SupportStatusRec?) -> Unit) {
         app.io.execute {
             val s = runCatching { app.core.supportStatus(pc, kind) }.getOrNull()

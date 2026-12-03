@@ -21,6 +21,7 @@ mod studio_models;
 mod sound;
 mod subgraph;
 mod model_signature;
+mod engines_health;
 mod support;
 mod manage;
 mod video;

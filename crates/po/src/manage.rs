@@ -273,7 +273,7 @@ fn save(config: &crate::video::VideoConfig) -> Result<(), String> {
 
 pub struct EnginesTool;
 
-const ENGINE_READS: &[&str] = &["list", "task", "model_offers", "model_task", "support_draft"];
+const ENGINE_READS: &[&str] = &["list", "task", "model_offers", "model_task", "support_draft", "health"];
 
 #[async_trait::async_trait]
 impl po_tools::Tool for EnginesTool {
@@ -304,7 +304,7 @@ impl po_tools::Tool for EnginesTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "install", "use", "remove", "task", "model_offers", "model_download", "model_task", "support_draft", "support_send"]},
+                    "action": {"type": "string", "enum": ["list", "health", "install", "use", "remove", "task", "model_offers", "model_download", "model_task", "support_draft", "support_send"]},
                     "latest": {"type": "boolean"},
                     "version": {"type": "string", "description": "A version's folder, as `list` gives it"},
                     "id": {"type": "string", "description": "A model's id, from `model_offers`"},
@@ -348,6 +348,12 @@ impl po_tools::Tool for EnginesTool {
                 Some(model) => installs::start_download(model.to_owned(), text(&input, "quant").map(str::to_owned)).map(|()| "the download has started: follow it with `model_task`".into()),
             },
             "model_task" => Ok(installs::model_task().map(|t| pretty(&t)).unwrap_or_else(|| "no model download running".into())),
+            "health" => match text(&input, "engine") {
+                None => Err("which engine? (`engine`: llama.cpp, strata or comfyui)".into()),
+                Some(kind) => crate::engines_health::of(kind).await.map(|checks| {
+                    checks.iter().map(|c| format!("{} {}: {}", if c.ok { "ok" } else { "PROBLEM" }, c.label, c.detail)).collect::<Vec<_>>().join("\n")
+                }),
+            },
             "support_draft" => match text(&input, "engine") {
                 None => Err("which engine? (`engine`)".into()),
                 Some(engine) => match crate::support::facts(engine).await {
