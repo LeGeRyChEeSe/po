@@ -69,15 +69,15 @@ internal fun PcImage(state: AppState, pc: String, path: String, modifier: Modifi
 }
 
 /**
- * A project's background behind its session: the top of the screen, fading into the theme so the
- * conversation reads as always; a faint wash of it lower down ties the screen together.
+ * A project's background behind its session: the whole screen, cropped to fill it (never
+ * stretched), under a veil of the theme so the conversation reads as always.
  */
 @Composable
-internal fun SessionBackdrop(state: AppState, pc: String, path: String, height: Dp = 300.dp) {
+internal fun SessionBackdrop(state: AppState, pc: String, path: String) {
     val ground = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxWidth().height(height)) {
-        PcImage(state, pc, path, Modifier.fillMaxSize(), alpha = 0.42f)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to ground.copy(alpha = 0.15f), 0.55f to ground.copy(alpha = 0.6f), 1f to ground)))
+    Box(Modifier.fillMaxSize()) {
+        PcImage(state, pc, path, Modifier.fillMaxSize(), alpha = 0.5f)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to ground.copy(alpha = 0.35f), 0.5f to ground.copy(alpha = 0.55f), 1f to ground.copy(alpha = 0.75f))))
     }
 }
 
