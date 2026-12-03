@@ -197,7 +197,7 @@ private fun KeychainSheet(state: AppState, pc: String, keys: List<KeyRec>, onClo
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.rk_keychain), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.rk_keychain_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Hint(stringResource(R.string.rk_keychain_short), stringResource(R.string.rk_keychain_hint))
             keys.forEach { k ->
                 CutCard(MaterialTheme.colorScheme.outlineVariant) {
                     Text((if (k.encrypted) "🔒 " else "") + k.label, fontWeight = FontWeight.SemiBold)

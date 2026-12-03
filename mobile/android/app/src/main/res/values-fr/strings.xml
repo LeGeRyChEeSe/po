@@ -746,4 +746,9 @@
     <string name="mv_speed">Vitesse</string>
     <string name="mv_kept">Enregistré dans %1$s</string>
     <string name="mv_not_kept">Impossible de l\'enregistrer sur le téléphone</string>
+    <string name="st_workflows_short">Fichiers ComfyUI du dossier du PC, relus à chaque usage</string>
+    <string name="st_models_short">Téléchargements vérifiés, repris s\'ils sont coupés</string>
+    <string name="rk_keychain_short">Chiffrées sur le PC, pour votre compte Windows</string>
+    <string name="ri_short">Un compte (clé et/ou mot de passe) réutilisable</string>
+    <string name="labs_no_holder_short">Po Labs ne tourne pas encore sur ce PC</string>
 </resources>

@@ -249,7 +249,7 @@ private fun LabsStateCard(state: AppState, labs: LabsRec, overview: uniffi.po_mo
             }
         }
         if (overview != null && overview.holder == null && overview.enabled) {
-            Text(stringResource(R.string.labs_no_holder), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Hint(stringResource(R.string.labs_no_holder_short), stringResource(R.string.labs_no_holder))
         }
     }
 }

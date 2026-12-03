@@ -388,7 +388,7 @@ private fun WorkflowsTab(state: AppState, pc: String, studio: StudioRec) {
                 }
             }
         }
-        item { Text(stringResource(R.string.st_workflows_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp)) }
+        item { Hint(stringResource(R.string.st_workflows_short), stringResource(R.string.st_workflows_hint), Modifier.padding(vertical = 12.dp)) }
     }
 }
 
@@ -455,7 +455,7 @@ private fun MissingModelsSheet(state: AppState, pc: String, workflow: String, on
                         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                         t.error?.let { Text(it, fontSize = 12.sp, color = if (t.stage == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else if (found.isNotEmpty()) {
-                        Text(stringResource(R.string.st_models_note), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Hint(stringResource(R.string.st_models_short), stringResource(R.string.st_models_note))
                         Box(
                             Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primary)
                                 .clickable { state.studioFetchModels(pc, workflow, null, null) { started = true } },

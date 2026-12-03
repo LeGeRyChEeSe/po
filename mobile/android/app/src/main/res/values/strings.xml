@@ -745,4 +745,9 @@
     <string name="mv_speed">Speed</string>
     <string name="mv_kept">Saved in %1$s</string>
     <string name="mv_not_kept">Could not save it on the phone</string>
+    <string name="st_workflows_short">ComfyUI files in the PC\'s folder, read again at each use</string>
+    <string name="st_models_short">Downloads checked, resumed if cut</string>
+    <string name="rk_keychain_short">Encrypted on the PC, for your Windows account</string>
+    <string name="ri_short">An account (key and/or password) to reuse</string>
+    <string name="labs_no_holder_short">Po Labs is not running on this PC yet</string>
 </resources>

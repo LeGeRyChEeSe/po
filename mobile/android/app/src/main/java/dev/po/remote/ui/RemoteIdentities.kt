@@ -101,7 +101,7 @@ private fun IdentityEditor(state: AppState, pc: String, old: IdentityRec?, onClo
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(if (old == null) R.string.ri_new_title else R.string.ri_edit_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.ri_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Hint(stringResource(R.string.ri_short), stringResource(R.string.ri_hint))
             OutlinedTextField(label, { label = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ri_name)) }, placeholder = { Text(stringResource(R.string.ri_name_hint)) })
             OutlinedTextField(user, { user = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pj_share_user)) })
             KeyChooser(state, pc, key, noneLabel = stringResource(R.string.ri_no_key)) { key = it }
