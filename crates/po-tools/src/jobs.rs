@@ -139,7 +139,9 @@ pub fn start(command: &str, cwd: &Path, label: &str, session: Option<String>) ->
     let posix = shell.args == ["-c"];
     let script = if posix {
         let code = code_path(&dir, &id).to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
-        format!("{command}\nprintf '%s' \"$?\" > '{code}'")
+        // The shell ends with the command's code, not the `printf`'s (always 0): a failed
+        // generation used to be told as done.
+        format!("{command}\npo_code=$?\nprintf '%s' \"$po_code\" > '{code}'\nexit $po_code")
     } else {
         command.to_owned()
     };
@@ -215,7 +217,9 @@ pub fn start(command: &str, cwd: &Path, label: &str, session: Option<String>) ->
             && let Some(mut seen) = load(&dir, &id)
             && seen.ended.is_none()
         {
-            seen.exit = status.code();
+            // What the command itself ended with, when its shell wrote it.
+            let written = std::fs::read_to_string(code_path(&dir, &id)).ok().and_then(|c| c.trim().parse::<i32>().ok());
+            seen.exit = written.or(status.code());
             seen.ended = Some(now());
             let _ = save(&dir, &seen);
         }
@@ -583,6 +587,16 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         false
+    }
+
+    /// A job that fails is known as failed, with its own code (not its shell's last `printf`).
+    #[test]
+    fn a_failing_job_keeps_its_code() {
+        let (_guard, dir) = scratch();
+        let job = start("echo about to fail
+false", dir.path(), "", None).unwrap();
+        assert!(wait_for(|| matches!(state(&get(&job.id).unwrap()), State::Ended(Some(_)))), "it ends");
+        assert_eq!(state(&get(&job.id).unwrap()), State::Ended(Some(1)));
     }
 
     /// A job runs on its own, writes its log, and its end and code are known.

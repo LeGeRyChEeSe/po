@@ -898,6 +898,12 @@ pub async fn run(
     // A profile that names a model's settings ("<model>-<profil>") applies from the first turn:
     // the defaults above were set before the profile was known.
     crate::engines_ops::apply_session_defaults(&mut agent, &po_local::prefs::LocalPrefs::load());
+    // A new session starts in the mode the user chose for every session (`/bypass default`).
+    if matches!(resume, Resume::No)
+        && let Some(mode) = po_i18n::prefs::get_str("work_mode").as_deref().and_then(po_agent::work_mode::WorkMode::parse)
+    {
+        agent.work_mode().set(mode);
+    }
     // `--work <mode>` (or PO_WORK_MODE): the work mode chosen at launch wins over the session's.
     if let Some(mode) = std::env::var("PO_WORK_MODE").ok().as_deref().and_then(po_agent::work_mode::WorkMode::parse) {
         agent.work_mode().set(mode);

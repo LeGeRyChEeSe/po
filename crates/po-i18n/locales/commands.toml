@@ -198,6 +198,10 @@ en = "Goals ({met}/{total} met)"
 fr = "mode {mode}"
 en = "mode {mode}"
 
+[cmd.workmode.default]
+fr = "les nouvelles sessions démarreront aussi en mode {mode}"
+en = "new sessions will start in mode {mode} too"
+
 [cmd.thinking.shown]
 fr = "raisonnement affiché au fil de l'eau"
 en = "reasoning shown as it streams"

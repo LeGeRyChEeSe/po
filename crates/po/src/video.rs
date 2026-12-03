@@ -192,6 +192,53 @@ fn remember_nodes(config: &VideoConfig, mut nodes: Vec<String>) {
     }
 }
 
+/// What ComfyUI said of the nodes whose name holds `name` (at its last start): each one's inputs,
+/// their types and the values a choice accepts - what a workflow must give them.
+pub fn node_info(name: &str) -> Result<Value, String> {
+    let path = known_nodes_path().map(|p| p.with_file_name("comfy-object-info.json")).ok_or("no data folder")?;
+    let text = std::fs::read_to_string(&path).map_err(|_| "ComfyUI has not run with Po yet: a first generation tells its nodes".to_owned())?;
+    let info: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let classes = info.as_object().ok_or("unreadable")?;
+    let wanted = name.to_lowercase();
+    let mut found: Vec<(&String, &Value)> = classes.iter().filter(|(c, _)| c.to_lowercase() == wanted).collect();
+    if found.is_empty() {
+        found = classes.iter().filter(|(c, _)| c.to_lowercase().contains(&wanted)).take(8).collect();
+    }
+    if found.is_empty() {
+        return Err(format!("no node of ComfyUI's has {name} in its name"));
+    }
+    let shown: Vec<Value> = found
+        .into_iter()
+        .map(|(class, node)| {
+            let mut inputs = serde_json::Map::new();
+            for part in ["required", "optional"] {
+                for (input, spec) in node.pointer(&format!("/input/{part}")).and_then(Value::as_object).into_iter().flatten() {
+                    let kind = spec.get(0);
+                    let choices: Vec<Value> = kind.and_then(Value::as_array).or_else(|| spec.get(1).and_then(|o| o.get("options")).and_then(Value::as_array)).cloned().unwrap_or_default();
+                    let mut said = json!({"part": part});
+                    match kind {
+                        Some(Value::String(t)) => said["type"] = json!(t),
+                        Some(Value::Array(_)) => said["type"] = json!("COMBO"),
+                        _ => {}
+                    }
+                    if !choices.is_empty() {
+                        said["values"] = json!(choices.iter().take(40).collect::<Vec<_>>());
+                        if choices.len() > 40 {
+                            said["more_values"] = json!(choices.len() - 40);
+                        }
+                    }
+                    if let Some(default) = spec.get(1).and_then(|o| o.get("default")) {
+                        said["default"] = default.clone();
+                    }
+                    inputs.insert(input.clone(), said);
+                }
+            }
+            json!({"node": class, "inputs": inputs, "outputs": node.get("output"), "category": node.get("category")})
+        })
+        .collect();
+    Ok(json!(shown))
+}
+
 /// The nodes of `workflow` ComfyUI does not have (by what it had at its last start), each with
 /// the names it has that come closest - what a mistyped or invented name was meant to be. Nodes
 /// Po adds itself (their pack is known) are not counted. Empty when unknown.
@@ -904,6 +951,9 @@ async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, S
         learn_widgets(&info);
         if let Some(classes) = info.as_object() {
             remember_nodes(config, classes.keys().cloned().collect());
+        }
+        if let Some(path) = known_nodes_path().map(|p| p.with_file_name("comfy-object-info.json")) {
+            let _ = std::fs::write(path, info.to_string());
         }
     }
     let unknown = unknown_nodes(config, &workflow);

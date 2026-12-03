@@ -403,3 +403,13 @@ mod images {
         assert_eq!(super::browse_with(Some(&root), false).unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod studio_folder {
+    #[test]
+    #[ignore]
+    fn the_studio_folder_is_not_technical() {
+        let dir = crate::video::load_config().unwrap().workflows_dir;
+        eprintln!("{dir} technical: {}", super::technical(&dir));
+    }
+}

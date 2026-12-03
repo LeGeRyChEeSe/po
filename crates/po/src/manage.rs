@@ -29,7 +29,7 @@ fn answer(id: &str, done: Result<String, String>) -> ToolOutcome {
 
 pub struct StudioTool;
 
-const STUDIO_READS: &[&str] = &["status", "workflows", "models", "gallery", "task", "missing_models"];
+const STUDIO_READS: &[&str] = &["status", "workflows", "models", "gallery", "task", "missing_models", "node_info"];
 
 #[async_trait::async_trait]
 impl po_tools::Tool for StudioTool {
@@ -50,6 +50,8 @@ impl po_tools::Tool for StudioTool {
              `add_workflow` (`name`, and `json` or `path`: a ComfyUI workflow, interface or API format; `draft`: true to \
              save it as `drafts/<name>`, tried with `generate` before it is offered - always for a workflow you make); \
              `keep_draft` (`name`: a draft that works joins the Studio); \
+             `node_info` (`name` of a ComfyUI node, or part of it: its inputs, their types and the values a choice \
+             accepts, as ComfyUI says - before writing a node, rather than guessing a name or a value); \
              `remove_workflow` (`name`; kept in the workflows folder's `.removed`); \
              `default_workflow` (`name`); \
              `models` (the model files ComfyUI reads, by kind); \
@@ -68,7 +70,7 @@ impl po_tools::Tool for StudioTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "keep_draft", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "add_sound", "task"]},
+                    "action": {"type": "string", "enum": ["status", "workflows", "node_info", "add_workflow", "keep_draft", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "add_sound", "task"]},
                     "sound": {"type": "string", "description": "add_sound: what is heard"},
                     "file": {"type": "string", "description": "fetch_models: one model file the workflow names"},
                     "url": {"type": "string", "description": "fetch_models: where to take that file from"},
@@ -164,6 +166,10 @@ impl po_tools::Tool for StudioTool {
                     (_, None) => Err("give it a `name`".into()),
                 }
             }
+            "node_info" => match text(&input, "name") {
+                None => Err("which node? (`name`)".into()),
+                Some(name) => crate::video::node_info(name).map(|v| pretty(&v)),
+            },
             "keep_draft" => match text(&input, "name") {
                 None => Err("which draft? (`name`)".into()),
                 Some(name) => crate::studio::keep_draft(name).map(|n| format!("workflow {n} is now in the Studio")),

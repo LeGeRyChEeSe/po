@@ -295,6 +295,11 @@ pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>)
             let mode = po_agent::work_mode::WorkMode::parse(&command[1..]).unwrap_or(po_agent::work_mode::WorkMode::Build);
             mode_handle.set(mode);
             reply.accent(t!("cmd.workmode.set", mode = mode.label()));
+            // `default`: every new session starts in it too.
+            if matches!(argument, Some("default" | "défaut" | "defaut" | "toujours" | "always")) {
+                let _ = po_i18n::prefs::set_str("work_mode", mode.label());
+                reply.dim(t!("cmd.workmode.default", mode = mode.label()));
+            }
         }
         _ => return None,
     }
