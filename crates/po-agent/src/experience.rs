@@ -71,8 +71,16 @@ fn load() -> Book {
     path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+/// A model's name the same way whoever names it: a llama.cpp server is known by its file's path,
+/// the catalog by its file's name - both are its file's name, without folder or extension.
+fn model_key(model: &str) -> String {
+    let name = model.rsplit(['/', '\\']).next().unwrap_or(model);
+    let name = name.strip_suffix(".gguf").or_else(|| name.strip_suffix(".GGUF")).unwrap_or(name);
+    name.to_lowercase()
+}
+
 fn key(model: &str, machine: &str) -> String {
-    format!("{model}|{machine}")
+    format!("{}|{machine}", model_key(model))
 }
 
 /// Records one answer of `model` on this machine.
@@ -146,5 +154,8 @@ mod tests {
         assert_eq!(m.longest_prompt, 6000);
         super::set_machine("another PC");
         assert!(super::of("m").is_none());
+        super::set_machine("4070S+3070Ti/64G");
+        super::record(r"D:\Models\Qwen3.5-2B-Q4_K_M.gguf", 300, 92.0, 0, 0.0, 0.2);
+        assert_eq!(super::of("Qwen3.5-2B-Q4_K_M").map(|m| m.answers), Some(1), "the path and the name are one model");
     }
 }
