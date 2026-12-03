@@ -649,12 +649,7 @@ fun PcPage(state: AppState) {
             LoadedModels(state, pcId, usage?.models.orEmpty(), sessionModel = activeModelName)
 
             // 2. GPUs Category
-            Text(
-                stringResource(R.string.hardware_category_gpu),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = PoColors.Moss
-            )
+            Overline(stringResource(R.string.hardware_category_gpu))
 
             if (usage == null) {
                 Row(
@@ -742,12 +737,7 @@ fun PcPage(state: AppState) {
 
             // 3. Host System Category (CPU & RAM)
             if (usage != null) {
-                Text(
-                    stringResource(R.string.hardware_category_system),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Overline(stringResource(R.string.hardware_category_system))
                 Surface(
                     shape = CardShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -787,12 +777,7 @@ fun PcPage(state: AppState) {
 
             // 4. Disks Category
             if (usage != null && usage.disks.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.hardware_category_disks),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Overline(stringResource(R.string.hardware_category_disks))
                 usage.disks.forEach { disk ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),

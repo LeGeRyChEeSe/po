@@ -160,7 +160,7 @@ private fun LiveBar(color: Color) {
  * arc how busy (load), the centre dot its temperature; no numbers - they come on touch.
  */
 @Composable
-internal fun Gauge(label: String, full: Float, load: Float?, tempC: Int?, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+internal fun Gauge(label: String, full: Float, load: Float?, tempC: Int?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     val ok = LocalPo.current.ok
     val warn = LocalPo.current.warn
@@ -177,7 +177,7 @@ internal fun Gauge(label: String, full: Float, load: Float?, tempC: Int?, modifi
         tempC >= 72 -> warn
         else -> ok
     }
-    Column(modifier.clip(CircleShape).clickable(onClick = onClick).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.clip(CircleShape).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.size(52.dp)) {
             val outer = 5.dp.toPx()
             val inner = 3.dp.toPx()

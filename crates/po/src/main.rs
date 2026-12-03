@@ -20,6 +20,7 @@ mod studio;
 mod studio_models;
 mod sound;
 mod subgraph;
+mod model_signature;
 mod support;
 mod manage;
 mod video;

@@ -204,7 +204,24 @@ fn output_kind(workflow: &serde_json::Value) -> &'static str {
 }
 
 pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflowInfo> {
-    let groups = models(config);
+    // Every model file ComfyUI reads, by its kind and name: where each is.
+    let mut files: Vec<(String, String, PathBuf)> = Vec::new();
+    for (kind, dir) in model_roots(config) {
+        let mut stack = vec![(dir, 0)];
+        while let Some((folder, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    if depth < 3 {
+                        stack.push((path, depth + 1));
+                    }
+                } else {
+                    files.push((kind.clone(), e.file_name().to_string_lossy().into_owned(), path));
+                }
+            }
+        }
+    }
     let Ok(entries) = std::fs::read_dir(&config.workflows_dir) else { return Vec::new() };
     let mut out: Vec<StudioWorkflowInfo> = entries
         .flatten()
@@ -219,15 +236,21 @@ pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflow
                 .into_iter()
                 .map(|n| {
                     let gguf = n.file.to_lowercase().ends_with(".gguf");
+                    let lora = n.kind == "loras";
                     let alias = |k: &str| k == n.kind || (n.kind == "diffusion_models" && k == "unet") || (n.kind == "text_encoders" && k == "clip");
-                    let mut choices: Vec<String> = groups
-                        .iter()
-                        .filter(|g| alias(&g.kind))
-                        .flat_map(|g| g.files.iter().cloned())
-                        .filter(|f| f.to_lowercase().ends_with(".gguf") == gguf)
-                        .collect();
-                    choices.sort();
-                    choices.dedup();
+                    let bare = n.file.rsplit(['/', '\\']).next().unwrap_or(&n.file).to_owned();
+                    // Only the files of the same architecture, read from their headers: the one the
+                    // workflow names first.
+                    let own = files.iter().find(|(k, name, _)| alias(k) && name.eq_ignore_ascii_case(&bare)).and_then(|(_, _, p)| crate::model_signature::signature(p, lora));
+                    let mut choices: Vec<String> = Vec::new();
+                    if let Some(own) = own {
+                        choices.push(bare.clone());
+                        for (k, name, path) in &files {
+                            if alias(k) && name.to_lowercase().ends_with(".gguf") == gguf && !choices.contains(name) && crate::model_signature::signature(path, lora) == Some(own) {
+                                choices.push(name.clone());
+                            }
+                        }
+                    }
                     po_wire::StudioSlotInfo { file: n.file, kind: n.kind.into(), choices }
                 })
                 .collect();
