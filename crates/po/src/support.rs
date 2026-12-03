@@ -100,6 +100,41 @@ pub fn draft(facts: &EngineFacts, system: &str, extra: &str) -> Draft {
     Draft { title, body, repo: config.upstream }
 }
 
+/// Where an engine's installed version stands with Po.
+pub struct Status {
+    pub version: Option<String>,
+    pub checked: Option<String>,
+    pub supported: bool,
+    /// The issue already asking for this version (open or closed), when there is one.
+    pub issue: Option<String>,
+}
+
+/// Whether the installed version is the one Po supports, and whether its support was already
+/// asked for (an issue of that title on Po's repository, read without an account).
+pub async fn status(kind: &str) -> Result<Status, String> {
+    let facts = facts(kind).await?;
+    let key = match kind.to_ascii_lowercase().as_str() {
+        "strata" => "strata",
+        "comfyui" => "comfyui",
+        _ => "llama-cpp",
+    };
+    let certified = crate::engines_survey::certified_release(key);
+    let supported = certified.as_ref().is_some_and(|c| facts.version == c.matches || facts.version.contains(&c.matches) || facts.version == c.release.trim_start_matches('v'));
+    let mut status = Status { version: Some(facts.version.clone()).filter(|v| v != "unknown"), checked: certified.map(|c| c.release), supported, issue: None };
+    if !supported && status.version.is_some() {
+        let config = crate::github::Config::from_env();
+        let title = draft(&facts, "", "").title;
+        let url = format!("{}/repos/{}/issues?state=all&per_page=100", config.api, config.upstream);
+        if let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).user_agent("po").build()
+            && let Ok(response) = client.get(url).send().await
+            && let Ok(issues) = response.json::<serde_json::Value>().await
+        {
+            status.issue = issues.as_array().into_iter().flatten().find(|i| i["title"].as_str() == Some(title.as_str())).and_then(|i| i["html_url"].as_str().map(str::to_owned));
+        }
+    }
+    Ok(status)
+}
+
 /// How sending ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sent {
@@ -171,5 +206,19 @@ mod tests {
         let user = std::env::var("USERNAME").unwrap_or_default();
         assert!(!home.is_empty() && !draft.body.contains(&home), "no path of the user's");
         assert!(user.is_empty() || !draft.body.to_lowercase().contains(&user.to_lowercase()), "no name of the user's");
+    }
+}
+
+#[cfg(test)]
+mod real {
+    /// On this PC (network): the engines and where each stands with Po.
+    #[tokio::test]
+    #[ignore]
+    async fn every_engine_and_its_support() {
+        let (engines, _) = crate::engines_survey::survey().await;
+        for e in engines.iter().filter(|e| e.recommended) {
+            let s = super::status(&e.kind).await;
+            eprintln!("  {} {:?} certified {:?} latest {:?} installs {} -> {:?}", e.name, e.version, e.certified, e.latest, e.installs.len(), s.map(|s| (s.version, s.checked, s.supported, s.issue)));
+        }
     }
 }

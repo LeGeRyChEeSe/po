@@ -1209,7 +1209,19 @@ impl Backend for Service {
                     Err(message) => Reply::Error { message },
                 }
             }
+            // ComfyUI: the release checked with Po, or the latest stable one.
+            Request::EngineInstall { kind, latest } if kind == "comfyui" => {
+                let release = if latest { None } else { crate::engines_survey::certified_release("comfyui").map(|c| c.release) };
+                match crate::engine_installs::start_comfy_release(release) {
+                    Ok(()) => Reply::Done { text: String::new() },
+                    Err(message) => Reply::Error { message },
+                }
+            }
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
+            Request::SupportStatus { kind } => match crate::support::status(&kind).await {
+                Ok(s) => Reply::SupportStatus { version: s.version, checked: s.checked, supported: s.supported, issue: s.issue },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineTask { kind } if kind == "model" => Reply::EngineTask { task: crate::engine_installs::model_task() },
             Request::EngineTask { kind } if kind == "studio-models" => Reply::EngineTask { task: crate::studio_models::task() },
             Request::StudioSources { workflow } => match crate::video::load_config() {
@@ -1289,6 +1301,17 @@ impl Backend for Service {
             Request::ModelOffers => Reply::ModelOffers { offers: tokio::task::spawn_blocking(crate::engine_installs::offers).await.unwrap_or_default() },
             Request::ModelDownload { id, quant } => match crate::engine_installs::start_download(id, quant) {
                 Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::EngineUse { kind, folder } if kind == "comfyui" => {
+                let paths = folder.and_then(|f| po_local::install::use_version(po_local::install::COMFY, &f).ok()).and_then(|()| po_local::install::active_comfy());
+                match crate::video::use_comfy(paths) {
+                    Ok(()) => Reply::Done { text: String::new() },
+                    Err(message) => Reply::Error { message },
+                }
+            }
+            Request::EngineRemove { kind, folder } if kind == "comfyui" => match po_local::install::remove(po_local::install::COMFY, &folder) {
+                Ok(()) => Reply::Done { text: t!("installs.removed", folder = folder).to_owned() },
                 Err(message) => Reply::Error { message },
             },
             Request::EngineUse { folder, .. } => match crate::engine_installs::use_from_phone(folder.as_deref()) {

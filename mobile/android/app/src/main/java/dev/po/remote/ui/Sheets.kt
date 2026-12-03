@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -533,8 +535,9 @@ fun AttachSheet(onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit,
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+fun PcPage(state: AppState) {
+    val pcId = state.hardwarePc
+    val onClose = { }
     LaunchedEffect(pcId) {
         state.refreshUsage(pcId)
         while (true) {
@@ -545,34 +548,20 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
     val status = state.status
     val usage = state.usage
 
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
+    androidx.activity.compose.BackHandler { state.back() }
+    Ground { Box(Modifier.fillMaxSize()) { DotSky()
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        PageTop(stringResource(R.string.hardware_title), onBack = { state.back() })
         Column(
             Modifier
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(PoIcons.Hardware, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    stringResource(R.string.hardware_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, stringResource(R.string.close))
-                }
-            }
-
             // The engines of the PC, first: what runs the models.
-            EnginesBlock(state, pcId ?: state.pcs.firstOrNull { it.reachable }?.id)
+            EngineSummaries(state, pcId ?: state.pcs.firstOrNull { it.reachable }?.id)
 
             // 1. Active Model & Unload Button
             val activeModelName = status?.pinned ?: status?.model?.ifBlank { null }
@@ -889,6 +878,7 @@ fun HardwareSheet(state: AppState, pcId: String?, onClose: () -> Unit) {
             }
         }
     }
+    } }
 }
 
 /**

@@ -652,6 +652,14 @@ impl PoCore {
         }
     }
 
+    /// Whether an engine's version is supported by Po, and the issue already asking for it.
+    pub fn support_status(&self, pc: String, kind: String) -> Result<SupportStatusRec, CoreError> {
+        match self.call(&pc, Request::SupportStatus { kind }, 30)? {
+            Reply::SupportStatus { version, checked, supported, issue } => Ok(SupportStatusRec { version, checked, supported, issue }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// Sends it from the PC (Po's GitHub connection).
     pub fn support_send(&self, pc: String, kind: String, extra: String) -> Result<SupportSentRec, CoreError> {
         match self.call(&pc, Request::SupportSend { kind, extra }, 60)? {

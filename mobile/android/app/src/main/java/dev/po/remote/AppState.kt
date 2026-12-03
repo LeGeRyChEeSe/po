@@ -57,6 +57,8 @@ sealed class Screen {
     data object Settings : Screen()
     data object Studio : Screen()
     data object Labs : Screen()
+    data object Pc : Screen()
+    data class Engine(val kind: String) : Screen()
 }
 
 /** A file sent to the PC, waiting in the input to go with the next message. */
@@ -161,7 +163,7 @@ class AppState(private val app: PoApp) : Listener {
         val targetPc = pc ?: open?.first ?: pcs.firstOrNull { it.reachable }?.id ?: pcs.firstOrNull()?.id
         hardwarePc = targetPc
         refreshUsage(targetPc)
-        hardwareSheetOpen = true
+        go(Screen.Pc)
     }
 
     /** Back to the cockpit, from anywhere: the name of the app does it. */
@@ -285,6 +287,14 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** What a support request for an engine's version would send. */
+    /** Whether an engine's version is supported by Po, and the issue already asking for it. */
+    fun supportStatus(pc: String, kind: String, done: (uniffi.po_mobile.SupportStatusRec?) -> Unit) {
+        app.io.execute {
+            val s = runCatching { app.core.supportStatus(pc, kind) }.getOrNull()
+            ui { done(s) }
+        }
+    }
+
     fun supportDraft(pc: String, kind: String, done: (uniffi.po_mobile.SupportDraftRec?) -> Unit) {
         work(null, { app.core.supportDraft(pc, kind, "") }, failed = { done(null) }, done = done)
     }

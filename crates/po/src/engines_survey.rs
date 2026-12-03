@@ -106,9 +106,33 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             engines.push(EngineInfo { kind: kind_of(name).into(), name: name.into(), ports, loaded: live, ..Default::default() });
         }
     }
+    // ComfyUI, which the Studio drives: the one set up (Po's or the user's) and Po's versions.
+    let comfy_installs = po_local::install::installs(po_local::install::COMFY);
+    let config = crate::video::load_config();
+    if config.is_some() || !comfy_installs.is_empty() || cfg!(windows) {
+        let dir = config.as_ref().map(|c| c.comfy_dir.clone()).filter(|d| !d.is_empty());
+        engines.push(EngineInfo {
+            kind: "comfyui".into(),
+            name: "ComfyUI".into(),
+            version: dir.as_deref().and_then(crate::video::comfy_version),
+            uses_po: dir.as_deref().is_some_and(|d| Path::new(d).starts_with(po_local::install::root())),
+            path: dir,
+            recommended: true,
+            installable: cfg!(windows),
+            installs: comfy_installs
+                .into_iter()
+                .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
+                .collect(),
+            ..Default::default()
+        });
+    }
     // What Po recommends: the release checked, and whether the one installed is it.
     for engine in engines.iter_mut().filter(|e| e.recommended) {
-        let key = if engine.kind == "strata" { "strata" } else { "llama-cpp" };
+        let key = match engine.kind.as_str() {
+            "strata" => "strata",
+            "comfyui" => "comfyui",
+            _ => "llama-cpp",
+        };
         if let Some(c) = certified_release(key) {
             engine.certified_ok = engine.version.as_deref().is_some_and(|v| v == c.matches || v.contains(&c.matches));
             engine.certified = Some(c.release);
@@ -169,8 +193,8 @@ async fn latest_releases() -> std::collections::HashMap<String, String> {
             Some((key.to_owned(), if key == "strata" { tag.trim_start_matches('v').to_owned() } else { tag }))
         }
     };
-    let (strata, llama) = tokio::join!(ask("strata"), ask("llama-cpp"));
-    let latest: HashMap<String, String> = strata.into_iter().chain(llama).collect();
+    let (strata, llama, comfy) = tokio::join!(ask("strata"), ask("llama-cpp"), ask("comfyui"));
+    let latest: HashMap<String, String> = strata.into_iter().chain(llama).chain(comfy).collect();
     if latest.is_empty() {
         return cached.map(|c| c.1).unwrap_or_default();
     }

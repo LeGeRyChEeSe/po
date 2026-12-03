@@ -24,3 +24,11 @@ repo = "ggml-org/llama.cpp"
 [llama-cpp.sha256]
 "llama-b12774-bin-win-cuda-13.5-x64.zip" = "28ebbb62c43039b54e3e0b6da9c2cf869c5747ddb5731070684a2c5ec106638f"
 "cudart-llama-bin-win-cuda-13.5-x64.zip" = "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+
+[comfyui]
+name = "ComfyUI"
+# The portable build Po installs and drives (Studio): checked on 2026-12-02 and 2026-12-03 (Wan 2.2
+# 14B and 5B videos, MMAudio sound, Qwen-Image images, subgraph templates).
+release = "v0.47.0"
+match = "0.47.0"
+repo = "Comfy-Org/ComfyUI"

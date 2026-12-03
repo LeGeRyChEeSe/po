@@ -364,6 +364,11 @@ pub fn comfy_task() -> Option<po_wire::EngineTaskInfo> {
 
 /// Installs ComfyUI in the background of the service; the Studio uses it once installed.
 pub fn start_comfy_install() -> Result<(), String> {
+    start_comfy_release(None)
+}
+
+/// Installs ComfyUI's `release` (its tag), or the latest stable one.
+pub fn start_comfy_release(release: Option<String>) -> Result<(), String> {
     {
         let mut task = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner());
         if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
@@ -374,7 +379,7 @@ pub fn start_comfy_install() -> Result<(), String> {
     tokio::spawn(async move {
         let outcome = async {
             let variant = install::comfy_variant(install::nvidia_driver());
-            let plan = install::plan_comfy(None, variant).await?;
+            let plan = install::plan_comfy(release.as_deref(), variant).await?;
             if let Some(t) = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 t.folder = format!("{} {}", plan.release, plan.backend);
                 t.total_bytes = plan.bytes();

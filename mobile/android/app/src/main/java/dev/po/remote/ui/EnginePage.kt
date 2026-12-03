@@ -1,0 +1,262 @@
+package dev.po.remote.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.po.remote.AppState
+import dev.po.remote.R
+import dev.po.remote.Screen
+import uniffi.po_mobile.EngineRec
+
+/** The version an engine reports, without its build details: "1.1.0-dev". */
+private fun short(version: String?): String? = version?.substringBefore(" (")?.trim()
+
+/** The newest release Po could install, when it is not the one installed. */
+private fun update(e: EngineRec): String? {
+    val latest = e.latest ?: return null
+    val installed = short(e.version)?.trimStart('v')
+    return latest.takeIf { it.trimStart('v') != installed && e.installs.none { i -> i.release == it } }
+}
+
+/**
+ * The PC page's engines: one card each, what it is in one line and a mark when something waits
+ * (an update, a version Po does not support); a touch opens the engine's own page.
+ */
+@Composable
+internal fun EngineSummaries(state: AppState, pc: String?) {
+    LaunchedEffect(pc) { pc?.let { state.loadEngines(it) } }
+    val engines = state.engines ?: return
+    Overline(stringResource(R.string.en_title))
+    if (engines.isEmpty()) Text(stringResource(R.string.en_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    engines.forEach { e ->
+        val color = engineColor(e.kind)
+        CutCard(color, onClick = { state.go(Screen.Engine(e.kind)) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (e.ports.isNotEmpty()) LiveDot(color, 10.dp) else Box(Modifier.size(10.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(e.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(short(e.version) ?: stringResource(R.string.eg_not_found), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val notes = buildList {
+                if (e.ports.isNotEmpty()) add(stringResource(R.string.en_serving) + e.loaded.firstOrNull()?.let { " $it" }.orEmpty())
+                if (e.recommended && e.certified != null && e.version != null && !e.certifiedOk) add(stringResource(R.string.eg_not_supported_short))
+                update(e)?.let { add(stringResource(R.string.eg_update_short, it)) }
+            }
+            if (notes.isNotEmpty()) Text(notes.joinToString(" · "), fontSize = 12.sp, color = if (notes.size > 1 || !e.certifiedOk) LocalPo.current.warn else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * An engine's own page (ComfyUI, Strata, llama.cpp…), its information in cards of their own: the
+ * install found and whether Po supports its version; the version Po supports; the update to the
+ * latest stable, with its risk when Po has not tested it yet; the versions Po installed itself;
+ * asking for the support of this version (only while it is not supported and not asked yet).
+ */
+@Composable
+internal fun EnginePage(state: AppState, kind: String) {
+    val pc = state.hardwarePc ?: state.pcs.firstOrNull { it.reachable }?.id
+    val context = LocalContext.current
+    var status by remember { mutableStateOf<uniffi.po_mobile.SupportStatusRec?>(null) }
+    var task by remember { mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
+    var following by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var asking by remember { mutableStateOf(false) }
+    LaunchedEffect(pc, kind) {
+        if (pc == null) return@LaunchedEffect
+        state.loadEngines(pc)
+        state.supportStatus(pc, kind) { status = it }
+        state.engineTask(pc, kind) { t -> task = t; following = t != null && t.stage != "done" && t.stage != "failed" }
+    }
+    LaunchedEffect(following) {
+        while (following && pc != null) {
+            kotlinx.coroutines.delay(1000)
+            state.engineTask(pc, kind) { t ->
+                task = t
+                if (t == null || t.stage == "done" || t.stage == "failed") {
+                    following = false
+                    state.loadEngines(pc)
+                    state.supportStatus(pc, kind) { status = it }
+                }
+            }
+        }
+    }
+    BackHandler { state.back() }
+    val e = state.engines?.firstOrNull { it.kind == kind }
+    Ground {
+        Box(Modifier.fillMaxSize()) {
+            DotSky()
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                PageTop(e?.name ?: kind, onBack = { state.back() }) {
+                    IconButton(onClick = { pc?.let { state.loadEngines(it); state.supportStatus(it, kind) { s -> status = s } } }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
+                }
+                if (e == null || pc == null) {
+                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
+                    return@Column
+                }
+                val po = LocalPo.current
+                Column(
+                    Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val supported = status?.supported ?: e.certifiedOk
+                    // 1. What is installed.
+                    CutCard(engineColor(e.kind)) {
+                        Overline(stringResource(R.string.eg_installed))
+                        if (e.version == null) {
+                            Text(stringResource(R.string.eg_not_found_long), fontSize = 14.sp)
+                        } else {
+                            Text(short(e.version)!!, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            if (e.version != short(e.version)) Text(e.version!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            e.path?.let { Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            Text(
+                                if (e.usesPo) stringResource(R.string.eg_by_po) else stringResource(R.string.eg_by_you),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (e.ports.isNotEmpty()) Text(stringResource(R.string.en_serving) + e.loaded.firstOrNull()?.let { " $it" }.orEmpty(), fontSize = 13.sp, color = po.ok)
+                            if (e.certified != null) Text(
+                                if (supported) stringResource(R.string.eg_supported) else stringResource(R.string.eg_not_supported),
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (supported) po.ok else po.warn,
+                            )
+                        }
+                    }
+                    // 2. The version Po supports.
+                    e.certified?.let { checked ->
+                        CutCard(po.ok) {
+                            Overline(stringResource(R.string.eg_checked_title))
+                            Text(checked, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.eg_checked_text), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (e.installable && !supported && e.installs.none { it.release == checked } && !following) {
+                                ActionPill(stringResource(R.string.eg_install_checked, checked), on = true, color = po.ok) { state.engineInstall(pc, kind, latest = false) { following = true } }
+                            }
+                        }
+                    }
+                    // 3. An update to the latest stable release.
+                    update(e)?.let { latest ->
+                        val tested = latest == e.certified
+                        CutCard(if (tested) po.ok else po.warn) {
+                            Overline(stringResource(R.string.eg_update_title))
+                            Text(latest, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (tested) stringResource(R.string.eg_update_tested) else stringResource(R.string.eg_update_untested),
+                                fontSize = 13.sp, color = if (tested) MaterialTheme.colorScheme.onSurfaceVariant else po.warn,
+                            )
+                            if (e.installable && !following) {
+                                ActionPill(stringResource(R.string.eg_update_to, latest), on = true, color = if (tested) po.ok else po.warn) {
+                                    if (tested) state.engineInstall(pc, kind, latest = true) { following = true } else confirming = latest to true
+                                }
+                            } else if (!e.installable) {
+                                Text(stringResource(R.string.eg_update_by_hand), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    // An install running.
+                    task?.takeIf { following || it.stage == "failed" }?.let { t ->
+                        CutCard(MaterialTheme.colorScheme.primary) {
+                            Overline(stringResource(R.string.eg_installing))
+                            val fraction = if (t.totalBytes > 0u) (t.doneBytes.toFloat() / t.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                            Text(t.folder, fontSize = 13.sp)
+                            if (t.stage != "failed") LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                            if (t.stage == "downloading") Text("${t.doneBytes / 1_048_576u} / ${t.totalBytes / 1_048_576u} Mo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            t.error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                    // 4. The versions Po installed itself.
+                    if (e.installs.isNotEmpty()) {
+                        CutCard(MaterialTheme.colorScheme.outlineVariant) {
+                            Overline(stringResource(R.string.en_po_title))
+                            e.installs.forEach { i ->
+                                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(i.release + if (i.active && e.usesPo) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = if (i.active && e.usesPo) po.ok else MaterialTheme.colorScheme.onSurface)
+                                        Text("${i.backend} · ${(i.bytes / 1_048_576u)} Mo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (!(i.active && e.usesPo)) ActionPill(stringResource(R.string.en_po_use)) { state.engineUse(pc, kind, i.folder) }
+                                    if (!i.active) {
+                                        Spacer(Modifier.width(6.dp))
+                                        ActionPill(stringResource(R.string.en_po_remove), color = MaterialTheme.colorScheme.error) { state.engineRemove(pc, kind, i.folder) }
+                                    }
+                                }
+                            }
+                            if (e.usesPo) ActionPill(stringResource(R.string.eg_use_yours)) { state.engineUse(pc, kind, null) }
+                        }
+                    }
+                    // What the engine itself recommends to run (Strata's README).
+                    if (e.suggested.isNotEmpty()) {
+                        CutCard(MaterialTheme.colorScheme.outlineVariant) {
+                            Overline(stringResource(R.string.eg_suggested))
+                            e.suggested.forEach { Text(it, fontSize = 13.sp) }
+                        }
+                    }
+                    // 5. Its support asked of Po's developers: while not supported and not asked yet.
+                    if (e.recommended && e.version != null && status != null && !supported) {
+                        CutCard(po.warn) {
+                            Overline(stringResource(R.string.eg_support_title))
+                            val issue = status?.issue
+                            if (issue != null) {
+                                Text(stringResource(R.string.eg_support_asked, short(e.version)!!), fontSize = 13.sp)
+                                ActionPill(stringResource(R.string.sp_see)) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issue))) } }
+                            } else {
+                                Text(stringResource(R.string.eg_support_text, short(e.version)!!), fontSize = 13.sp)
+                                ActionPill(stringResource(R.string.sp_ask), on = true, color = po.warn) { asking = true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    confirming?.let { (version, latest) ->
+        AlertDialog(
+            onDismissRequest = { confirming = null },
+            title = { Text(stringResource(R.string.eg_risk_title)) },
+            text = { Text(stringResource(R.string.eg_risk_text, version, e?.certified ?: "-")) },
+            confirmButton = { TextButton(onClick = { confirming = null; pc?.let { state.engineInstall(it, kind, latest) { following = true } } }) { Text(stringResource(R.string.eg_risk_go)) } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (asking && pc != null && e != null) SupportSheet(state, pc, kind, e.name) {
+        asking = false
+        state.supportStatus(pc, kind) { status = it }
+    }
+}

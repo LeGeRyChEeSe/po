@@ -578,6 +578,9 @@ pub enum Request {
         #[serde(default)]
         extra: String,
     },
+    /// Whether an engine's installed version is the one Po supports, and whether its support was
+    /// already asked for on GitHub ([`Reply::SupportStatus`]).
+    SupportStatus { kind: String },
     /// Sends it: a GitHub issue on Po's repository, or a comment on the one already open.
     SupportSend {
         kind: String,
@@ -855,6 +858,14 @@ pub enum Reply {
     EngineTask { task: Option<EngineTaskInfo> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
     SupportDraft { title: String, body: String, repo: String },
+    /// The installed version, the one Po supports, whether they are the same, and the issue
+    /// already asking for this version's support, if any.
+    SupportStatus {
+        version: Option<String>,
+        checked: Option<String>,
+        supported: bool,
+        issue: Option<String>,
+    },
     Keys { keys: Vec<KeyInfo> },
     Identities { identities: Vec<IdentityInfo> },
     /// The key added, or what is needed: `passphrase` (it is encrypted), `wrong` (that

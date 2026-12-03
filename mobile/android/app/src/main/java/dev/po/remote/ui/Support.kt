@@ -57,7 +57,12 @@ internal fun SupportSheet(state: AppState, pc: String, kind: String, name: Strin
     var extra by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var sent by remember { mutableStateOf<SupportSentRec?>(null) }
-    LaunchedEffect(kind) { state.supportDraft(pc, kind) { draft = it } }
+    var status by remember { mutableStateOf<uniffi.po_mobile.SupportStatusRec?>(null) }
+    var details by remember { mutableStateOf(false) }
+    LaunchedEffect(kind) {
+        state.supportDraft(pc, kind) { draft = it }
+        state.supportStatus(pc, kind) { status = it }
+    }
     val open = { url: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -67,14 +72,24 @@ internal fun SupportSheet(state: AppState, pc: String, kind: String, name: Strin
             if (shown == null) {
                 Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
             } else {
-                Text(stringResource(R.string.sp_what, shown.repo), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                // The facts, as they go in the issue.
+                // What matters: the version asked for, against the one Po supports.
+                CutCard(LocalPo.current.warn) {
+                    Text(stringResource(R.string.sp_asked_version), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(status?.version?.substringBefore(" (") ?: "-", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.sp_supported_version), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    Text(status?.checked ?: "-", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = LocalPo.current.ok)
+                }
+                Text(stringResource(R.string.sp_private), fontSize = 12.sp, color = LocalPo.current.ok)
+                // Everything that goes in the issue, for whoever wants to see it.
                 Text(
-                    shown.title + "\n\n" + facts(shown.body),
+                    stringResource(if (details) R.string.sp_hide_details else R.string.sp_show_details), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { details = !details }.padding(vertical = 4.dp),
+                )
+                if (details) Text(
+                    stringResource(R.string.sp_what, shown.repo) + "\n\n" + shown.title + "\n\n" + facts(shown.body),
                     fontFamily = FontFamily.Monospace, fontSize = 11.sp,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
                 )
-                Text(stringResource(R.string.sp_private), fontSize = 12.sp, color = LocalPo.current.ok)
             }
             val result = sent
             when {

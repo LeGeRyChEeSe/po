@@ -119,6 +119,8 @@ fun App(state: AppState) {
             Screen.Settings -> SettingsScreen(state, snackbar)
             Screen.Studio -> StudioScreen(state)
             Screen.Labs -> LabsPage(state)
+            Screen.Pc -> PcPage(state)
+            is Screen.Engine -> EnginePage(state, screen.kind)
         }
         (state.error ?: state.toast)?.let { text ->
             val warn = state.error != null
@@ -139,9 +141,6 @@ fun App(state: AppState) {
                     Text(text)
                 }
             }
-        }
-        if (state.hardwareSheetOpen) {
-            HardwareSheet(state, state.hardwarePc) { state.hardwareSheetOpen = false }
         }
         if (state.modelSheetOpen) {
             ModelSheet(state, state.status?.pinned, state.status?.models ?: emptyList()) {

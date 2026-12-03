@@ -345,6 +345,15 @@ pub struct KeyImportRec {
     pub need: Option<String>,
 }
 
+/// An engine's version against the one Po supports, and the issue already asking for it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SupportStatusRec {
+    pub version: Option<String>,
+    pub checked: Option<String>,
+    pub supported: bool,
+    pub issue: Option<String>,
+}
+
 /// What a support request would send.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SupportDraftRec {
