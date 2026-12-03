@@ -854,6 +854,13 @@ pub struct ModelChoice {
     /// Where it would run, estimated: "vram" (one card), "vram_split" (several cards), "vram_ram"
     /// (part in the PC's memory, slower), "too_big".
     pub fit: Option<String>,
+    /// What Po measured of it on this PC (none until it answered here): tokens written and read
+    /// a second, the first token's delay, over how many answers, the longest prompt read.
+    pub measured_writing: Option<u32>,
+    pub measured_reading: Option<u32>,
+    pub measured_first_ms: Option<u32>,
+    pub measured_answers: u32,
+    pub measured_longest: u32,
     pub file: Option<String>,
     pub loaded: bool,
     /// The user's default model (the one the cockpit starts).

@@ -22,6 +22,16 @@ mod sound;
 mod subgraph;
 mod model_signature;
 mod engines_health;
+
+/// What this PC is, as far as a model's speed goes (its cards and memory): the measured speeds of
+/// a model are kept under it.
+pub(crate) fn machine_signature() -> String {
+    let hardware = po_local::Hardware::detect();
+    let mut cards: Vec<String> = hardware.gpus.iter().map(|g| g.name.replace("NVIDIA GeForce ", "")).collect();
+    cards.sort();
+    let ram_gb = (po_local::hardware::memory().0 + 512) / 1024;
+    format!("{}/{}G", cards.join("+"), ram_gb)
+}
 mod support;
 mod manage;
 mod video;
@@ -64,6 +74,8 @@ fn main() -> std::process::ExitCode {
     po_term::restore_default_sigpipe();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The machine's signature, found aside (nvidia-smi takes a moment): until then nothing is learned.
+    std::thread::spawn(|| po_agent::experience::set_machine(machine_signature()));
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(err) => {

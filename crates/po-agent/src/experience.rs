@@ -1,0 +1,150 @@
+//! What Po learns of a local model by using it on this PC: how fast it really writes and reads,
+//! measured at every answer, kept per model and per machine (its cards and memory). A model's
+//! estimate gives way to these figures once there are enough of them.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// The samples kept per figure: the latest ones, so that a new driver or engine shows.
+const KEPT: usize = 40;
+/// An answer shorter than this says little of the writing speed.
+const MIN_WRITTEN: u64 = 32;
+/// A prompt read shorter than this measures the server's latency, not its reading.
+const MIN_READ: u64 = 512;
+
+/// What this machine is, as far as a model's speed goes: set once by Po at its start.
+static MACHINE: Mutex<Option<String>> = Mutex::new(None);
+/// Writes are serialized: two sessions measuring at once must not lose one another's sample.
+static WRITE: Mutex<()> = Mutex::new(());
+
+/// Sets the machine's signature (its cards, its memory): figures of another machine are not used.
+pub fn set_machine(signature: impl Into<String>) {
+    *MACHINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(signature.into());
+}
+
+fn machine() -> String {
+    MACHINE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+/// One model on one machine, as measured.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Measured {
+    /// Answers measured.
+    pub answers: u64,
+    /// Tokens written per second, latest samples.
+    pub writing: Vec<f64>,
+    /// Prompt tokens read per second (cache aside), latest samples.
+    pub reading: Vec<f64>,
+    /// Seconds before the first token, latest samples.
+    pub first_token: Vec<f64>,
+    /// The longest prompt it read here, in tokens.
+    pub longest_prompt: u64,
+    /// When it was last measured (seconds since 1970).
+    pub last: u64,
+}
+
+impl Measured {
+    /// The middle sample: steadier than a mean against one slow answer.
+    pub fn median(samples: &[f64]) -> Option<f64> {
+        if samples.is_empty() {
+            return None;
+        }
+        let mut sorted = samples.to_vec();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        Some(sorted[sorted.len() / 2])
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PO_EXPERIENCE") {
+        return Some(PathBuf::from(path));
+    }
+    dirs::config_dir().map(|d| d.join("po").join("experience.json"))
+}
+
+type Book = BTreeMap<String, Measured>;
+
+fn load() -> Book {
+    path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn key(model: &str, machine: &str) -> String {
+    format!("{model}|{machine}")
+}
+
+/// Records one answer of `model` on this machine.
+pub fn record(model: &str, written: u64, writing_tok_s: f64, read: u64, reading_tok_s: f64, first_token: f64) {
+    if model.is_empty() || (written < MIN_WRITTEN && read < MIN_READ) {
+        return;
+    }
+    let machine = machine();
+    if machine.is_empty() {
+        return;
+    }
+    let Some(path) = path() else { return };
+    let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut book = load();
+    let entry = book.entry(key(model, &machine)).or_default();
+    entry.answers += 1;
+    let push = |list: &mut Vec<f64>, value: f64| {
+        list.push((value * 10.0).round() / 10.0);
+        if list.len() > KEPT {
+            list.remove(0);
+        }
+    };
+    if written >= MIN_WRITTEN && writing_tok_s > 0.0 {
+        push(&mut entry.writing, writing_tok_s);
+    }
+    if read >= MIN_READ && reading_tok_s > 0.0 {
+        push(&mut entry.reading, reading_tok_s);
+        push(&mut entry.first_token, first_token);
+    }
+    entry.longest_prompt = entry.longest_prompt.max(read);
+    entry.last = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&book) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// What was measured of `model` on this machine, if anything.
+pub fn of(model: &str) -> Option<Measured> {
+    let machine = machine();
+    if machine.is_empty() {
+        return None;
+    }
+    load().remove(&key(model, &machine))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Answers are kept per model and machine; short ones count for nothing; another machine's
+    /// figures are not this one's.
+    #[test]
+    fn a_models_speed_is_learned_on_this_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: only this test reads PO_EXPERIENCE.
+        unsafe { std::env::set_var("PO_EXPERIENCE", dir.path().join("experience.json")) };
+        super::set_machine("4070S+3070Ti/64G");
+        super::record("m", 5, 90.0, 10, 0.0, 0.1);
+        assert!(super::of("m").is_none(), "a tiny answer says nothing");
+        super::record("m", 400, 90.0, 4000, 2000.0, 2.0);
+        super::record("m", 300, 100.0, 100, 50.0, 0.3);
+        super::record("m", 500, 80.0, 6000, 1800.0, 3.3);
+        let m = super::of("m").unwrap();
+        assert_eq!(m.answers, 3);
+        assert_eq!(super::Measured::median(&m.writing), Some(90.0));
+        assert_eq!(m.reading, vec![2000.0, 1800.0], "a short prompt does not measure reading");
+        assert_eq!(m.longest_prompt, 6000);
+        super::set_machine("another PC");
+        assert!(super::of("m").is_none());
+    }
+}

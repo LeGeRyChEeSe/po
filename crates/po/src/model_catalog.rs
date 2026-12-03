@@ -37,6 +37,17 @@ pub async fn choices() -> Vec<ModelChoice> {
             ..choice
         })
         .collect();
+    // What Po measured of each on this PC.
+    for m in out.iter_mut() {
+        if let Some(seen) = po_agent::experience::of(&m.id) {
+            let median = |v: &[f64]| po_agent::experience::Measured::median(v);
+            m.measured_writing = median(&seen.writing).map(|v| v.round() as u32);
+            m.measured_reading = median(&seen.reading).map(|v| v.round() as u32);
+            m.measured_first_ms = median(&seen.first_token).map(|v| (v * 1000.0).round() as u32);
+            m.measured_answers = seen.answers as u32;
+            m.measured_longest = seen.longest_prompt as u32;
+        }
+    }
     // Loaded first, then the default, then by name.
     out.sort_by(|a, b| b.loaded.cmp(&a.loaded).then(b.default.cmp(&a.default)).then(a.label.to_lowercase().cmp(&b.label.to_lowercase())).then(a.id.cmp(&b.id)));
     out

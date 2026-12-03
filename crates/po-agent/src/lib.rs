@@ -11,6 +11,7 @@
 //!   mechanism that lets a cloud orchestrator put local models to work.
 
 pub mod awareness;
+pub mod experience;
 pub mod goals;
 pub mod mentions;
 pub mod plan;
@@ -3081,6 +3082,12 @@ impl Agent {
                 let ttft = first.duration_since(started).as_secs_f64();
                 CallStats::measure(ttft, (elapsed - ttft).max(0.0), &response.usage)
             });
+            // A local model's speed on this PC, learned answer after answer.
+            if let Some(s) = stats
+                && matches!(model.origin, po_core::Origin::Local { .. })
+            {
+                experience::record(&model.id, s.completion_tokens, s.generation_tok_s, response.usage.input_tokens, s.prefill_tok_s, s.ttft);
+            }
             turn_usage += response.usage;
             self.session.record(&model.id, response.usage, &model.pricing, elapsed);
 

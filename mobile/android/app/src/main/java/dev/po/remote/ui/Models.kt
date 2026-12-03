@@ -1,5 +1,9 @@
 package dev.po.remote.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.Icons
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -111,6 +115,8 @@ internal fun ModelFacts(engine: String, quant: String?, origin: String?, params:
 /** A model the PC can start, as the choice shows it: its whole name, then its facts. */
 @Composable
 internal fun ModelChoiceCard(m: ModelChoiceRec, onClick: () -> Unit) {
+    var details by remember { mutableStateOf(false) }
+    if (details) ModelDetails(m) { details = false }
     val edge = when {
         m.loaded -> LocalPo.current.ok
         m.default -> MaterialTheme.colorScheme.primary
@@ -121,10 +127,25 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onClick: () -> Unit) {
             Text(m.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             if (m.loaded) Text(stringResource(R.string.md_loaded), fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
             else if (m.default) Text(stringResource(R.string.md_default), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            // Its whole card: every detail Po has of it, measured or estimated.
+            Icon(
+                Icons.Outlined.Info, stringResource(R.string.md_details),
+                Modifier.padding(start = 8.dp).size(20.dp).clip(CircleShape).clickable { details = true },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         ModelFacts(m.engine, m.quant, m.origin, m.params, m.context, m.sizeMib, m.variant)
-        // Where it would run: a discreet mark, always said to be an estimate.
-        when (m.fit) {
+        // Measured here first: once it answered on this PC, its real speed says more than the estimate.
+        val writing = m.measuredWriting
+        if (writing != null) {
+            Text(
+                listOfNotNull(
+                    stringResource(R.string.md_measured_writing, writing.toInt()),
+                    m.measuredReading?.let { stringResource(R.string.md_measured_reading, it.toInt()) },
+                ).joinToString(" · "),
+                fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold,
+            )
+        } else when (m.fit) {
             "vram" -> Text(stringResource(R.string.md_fit_vram), fontSize = 12.sp, color = LocalPo.current.ok)
             "vram_split" -> Text(stringResource(R.string.md_fit_split), fontSize = 12.sp, color = LocalPo.current.ok)
             "vram_ram" -> Text(stringResource(R.string.md_fit_ram), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -356,5 +377,50 @@ private fun ModelOffers(state: AppState, pc: String) {
             confirmButton = { androidx.compose.material3.TextButton(onClick = { asking = null; state.modelDownload(pc, o.id, o.quant) { following = true } }) { Text(stringResource(R.string.md_download)) } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { asking = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+
+/** Everything Po knows of a model: what it is, how it would run, and what it measured here. */
+@Composable
+private fun ModelDetails(m: ModelChoiceRec, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(m.label, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ModelFacts(m.engine, m.quant, m.origin, m.params, m.context, m.sizeMib, m.variant)
+                Overline(stringResource(R.string.md_measured_title))
+                val writing = m.measuredWriting
+                if (writing == null) {
+                    Text(stringResource(R.string.md_measured_none), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    DetailLine(stringResource(R.string.md_d_writing), "${writing.toInt()} tok/s")
+                    m.measuredReading?.let { DetailLine(stringResource(R.string.md_d_reading), "${it.toInt()} tok/s") }
+                    m.measuredFirstMs?.let { DetailLine(stringResource(R.string.md_d_first), "%.1f s".format(it.toInt() / 1000.0)) }
+                    if (m.measuredLongest.toInt() > 0) DetailLine(stringResource(R.string.md_d_longest), "${m.measuredLongest.toInt() / 1000}k tokens")
+                    DetailLine(stringResource(R.string.md_d_answers), m.measuredAnswers.toString())
+                }
+                Overline(stringResource(R.string.md_estimated_title))
+                val fit = when (m.fit) {
+                    "vram" -> R.string.md_fit_vram
+                    "vram_split" -> R.string.md_fit_split
+                    "vram_ram" -> R.string.md_fit_ram
+                    "too_big" -> R.string.md_too_big
+                    else -> null
+                }
+                fit?.let { Text(stringResource(it), fontSize = 13.sp) }
+                m.file?.let { Text(it, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
