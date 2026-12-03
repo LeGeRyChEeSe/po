@@ -4247,10 +4247,11 @@ pub fn jobs_state() -> Vec<po_wire::JobRec> {
 }
 
 fn read_jobs() -> Vec<po_wire::JobRec> {
-    // The running ones only: an ended job is told once, then leaves the list (asked).
+    // The running ones only: an ended job is told once, then leaves the list (asked). This
+    // session's own: another session's jobs (a watchdog, a server) are not this one's work.
     po_tools::jobs::list()
         .into_iter()
-        .filter(|(_, state)| state.running())
+        .filter(|(job, state)| state.running() && job.owner == Some(std::process::id()))
         .take(12)
         .map(|(job, state)| po_wire::JobRec {
             id: job.id.clone(),

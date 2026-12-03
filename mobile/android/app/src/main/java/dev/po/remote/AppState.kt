@@ -150,6 +150,8 @@ class AppState(private val app: PoApp) : Listener {
     var loading by mutableStateOf(false)
     var commands by mutableStateOf<List<CommandRec>>(emptyList())
     var draft by mutableStateOf("")
+    /** What was typed in each conversation left without sending it, by its key. */
+    private val drafts = mutableMapOf<String, String>()
     /** Counts what the user sent: the conversation then goes to its end. */
     var sent by mutableStateOf(0)
     val attachments = mutableStateListOf<Attachment>()
@@ -748,6 +750,7 @@ class AppState(private val app: PoApp) : Listener {
 
     private fun resetConversation(pc: String, key: String) {
         open = pc to key
+        draft = drafts.remove(key) ?: ""
         rows.clear(); status = null; running = false; approval = null; question = null; setAside = emptySet(); closed = false
         subagents = emptyList(); loading = true
         menu = null; menuLine = null
@@ -766,6 +769,9 @@ class AppState(private val app: PoApp) : Listener {
     fun closeConversation() {
         val (pc, key) = open ?: return
         open = null
+        // What was being typed stays with its conversation, not with the next one opened.
+        if (draft.isNotBlank()) drafts[key] = draft else drafts.remove(key)
+        draft = ""
         stopSpeaking()
         if (!key.startsWith(OPENING)) app.io.execute { app.core.closeView(pc, key) }
     }
