@@ -256,7 +256,7 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
                 val ownFps = chosen.fps ?: 16f
                 if (isVideo) {
                     val ownSeconds = chosen.frames?.let { ((it.toInt() - 1) / ownFps).toInt().coerceAtLeast(1) }
-                    OptionRow(state, "seconds", stringResource(R.string.st_length), ownSeconds?.let { "$it s" }, listOf("3", "5", "8"), seconds, "6", valid = { it.toFloatOrNull()?.let { s -> s in 0.5f..60f } == true }, shown = { "$it s" }) { seconds = it }
+                    OptionRow(state, "seconds", stringResource(R.string.st_length), ownSeconds?.let { "$it s" }, listOf("3", "5", "8").filter { it != ownSeconds?.toString() }, seconds, "6", valid = { it.toFloatOrNull()?.let { s -> s in 0.5f..60f } == true }, shown = { "$it s" }) { seconds = it }
                 }
                 val w = chosen.width
                 val h = chosen.height
@@ -267,7 +267,7 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
                         shown = { it.replace("x", "\u00D7") }) { size = it }
                 }
                 chosen.steps?.let { own -> OptionRow(state, "steps", stringResource(R.string.st_steps), "$own", listOf("4", "8", "20", "30"), steps, "12", valid = { it.toIntOrNull() in 1..200 }) { steps = it } }
-                chosen.cfg?.let { own -> OptionRow(state, "cfg", stringResource(R.string.st_cfg), "%.1f".format(own), listOf("1", "3.5", "5", "7"), cfg, "4.5", valid = { it.replace(',', '.').toFloatOrNull()?.let { c -> c in 0f..30f } == true }) { cfg = it } }
+                chosen.cfg?.let { own -> OptionRow(state, "cfg", stringResource(R.string.st_cfg), (if (own % 1f == 0f) own.toInt().toString() else own.toString()), listOf("1", "3.5", "5", "7").filter { it.toFloat() != own }, cfg, "4.5", valid = { it.replace(',', '.').toFloatOrNull()?.let { c -> c in 0f..30f } == true }) { cfg = it } }
                 if (isVideo) OptionRow(state, "fps", stringResource(R.string.st_fps), "%.0f".format(ownFps), listOf("16", "24", "30"), fps, "25", valid = { it.toIntOrNull() in 1..120 }) { fps = it }
                 OptionRow(state, "seed", stringResource(R.string.st_seed), stringResource(R.string.st_seed_random), emptyList(), seed, "123456", valid = { it.toULongOrNull() != null }) { seed = it }
                 if (isVideo) {

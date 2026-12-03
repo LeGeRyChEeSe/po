@@ -47,7 +47,9 @@ impl po_tools::Tool for StudioTool {
              `status` (ComfyUI: version, installed by Po or the user's own, running, card, folders, the generation running); \
              `workflows` (each with its file's path, kind, models and missing ones, size/length; to change one, edit its file \
              with your file tools - Po reads it again at each use); \
-             `add_workflow` (`name`, and `json` or `path`: a ComfyUI workflow, interface or API format); \
+             `add_workflow` (`name`, and `json` or `path`: a ComfyUI workflow, interface or API format; `draft`: true to \
+             save it as `drafts/<name>`, tried with `generate` before it is offered - always for a workflow you make); \
+             `keep_draft` (`name`: a draft that works joins the Studio); \
              `remove_workflow` (`name`; kept in the workflows folder's `.removed`); \
              `default_workflow` (`name`); \
              `models` (the model files ComfyUI reads, by kind); \
@@ -66,12 +68,13 @@ impl po_tools::Tool for StudioTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "add_sound", "task"]},
+                    "action": {"type": "string", "enum": ["status", "workflows", "add_workflow", "keep_draft", "remove_workflow", "default_workflow", "models", "gallery", "remove_item", "install_comfy", "use_comfy", "missing_models", "fetch_models", "add_sound", "task"]},
                     "sound": {"type": "string", "description": "add_sound: what is heard"},
                     "file": {"type": "string", "description": "fetch_models: one model file the workflow names"},
                     "url": {"type": "string", "description": "fetch_models: where to take that file from"},
                     "name": {"type": "string", "description": "A workflow's name"},
                     "json": {"type": "string", "description": "add_workflow: the workflow itself"},
+                    "draft": {"type": "boolean", "description": "add_workflow: save it as a draft to try first"},
                     "path": {"type": "string", "description": "add_workflow: a workflow file; remove_item: a generated file"},
                     "which": {"type": "string", "enum": ["po", "own"]},
                     "limit": {"type": "integer"}
@@ -84,6 +87,8 @@ impl po_tools::Tool for StudioTool {
     fn permission(&self, input: &Value) -> Permission {
         match text(input, "action") {
             Some(action) if STUDIO_READS.contains(&action) => Permission::Allow,
+            // A draft is not in the Studio: writing it changes nothing the user sees.
+            Some("add_workflow") if input.get("draft").and_then(Value::as_bool) == Some(true) => Permission::Allow,
             _ => Permission::Ask,
         }
     }
@@ -133,7 +138,8 @@ impl po_tools::Tool for StudioTool {
                             })
                         })
                         .collect();
-                    Ok(pretty(&json!({"workflows_dir": config.workflows_dir, "workflows": list})))
+                    let drafts: Vec<String> = crate::video::drafts(config).into_iter().map(|(n, _)| n).collect();
+                    Ok(pretty(&json!({"workflows_dir": config.workflows_dir, "workflows": list, "drafts": drafts})))
                 }
             },
             "add_workflow" => {
@@ -144,11 +150,24 @@ impl po_tools::Tool for StudioTool {
                 };
                 let name = text(&input, "name").map(str::to_owned).or_else(|| text(&input, "path").and_then(|p| Path::new(p).file_stem()).map(|s| s.to_string_lossy().into_owned()));
                 match (body, name) {
-                    (Ok(body), Some(name)) => crate::studio::import_workflow(&name, &body).map(|n| format!("workflow {n} added")),
+                    (Ok(body), Some(name)) => {
+                        let draft = input.get("draft").and_then(Value::as_bool).unwrap_or(false);
+                        crate::studio::save_workflow(&name, &body, draft).map(|n| {
+                            if draft {
+                                format!("draft {n} saved: try it with `generate` (workflow \"{n}\", small and short), look at what it makes, fix it with `add_workflow` again (same name, draft), then `keep_draft` once it does what the user asked")
+                            } else {
+                                format!("workflow {n} added")
+                            }
+                        })
+                    }
                     (Err(e), _) => Err(e),
                     (_, None) => Err("give it a `name`".into()),
                 }
             }
+            "keep_draft" => match text(&input, "name") {
+                None => Err("which draft? (`name`)".into()),
+                Some(name) => crate::studio::keep_draft(name).map(|n| format!("workflow {n} is now in the Studio")),
+            },
             "remove_workflow" => match (&config, text(&input, "name")) {
                 (None, _) => Err(needs_setup()),
                 (_, None) => Err("which workflow? (`name`)".into()),

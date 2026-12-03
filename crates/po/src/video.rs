@@ -58,16 +58,36 @@ impl VideoConfig {
 }
 
 pub fn config_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PO_VIDEO_CONFIG") {
+        return Some(PathBuf::from(path));
+    }
     dirs::config_dir().map(|d| d.join("po").join("video.toml"))
 }
+
+/// Tests that point `PO_VIDEO_CONFIG` elsewhere take this first.
+#[cfg(test)]
+pub static TEST_CONFIG: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn load_config() -> Option<VideoConfig> {
     toml::from_str(&std::fs::read_to_string(config_path()?).ok()?).ok()
 }
 
+/// Where a workflow being made waits, tried with `generate` before it joins the Studio.
+pub const DRAFTS: &str = "drafts";
+
+/// The workflows being made: `drafts/<name>`, and whether each needs an image.
+pub fn drafts(config: &VideoConfig) -> Vec<(String, bool)> {
+    let dir = Path::new(&config.workflows_dir).join(DRAFTS);
+    list_in(&dir).into_iter().map(|(n, image)| (format!("{DRAFTS}/{n}"), image)).collect()
+}
+
 /// The workflows of the setup: their names, and whether each needs an image (image to video).
 pub fn workflows(config: &VideoConfig) -> Vec<(String, bool)> {
-    let Ok(entries) = std::fs::read_dir(&config.workflows_dir) else { return Vec::new() };
+    list_in(Path::new(&config.workflows_dir))
+}
+
+fn list_in(dir: &Path) -> Vec<(String, bool)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<(String, bool)> = entries
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
@@ -1131,8 +1151,10 @@ impl po_tools::Tool for GenerateTool {
             return ToolOutcome::error(id, "`prompt` is missing: what should the video show?");
         };
         let list = workflows(&config);
-        let wanted = input.get("workflow").and_then(Value::as_str).map(str::to_owned).or_else(|| config.default_workflow.clone()).or_else(|| list.first().map(|w| w.0.clone()));
-        let Some((workflow, from_image)) = wanted.as_ref().and_then(|w| list.iter().find(|(n, _)| n == w || n.to_lowercase().contains(&w.to_lowercase())).cloned()) else {
+        let wanted = input.get("workflow").and_then(Value::as_str).map(|w| w.replace('\\', "/")).or_else(|| config.default_workflow.clone()).or_else(|| list.first().map(|w| w.0.clone()));
+        // A draft is tried by its exact name (`drafts/<name>`).
+        let draft = wanted.as_ref().and_then(|w| drafts(&config).into_iter().find(|(n, _)| n.eq_ignore_ascii_case(w)));
+        let Some((workflow, from_image)) = draft.or_else(|| wanted.as_ref().and_then(|w| list.iter().find(|(n, _)| n == w || n.to_lowercase().contains(&w.to_lowercase())).cloned())) else {
             return ToolOutcome::error(id, format!("no such workflow: {} - there are: {}", wanted.unwrap_or_default(), list.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(", ")));
         };
         let image = match input.get("image").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {

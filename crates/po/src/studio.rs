@@ -410,6 +410,12 @@ fn launch(spec: &crate::video::Spec, dir: &Path, stamp: &str) -> Result<String, 
 
 /// Adds a workflow (ComfyUI JSON, interface or API format) to the Studio's folder.
 pub fn import_workflow(name: &str, text: &str) -> Result<String, String> {
+    save_workflow(name, text, false)
+}
+
+/// Saves a workflow into the Studio, or as a draft (`drafts/<name>`, tried with `generate` and
+/// not offered in the Studio until it is kept).
+pub fn save_workflow(name: &str, text: &str, draft: bool) -> Result<String, String> {
     let config = load_config().ok_or("no Studio set up")?;
     let workflow: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a JSON file: {e}"))?;
     let has_nodes = workflow.get("nodes").and_then(|n| n.as_array()).is_some_and(|n| !n.is_empty())
@@ -421,9 +427,30 @@ pub fn import_workflow(name: &str, text: &str) -> Result<String, String> {
     if clean.is_empty() {
         return Err("no name".into());
     }
-    let path = Path::new(&config.workflows_dir).join(format!("{clean}.json"));
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    Ok(clean)
+    let dir = if draft { Path::new(&config.workflows_dir).join(crate::video::DRAFTS) } else { PathBuf::from(&config.workflows_dir) };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("{clean}.json")), text).map_err(|e| e.to_string())?;
+    Ok(if draft { format!("{}/{clean}", crate::video::DRAFTS) } else { clean })
+}
+
+/// A draft that works joins the Studio, under its own name.
+pub fn keep_draft(name: &str) -> Result<String, String> {
+    let config = load_config().ok_or("no Studio set up")?;
+    let bare = name.replace('\\', "/");
+    let bare = bare.trim_start_matches(&format!("{}/", crate::video::DRAFTS)).trim_end_matches(".json");
+    let from = Path::new(&config.workflows_dir).join(crate::video::DRAFTS).join(format!("{bare}.json"));
+    if bare.is_empty() || bare.contains('/') || !from.is_file() {
+        return Err(format!("no draft {name}"));
+    }
+    let to = Path::new(&config.workflows_dir).join(format!("{bare}.json"));
+    if to.exists() {
+        // The one it replaces is kept aside, like a removed one.
+        let aside = Path::new(&config.workflows_dir).join(".removed");
+        std::fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
+        std::fs::rename(&to, aside.join(format!("{bare}.json"))).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+    Ok(bare.to_owned())
 }
 
 /// Removes a generated file (and what Po wrote beside it), only under the output folder.
@@ -442,6 +469,33 @@ pub fn remove(path: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A draft is not in the Studio's list, `generate` finds it by its name, and once kept it is.
+    #[test]
+    fn a_draft_is_tried_then_kept() {
+        let _guard = crate::video::TEST_CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let workflows = dir.path().join("workflows");
+        std::fs::create_dir_all(&workflows).unwrap();
+        let config = crate::video::VideoConfig { workflows_dir: workflows.display().to_string(), ..Default::default() };
+        let previous = std::env::var_os("PO_VIDEO_CONFIG");
+        let file = dir.path().join("video.toml");
+        std::fs::write(&file, toml::to_string(&config).unwrap()).unwrap();
+        // SAFETY: the tests that touch it hold TEST_CONFIG.
+        unsafe { std::env::set_var("PO_VIDEO_CONFIG", &file) };
+        let body = r#"{"9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "x"}}}"#;
+        assert_eq!(save_workflow("Mon paysage", body, true).unwrap(), "drafts/Mon_paysage");
+        assert!(crate::video::workflows(&config).is_empty());
+        assert_eq!(crate::video::drafts(&config), vec![("drafts/Mon_paysage".to_owned(), false)]);
+        assert!(keep_draft("drafts/nothing").is_err());
+        assert_eq!(keep_draft("drafts/Mon_paysage").unwrap(), "Mon_paysage");
+        assert_eq!(crate::video::workflows(&config), vec![("Mon_paysage".to_owned(), false)]);
+        assert!(crate::video::drafts(&config).is_empty());
+        match previous {
+            Some(v) => unsafe { std::env::set_var("PO_VIDEO_CONFIG", v) },
+            None => unsafe { std::env::remove_var("PO_VIDEO_CONFIG") },
+        }
+    }
 
     #[test]
     fn a_workflow_says_what_it_makes_and_which_models_it_lacks() {

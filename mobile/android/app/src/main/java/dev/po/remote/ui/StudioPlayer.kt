@@ -206,7 +206,7 @@ private fun Playable(file: java.io.File, video: Boolean, active: Boolean) {
             }
         }
         // The controls, above the bottom bar.
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Slider(
                 value = dragging ?: if (length > 0) position.toFloat() / length else 0f,
                 onValueChange = { dragging = it },
