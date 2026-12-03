@@ -118,6 +118,7 @@ fun App(state: AppState) {
             is Screen.Conversation -> ConversationScreen(state, screen, snackbar)
             Screen.Settings -> SettingsScreen(state, snackbar)
             Screen.Studio -> StudioScreen(state)
+            Screen.Labs -> LabsPage(state)
         }
         (state.error ?: state.toast)?.let { text ->
             val warn = state.error != null

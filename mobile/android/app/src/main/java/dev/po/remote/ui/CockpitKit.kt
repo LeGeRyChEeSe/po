@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -199,4 +200,36 @@ internal fun Gauge(label: String, full: Float, load: Float?, tempC: Int?, modifi
 internal fun shortGpu(name: String): String {
     val n = name.replace("NVIDIA", "").replace("GeForce", "").replace("RTX", "").replace("AMD", "").replace("Radeon", "").trim()
     return n.replace("SUPER", "S").replace(Regex("\\s+"), " ").trim().ifEmpty { "GPU" }
+}
+
+/**
+ * The top of every page of the app: back, the page's title, its own actions. The same on each
+ * page, with the cockpit's ground and dotted sky behind.
+ */
+@Composable
+internal fun PageTop(title: String, onBack: () -> Unit, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.IconButton(onClick = onBack) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, androidx.compose.ui.res.stringResource(dev.po.remote.R.string.back))
+        }
+        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+        actions()
+    }
+}
+
+/** A small rounded action, the same everywhere: `on` the chosen or main one. */
+@Composable
+internal fun ActionPill(text: String, on: Boolean = false, color: Color? = null, onClick: () -> Unit) {
+    val tint = color ?: MaterialTheme.colorScheme.primary
+    val edge = if (on) tint else MaterialTheme.colorScheme.outlineVariant
+    Text(
+        text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+        color = if (on) tint else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).border(1.dp, edge, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .background(if (on) tint.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
+    )
 }

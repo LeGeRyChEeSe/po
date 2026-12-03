@@ -672,4 +672,26 @@
     <string name="ri_edit">Modifier</string>
     <string name="ri_remove_title">Retirer cette identité ?</string>
     <string name="ri_remove_text">%1$s et son mot de passe quittent Po (sa clé reste dans le trousseau). Les connexions qui l\'utilisaient redemanderont.</string>
+    <string name="lb_validate">Valider</string>
+    <string name="lb_remove">Retirer</string>
+    <string name="lb_unhold">Remettre en file</string>
+    <string name="lb_implement">Lancer son implémentation</string>
+    <string name="lb_hold">Mettre en attente</string>
+    <string name="lb_edit">Modifier</string>
+    <string name="lb_edit_title">Modifier l\'idée</string>
+    <string name="lb_up">Monter</string>
+    <string name="lb_read">Relire sa session</string>
+    <string name="lb_new">Nouvelle idée</string>
+    <string name="lb_to_test">À tester</string>
+    <string name="lb_done_title">Déjà faites (%1$d)</string>
+    <string name="lb_now">Maintenant</string>
+    <string name="lb_current">en cours</string>
+    <string name="lb_status_trial">à tester</string>
+    <string name="lb_status_revising">en révision</string>
+    <string name="lb_status_review">à partager</string>
+    <string name="lb_summary">Résumé</string>
+    <string name="lb_test_plan">Comment la tester</string>
+    <string name="lb_revisions">Révisions</string>
+    <string name="lb_sessions">%1$d session(s) y ont travaillé</string>
+    <string name="lb_save">Enregistrer</string>
 </resources>

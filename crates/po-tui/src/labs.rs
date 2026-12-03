@@ -394,6 +394,18 @@ impl Notebook {
         self.move_item(id, 0)
     }
 
+    /// The user rewrites an open request (its words, nothing else).
+    pub fn edit(&mut self, id: u32, summary: &str) -> bool {
+        let summary = summary.trim();
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id && i.open()) else { return false };
+        if summary.is_empty() {
+            return false;
+        }
+        item.summary = summary.to_owned();
+        self.revision += 1;
+        true
+    }
+
     /// Puts the open request `id` on hold (Po Labs leaves it), or back in line.
     pub fn hold(&mut self, id: u32, on: bool) -> bool {
         let Some(item) = self.items.iter_mut().find(|i| i.id == id && i.open()) else { return false };

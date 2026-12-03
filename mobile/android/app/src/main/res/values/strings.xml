@@ -671,4 +671,26 @@
     <string name="ri_edit">Change</string>
     <string name="ri_remove_title">Remove this identity?</string>
     <string name="ri_remove_text">%1$s and its password leave Po (its key stays in the keychain). The connections that used it ask again.</string>
+    <string name="lb_validate">Validate</string>
+    <string name="lb_remove">Remove</string>
+    <string name="lb_unhold">Back in line</string>
+    <string name="lb_implement">Implement now</string>
+    <string name="lb_hold">Put on hold</string>
+    <string name="lb_edit">Change</string>
+    <string name="lb_edit_title">Change the idea</string>
+    <string name="lb_up">Move up</string>
+    <string name="lb_read">Read its session</string>
+    <string name="lb_new">New idea</string>
+    <string name="lb_to_test">To test</string>
+    <string name="lb_done_title">Done (%1$d)</string>
+    <string name="lb_now">Now</string>
+    <string name="lb_current">working on it</string>
+    <string name="lb_status_trial">to test</string>
+    <string name="lb_status_revising">being revised</string>
+    <string name="lb_status_review">to share</string>
+    <string name="lb_summary">Summary</string>
+    <string name="lb_test_plan">How to test it</string>
+    <string name="lb_revisions">Revisions</string>
+    <string name="lb_sessions">%1$d session(s) worked on it</string>
+    <string name="lb_save">Save</string>
 </resources>

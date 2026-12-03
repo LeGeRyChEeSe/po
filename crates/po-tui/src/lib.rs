@@ -2832,6 +2832,10 @@ pub fn labs_order(action: &str, id: Option<u32>, text: Option<&str>) -> Option<R
         "first" => labs::Notebook::modify(|b| b.prioritize(id)),
         "hold" => labs::Notebook::modify(|b| b.hold(id, true)),
         "unhold" => labs::Notebook::modify(|b| b.hold(id, false)),
+        "edit" => {
+            let summary = text.unwrap_or_default().to_owned();
+            labs::Notebook::modify(|b| b.edit(id, &summary))
+        }
         "move" => {
             let to = text.and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
             labs::Notebook::modify(|b| b.move_item(id, to))
@@ -2843,6 +2847,7 @@ pub fn labs_order(action: &str, id: Option<u32>, text: Option<&str>) -> Option<R
             "first" => t!("tui.labs.first", id = id),
             "hold" => t!("tui.labs.held", id = id),
             "unhold" => t!("tui.labs.unheld", id = id),
+            "edit" => t!("common.done").to_owned(),
             _ => t!("tui.labs.moved").to_owned(),
         }),
         Ok((_, false)) => Err(t!("tui.labs.no_such_request", id = id)),
@@ -4429,7 +4434,7 @@ fn labs_remote(app: &mut App, main_paused: bool, run: &Option<LabsRun>, action: 
             app.labs_parked_action = Some((action.to_owned(), head.to_owned()));
             t!("common.done").to_owned()
         }
-        ("first" | "hold" | "unhold" | "move", _, _) => match labs_order(action, id, text) {
+        ("first" | "hold" | "unhold" | "move" | "edit", _, _) => match labs_order(action, id, text) {
             Some(Ok(said)) => {
                 book_changed = true;
                 said

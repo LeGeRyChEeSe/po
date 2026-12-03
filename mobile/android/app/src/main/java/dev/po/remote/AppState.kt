@@ -56,6 +56,7 @@ sealed class Screen {
     data class Conversation(val pc: String, val key: String) : Screen()
     data object Settings : Screen()
     data object Studio : Screen()
+    data object Labs : Screen()
 }
 
 /** A file sent to the PC, waiting in the input to go with the next message. */
@@ -71,6 +72,9 @@ const val OPENING = "opening:"
 class AppState(private val app: PoApp) : Listener {
     private val main = Handler(Looper.getMainLooper())
     private val prefs = app.getSharedPreferences("po", Context.MODE_PRIVATE)
+
+    /** A text of the app, for code that is not a composable. */
+    fun appString(id: Int, vararg args: Any): String = app.getString(id, *args)
 
     var account by mutableStateOf<String?>(null)
     var signIn by mutableStateOf<SignIn?>(null)

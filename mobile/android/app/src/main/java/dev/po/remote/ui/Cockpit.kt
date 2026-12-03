@@ -142,7 +142,7 @@ fun CockpitScreen(state: AppState) {
                 items(waiting, key = { "w" + it.key }) { s -> WaitingCard(state, pc?.id, s) }
                 if (labsVerdict && labs != null) {
                     item(key = "labs-verdict") {
-                        CutCard(LocalPo.current.warn, onClick = { labsOpen = true }) {
+                        CutCard(LocalPo.current.warn, onClick = { state.go(Screen.Labs) }) {
                             Overline("Po Labs", labsColor())
                             Text(labs.state.trial?.summary.orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                             Text(stringResource(R.string.cp_labs_verdict), color = LocalPo.current.warn, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -167,7 +167,7 @@ fun CockpitScreen(state: AppState) {
                 }
                 // Waiting for a verdict, Po Labs is already at the top: no second card for it.
                 if (labs != null && !labsVerdict && (labs.enabled || labs.state.requests.isNotEmpty())) {
-                    item(key = "labs") { LabsCockpitCard(labs.state) { labsOpen = true } }
+                    item(key = "labs") { LabsCockpitCard(labs.state) { state.go(Screen.Labs) } }
                 }
                 // 3. The PC.
                 state.usage?.let { used ->
@@ -207,11 +207,11 @@ fun CockpitScreen(state: AppState) {
         ) {
             Text(stringResource(R.string.cp_new), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
         }
-        SideMenu(state, menu, onClose = { menu = false }, onLabs = { menu = false; labsOpen = true })
+        SideMenu(state, menu, onClose = { menu = false }, onLabs = { menu = false; state.go(Screen.Labs) })
     }
     }
     val overview = state.labsOverview
-    if (labsOpen && overview != null) LabsSheet(state, overview.state, { labsOpen = false }, overview)
+
 }
 
 /** "D:\Projets\comfyui" is "comfyui"; a folder of another machine is named as the PC names it, not by its anchor. */
