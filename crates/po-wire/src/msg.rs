@@ -563,6 +563,8 @@ pub enum Request {
         #[serde(default)]
         folder: Option<String>,
     },
+    /// Where an engine Po did not find is: a folder holding it, or its executable.
+    EngineLocate { kind: String, path: String },
     /// Removes a version Po installed (never the one in use).
     EngineRemove { kind: String, folder: String },
     /// The models Po recommends for this PC and can download ([`Reply::ModelOffers`]).

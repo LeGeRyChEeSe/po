@@ -757,4 +757,7 @@
     <string name="eg_health_checking">Vérification sur le PC…</string>
     <string name="eg_fix_install">Réparer : installer %1$s dans le dossier de Po</string>
     <string name="eg_fix_use">Réparer : utiliser la copie de Po</string>
+    <string name="eg_locate">Indiquer son dossier sur le PC</string>
+    <string name="eg_locate_title">Où est %1$s ?</string>
+    <string name="eg_locate_here">Il est dans ce dossier</string>
 </resources>

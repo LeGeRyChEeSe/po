@@ -865,6 +865,40 @@ async fn forget_folder(kind: Kind, local: &mut LocalManager, engines: &mut Engin
     reply.accent(t!("engines.folder.forgotten", dir = target));
 }
 
+/// Tells Po where an engine it did not find is, from the phone or a session: a folder that holds
+/// it (searched first from now on), or its executable. Checked before it is kept: what does not
+/// hold the engine is refused, saying so.
+pub(crate) fn locate(engine: &str, raw: &str) -> Result<String, String> {
+    let kind = match engine {
+        "llama.cpp" | "llama" | "llama-cpp" => Kind::Llama,
+        "strata" => Kind::Strata,
+        other => return Err(t!("engines.locate.not_this", engine = other).to_owned()),
+    };
+    let path = prefs::clean_path(raw);
+    let target = std::path::Path::new(&path);
+    if path.is_empty() || !target.exists() {
+        return Err(t!("engines.locate.missing", path = path).to_owned());
+    }
+    let mut prefs = LocalPrefs::load();
+    if target.is_dir() {
+        let holds = match kind {
+            Kind::Llama => llama::find_in_dir(target, llama::exe_name(), 4).is_some(),
+            Kind::Strata => !strata::installs_under(target).is_empty() || strata::install_from_path(target).is_some(),
+        };
+        if !holds {
+            return Err(t!("engines.folder.not_found", engine = kind.name(), dir = path).to_owned());
+        }
+        prefs.add_search_dir(kind.key(), &path);
+    } else {
+        if !executable_ok(kind, target) {
+            return Err(t!("engines.exe.rejected", path = path, engine = kind.name()).to_owned());
+        }
+        prefs.set_executable(kind.key(), Some(&path));
+    }
+    prefs.save().map_err(|e| t!("cmd.local.pref_failed", err = e).to_owned())?;
+    Ok(t!("engines.locate.kept", engine = kind.name(), path = path).to_owned())
+}
+
 /// Is this path one the engine can use as its executable?
 fn executable_ok(kind: Kind, path: &std::path::Path) -> bool {
     match kind {
@@ -1797,5 +1831,32 @@ mod tests {
         assert!(engines.strata_model.is_none(), "a server Po did not start is not Po's to remove");
         unregister_strata(&mut agent, &mut engines);
         assert!(agent.router().get("fake-flash").is_some());
+    }
+}
+
+#[cfg(test)]
+mod locate_tests {
+    /// A folder holding llama-server is kept as one to search; one that does not, and a path that
+    /// does not exist, are refused - and nothing is saved then.
+    #[test]
+    fn an_engine_is_located_only_where_it_is() {
+        let _guard = crate::PREFS_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let prefs_file = dir.path().join("local.json");
+        // SAFETY: tests that touch PO_LOCAL_PREFS hold PREFS_ENV.
+        unsafe { std::env::set_var("PO_LOCAL_PREFS", &prefs_file) };
+        let holds = dir.path().join("llama");
+        std::fs::create_dir_all(holds.join("bin")).unwrap();
+        std::fs::write(holds.join("bin").join(po_local::llama::exe_name()), b"").unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(super::locate("llama.cpp", &empty.display().to_string()).is_err());
+        assert!(super::locate("llama.cpp", &dir.path().join("nowhere").display().to_string()).is_err());
+        assert!(super::locate("ollama", &holds.display().to_string()).is_err());
+        assert!(!prefs_file.exists(), "nothing saved for what was refused");
+        super::locate("llama.cpp", &holds.display().to_string()).unwrap();
+        let prefs = po_local::prefs::LocalPrefs::load();
+        assert!(prefs.engine(po_local::prefs::LLAMA_CPP).search_dirs().iter().any(|d| d.contains("llama")));
+        unsafe { std::env::remove_var("PO_LOCAL_PREFS") };
     }
 }

@@ -556,6 +556,11 @@ impl PoCore {
     }
 
     /// Uses a version Po installed, or the engine found on the PC again (`folder` none).
+    /// Where an engine Po did not find is (a folder holding it, or its executable).
+    pub fn engine_locate(&self, pc: String, kind: String, path: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineLocate { kind, path }, 30)
+    }
+
     pub fn engine_use(&self, pc: String, kind: String, folder: Option<String>) -> Result<String, CoreError> {
         self.done(&pc, Request::EngineUse { kind, folder }, 20)
     }

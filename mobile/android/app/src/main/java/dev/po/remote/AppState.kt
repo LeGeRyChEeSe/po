@@ -247,6 +247,11 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** Uses a version Po installed, or the engine found on the PC again (`folder` null). */
+    /** Tells the PC where an engine it did not find is (a folder holding it, or its executable). */
+    fun engineLocate(pc: String, kind: String, path: String) {
+        work(null, { app.core.engineLocate(pc, kind, path) }) { toast = it; loadEngines(pc) }
+    }
+
     fun engineUse(pc: String, kind: String, folder: String?) {
         work(null, { app.core.engineUse(pc, kind, folder) }) { toast = it; loadEngines(pc) }
     }

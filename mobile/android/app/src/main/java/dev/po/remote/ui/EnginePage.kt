@@ -1,5 +1,7 @@
 package dev.po.remote.ui
 
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ModalBottomSheet
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -93,6 +95,7 @@ internal fun EngineSummaries(state: AppState, pc: String?) {
  * latest stable, with its risk when Po has not tested it yet; the versions Po installed itself;
  * asking for the support of this version (only while it is not supported and not asked yet).
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun EnginePage(state: AppState, kind: String) {
     val pc = state.hardwarePc ?: state.pcs.firstOrNull { it.reachable }?.id
@@ -102,6 +105,7 @@ internal fun EnginePage(state: AppState, kind: String) {
     var following by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var asking by remember { mutableStateOf(false) }
+    var locating by remember { mutableStateOf(false) }
     LaunchedEffect(pc, kind) {
         if (pc == null) return@LaunchedEffect
         state.loadEngines(pc)
@@ -158,6 +162,10 @@ internal fun EnginePage(state: AppState, kind: String) {
                                 if (supported) stringResource(R.string.eg_supported) else stringResource(R.string.eg_not_supported),
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (supported) po.ok else po.warn,
                             )
+                        }
+                        // Somewhere Po did not look: the user shows it, on the PC's folders.
+                        if (kind == "llama.cpp" || kind == "strata") {
+                            ActionPill(stringResource(R.string.eg_locate)) { locating = true }
                         }
                     }
                     // 2. The version Po supports.
@@ -286,6 +294,17 @@ internal fun EnginePage(state: AppState, kind: String) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+    if (locating && pc != null) {
+        ModalBottomSheet(onDismissRequest = { locating = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(stringResource(R.string.eg_locate_title, state.engines?.firstOrNull { it.kind == kind }?.name ?: kind), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                FolderPicker(state, pc, null, stringResource(R.string.eg_locate_here), onBack = { locating = false }) { folder ->
+                    locating = false
+                    state.engineLocate(pc, kind, folder)
                 }
             }
         }

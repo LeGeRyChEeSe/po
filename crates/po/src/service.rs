@@ -1220,6 +1220,10 @@ impl Backend for Service {
                 }
             }
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
+            Request::EngineLocate { kind, path } => match crate::engines_ui::locate(&kind, &path) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineHealth { kind } => match crate::engines_health::of(&kind).await {
                 Ok(checks) => Reply::EngineHealth { checks },
                 Err(message) => Reply::Error { message },

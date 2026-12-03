@@ -188,6 +188,18 @@ en = "Strata is not found on this machine: set its folder."
 fr = "{model} est déjà servi par Strata (port {port}) : il est utilisable dans la session."
 en = "{model} is already served by Strata (port {port}): it is usable in the session."
 
+[engines.locate.not_this]
+fr = "Po ne cherche pas {engine} à un emplacement donné"
+en = "Po does not look for {engine} at a given place"
+
+[engines.locate.missing]
+fr = "{path} n'existe pas sur le PC"
+en = "{path} does not exist on the PC"
+
+[engines.locate.kept]
+fr = "{engine} : Po cherchera désormais dans {path}"
+en = "{engine}: Po now looks in {path}"
+
 [engines.switch.writing]
 fr = "{model} est en train d'écrire une réponse (une autre session ou Po Labs) : Po ne l'interrompt pas. Réessayez quand elle est finie."
 en = "{model} is writing an answer (another session or Po Labs): Po does not cut it off. Try again once it is done."

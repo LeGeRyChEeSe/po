@@ -294,6 +294,8 @@ impl po_tools::Tool for EnginesTool {
              follow it with `task`); \
              `use` (`version`: a folder Po installed, from `list`; none = the user's own engine found on the PC); \
              `remove` (`version`, not the one in use); \
+             `locate` (`engine`, `path`: where an engine Po did not find is - a folder holding it, or its executable; \
+             checked before it is kept); \
              `task` (how the engine install goes); \
              `model_offers` (models Po recommends for this PC, with their quantizations and sizes); \
              `model_download` (`id`, `quant`; several GB: only when the user asked; follow it with `model_task`); \
@@ -304,12 +306,13 @@ impl po_tools::Tool for EnginesTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "health", "install", "use", "remove", "task", "model_offers", "model_download", "model_task", "support_draft", "support_send"]},
+                    "action": {"type": "string", "enum": ["list", "health", "locate", "install", "use", "remove", "task", "model_offers", "model_download", "model_task", "support_draft", "support_send"]},
                     "latest": {"type": "boolean"},
                     "version": {"type": "string", "description": "A version's folder, as `list` gives it"},
                     "id": {"type": "string", "description": "A model's id, from `model_offers`"},
                     "quant": {"type": "string"},
                     "engine": {"type": "string", "enum": ["llama.cpp", "strata", "comfyui"]},
+                    "path": {"type": "string", "description": "locate: a folder that holds the engine, or its executable"},
                     "extra": {"type": "string"}
                 },
                 "required": ["action"]
@@ -348,6 +351,10 @@ impl po_tools::Tool for EnginesTool {
                 Some(model) => installs::start_download(model.to_owned(), text(&input, "quant").map(str::to_owned)).map(|()| "the download has started: follow it with `model_task`".into()),
             },
             "model_task" => Ok(installs::model_task().map(|t| pretty(&t)).unwrap_or_else(|| "no model download running".into())),
+            "locate" => match (text(&input, "engine"), text(&input, "path")) {
+                (Some(engine), Some(path)) => crate::engines_ui::locate(engine, path),
+                _ => Err("`engine` (llama.cpp or strata) and `path`: a folder that holds it, or its executable".into()),
+            },
             "health" => match text(&input, "engine") {
                 None => Err("which engine? (`engine`: llama.cpp, strata or comfyui)".into()),
                 Some(kind) => crate::engines_health::of(kind).await.map(|checks| {
