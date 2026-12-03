@@ -790,4 +790,20 @@
     <string name="md_d_first">Premier token (médiane)</string>
     <string name="md_d_longest">Plus long prompt lu</string>
     <string name="md_d_answers">Réponses mesurées</string>
+    <string name="wl_title">Premier démarrage</string>
+    <string name="wl_skip">Passer</string>
+    <string name="wl_engines">Les moteurs</string>
+    <string name="wl_engines_text">Ce que Po a trouvé sur votre PC pour faire tourner des modèles. Touchez un moteur pour l\'installer, le mettre à jour ou le vérifier.</string>
+    <string name="wl_models">Un modèle</string>
+    <string name="wl_models_text">Choisissez le modèle qui vous répondra : Po indique comment chacun tournerait ici. Les modèles conseillés pour ce PC se téléchargent plus bas.</string>
+    <string name="wl_settings">Ses réglages</string>
+    <string name="wl_settings_text">Po règle le modèle selon votre matériel. Vous pouvez tout changer maintenant ou plus tard, depuis la feuille du modèle.</string>
+    <string name="wl_settings_open">Réglages de %1$s</string>
+    <string name="wl_ready">Tout est prêt</string>
+    <string name="wl_ready_text">Créez un projet ou importez un dossier pour commencer une conversation.</string>
+    <string name="wl_to_projects">Aller aux projets</string>
+    <string name="wl_previous">Précédent</string>
+    <string name="wl_next">Suivant</string>
+    <string name="wl_finish">Terminer</string>
+    <string name="wl_again">Premier démarrage</string>
 </resources>

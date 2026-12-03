@@ -59,6 +59,7 @@ sealed class Screen {
     data object Labs : Screen()
     data object Pc : Screen()
     data class Engine(val kind: String) : Screen()
+    data object Welcome : Screen()
 }
 
 /** A file sent to the PC, waiting in the input to go with the next message. */
@@ -468,6 +469,21 @@ class AppState(private val app: PoApp) : Listener {
         is CoreException.Expired -> app.getString(R.string.error_expired)
         is CoreException.SignedOut -> app.getString(R.string.error_signed_out)
         else -> e.message ?: e.toString()
+    }
+
+    /** The first start was gone through (or passed): it opens again only from Settings. */
+    fun welcomeDone() = prefs.edit().putBoolean("welcome.done", true).apply()
+
+    /**
+     * Opens the first start once, on a PC with no model yet (a user already set up is not
+     * stopped by it): the models are asked first.
+     */
+    fun offerWelcome(pc: String) {
+        if (prefs.getBoolean("welcome.done", false) || stack.lastOrNull() == Screen.Welcome) return
+        app.io.execute {
+            val models = runCatching { app.core.models(pc) }.getOrNull() ?: return@execute
+            ui { if (models.isEmpty() && !prefs.getBoolean("welcome.done", false) && stack.lastOrNull() == Screen.Home) go(Screen.Welcome) }
+        }
     }
 
     fun go(screen: Screen) {

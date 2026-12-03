@@ -80,6 +80,8 @@ fun CockpitScreen(state: AppState) {
     }
     LaunchedEffect(pc?.id) {
         val id = pc?.id ?: return@LaunchedEffect
+        // A PC with no model yet: the first start opens, once.
+        state.offerWelcome(id)
         while (true) {
             state.refreshCockpit(id)
             state.refreshLabs(id, quiet = true)

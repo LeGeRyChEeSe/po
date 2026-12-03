@@ -789,4 +789,20 @@
     <string name="md_d_first">First token (median)</string>
     <string name="md_d_longest">Longest prompt read</string>
     <string name="md_d_answers">Answers measured</string>
+    <string name="wl_title">First start</string>
+    <string name="wl_skip">Skip</string>
+    <string name="wl_engines">The engines</string>
+    <string name="wl_engines_text">What Po found on your PC to run models. Touch an engine to install, update or check it.</string>
+    <string name="wl_models">A model</string>
+    <string name="wl_models_text">Choose the model that will answer you: Po says how each would run here. The models advised for this PC download below.</string>
+    <string name="wl_settings">Its settings</string>
+    <string name="wl_settings_text">Po sets the model from your hardware. You can change it all now or later, from the model\'s sheet.</string>
+    <string name="wl_settings_open">Settings of %1$s</string>
+    <string name="wl_ready">All set</string>
+    <string name="wl_ready_text">Create a project or import a folder to start a conversation.</string>
+    <string name="wl_to_projects">Go to the projects</string>
+    <string name="wl_previous">Previous</string>
+    <string name="wl_next">Next</string>
+    <string name="wl_finish">Finish</string>
+    <string name="wl_again">First start</string>
 </resources>

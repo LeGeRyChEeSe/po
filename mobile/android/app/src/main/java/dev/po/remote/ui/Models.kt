@@ -328,7 +328,7 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
  * download followed as it goes.
  */
 @Composable
-private fun ModelOffers(state: AppState, pc: String) {
+internal fun ModelOffers(state: AppState, pc: String) {
     var offers by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<uniffi.po_mobile.ModelOfferRec>?>(null) }
     var task by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
     var following by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }

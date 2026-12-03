@@ -121,6 +121,7 @@ fun App(state: AppState) {
             Screen.Labs -> LabsPage(state)
             Screen.Pc -> PcPage(state)
             is Screen.Engine -> EnginePage(state, screen.kind)
+            Screen.Welcome -> WelcomeScreen(state)
         }
         (state.error ?: state.toast)?.let { text ->
             val warn = state.error != null
@@ -412,6 +413,8 @@ private fun SettingsScreen(state: AppState, snackbar: SnackbarHostState) {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // The first start, gone through again at will.
+            ActionPill(stringResource(R.string.wl_again)) { state.go(Screen.Welcome) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(PoIcons.Palette, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
