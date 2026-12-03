@@ -561,7 +561,11 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = { state.send(InputRec.Approve(approval.id, false)) }, Modifier.weight(1f)) { Text(stringResource(R.string.deny)) }
-                    Button(onClick = { state.send(InputRec.Approve(approval.id, true)) }, Modifier.weight(1f)) { Text(stringResource(R.string.allow)) }
+                    if (riskyAction(approval.tool, approval.summary)) {
+                        HoldButton(stringResource(R.string.allow_hold), Modifier.weight(1f)) { state.send(InputRec.Approve(approval.id, true)) }
+                    } else {
+                        Button(onClick = { state.send(InputRec.Approve(approval.id, true)) }, Modifier.weight(1f)) { Text(stringResource(R.string.allow)) }
+                    }
                 }
             }
         }

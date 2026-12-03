@@ -813,4 +813,5 @@
     <string name="hf_have">déjà sur le PC</string>
     <string name="hf_get">Télécharger</string>
     <string name="no_other_active">Aucune autre conversation en cours</string>
+    <string name="allow_hold">Maintenir pour autoriser</string>
 </resources>

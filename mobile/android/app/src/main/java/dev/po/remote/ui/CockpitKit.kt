@@ -1,5 +1,9 @@
 package dev.po.remote.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.drawBehind
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -262,5 +266,55 @@ internal fun Hint(short: String, detail: String, modifier: Modifier = Modifier) 
         AnimatedVisibility(open) {
             Text(detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
+    }
+}
+
+
+/**
+ * Whether an action asked for is one that cannot be taken back: a command that deletes, forces or
+ * rewrites history. Those are allowed by holding the button, not by a touch that could slip.
+ */
+internal fun riskyAction(tool: String, summary: String): Boolean {
+    val t = tool.lowercase()
+    if (t !in setOf("bash", "shell", "powershell", "run", "exec")) return false
+    val risky = Regex(
+        """(?i)(\brm\s+-|\brm\s+\S|\bdel\s|\brmdir\b|\brd\s|remove-item|\bformat\s|\bmkfs|\bdd\s+if=|git\s+push\s+.*(--force|-f\b)|git\s+reset\s+--hard|git\s+clean\s+-|git\s+branch\s+-D|drop\s+(table|database)|\btruncate\s+table|--force\b|shutdown|\breboot\b)"""
+    )
+    return risky.containsMatchIn(summary)
+}
+
+/**
+ * A button allowed by holding it [millis]: it fills as it is held, and acts once full; let go
+ * before, nothing happens.
+ */
+@Composable
+internal fun HoldButton(text: String, modifier: Modifier = Modifier, millis: Int = 1000, onDone: () -> Unit) {
+    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val color = MaterialTheme.colorScheme.error
+    androidx.compose.foundation.layout.Box(
+        modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(color.copy(alpha = 0.18f))
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    val filling = scope.launch {
+                        progress.snapTo(0f)
+                        progress.animateTo(1f, androidx.compose.animation.core.tween(millis, easing = androidx.compose.animation.core.LinearEasing))
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        onDone()
+                    }
+                    tryAwaitRelease()
+                    if (filling.isActive) {
+                        filling.cancel()
+                        scope.launch { progress.animateTo(0f) }
+                    }
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Box(Modifier.matchParentSize().drawBehind {
+            drawRect(color.copy(alpha = 0.55f), size = size.copy(width = size.width * progress.value))
+        })
+        Text(text, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     }
 }

@@ -249,7 +249,9 @@ private fun WaitingCard(state: AppState, pc: String?, s: SessionRec) {
                 Choice(stringResource(R.string.deny), MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) {
                     if (armed && pc != null) state.answerIn(pc, s.key, InputRec.Approve(approval.id, false))
                 }
-                Choice(stringResource(R.string.allow), if (armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, if (armed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f)) {
+                if (riskyAction(approval.tool, approval.summary)) {
+                    HoldButton(stringResource(R.string.allow_hold), Modifier.weight(1f)) { if (pc != null) state.answerIn(pc, s.key, InputRec.Approve(approval.id, true)) }
+                } else Choice(stringResource(R.string.allow), if (armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, if (armed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f)) {
                     if (armed && pc != null) state.answerIn(pc, s.key, InputRec.Approve(approval.id, true))
                 }
             }

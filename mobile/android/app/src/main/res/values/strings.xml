@@ -812,4 +812,5 @@
     <string name="hf_have">already on the PC</string>
     <string name="hf_get">Download</string>
     <string name="no_other_active">No other conversation at work</string>
+    <string name="allow_hold">Hold to allow</string>
 </resources>
