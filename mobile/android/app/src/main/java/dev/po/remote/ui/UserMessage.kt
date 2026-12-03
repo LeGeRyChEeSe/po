@@ -135,9 +135,10 @@ internal fun UserBubble(state: AppState, row: ItemRec, shown: String, actions: B
                         editing = null
                         going = Going.EditBack to text
                     }) { Text(stringResource(R.string.um_send_from_here), fontWeight = FontWeight.SemiBold) }
+                    // In the same column: beside it, the dialog's own row laid it over these.
+                    TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) }
                 }
             },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     going?.let { (how, text) ->
@@ -155,9 +156,9 @@ internal fun UserBubble(state: AppState, row: ItemRec, shown: String, actions: B
                         going = null
                         users?.let { state.rewindTo(it, hash, undo = false, send = text.takeIf { how == Going.EditBack }, draft = text) }
                     }) { Text(stringResource(R.string.um_keep_done), fontWeight = FontWeight.SemiBold) }
+                    TextButton(onClick = { going = null }) { Text(stringResource(R.string.cancel)) }
                 }
             },
-            dismissButton = { TextButton(onClick = { going = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
