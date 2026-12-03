@@ -45,8 +45,8 @@ fr = "Le Studio utilise maintenant le ComfyUI de Po : {path}"
 en = "The Studio now uses Po's ComfyUI: {path}"
 
 [video.kept]
-fr = "génération vidéo ({workflow}) gardée pour la fin du tour"
-en = "video generation ({workflow}) kept for the end of the turn"
+fr = "génération ({workflow}) gardée pour la fin du tour"
+en = "generation ({workflow}) kept for the end of the turn"
 
 [video.models_none]
 fr = "{workflow} a tous ses modèles."

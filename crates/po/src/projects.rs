@@ -123,6 +123,11 @@ pub fn technical(path: &str) -> bool {
         return false;
     }
     let p = path.replace('\\', "/").to_lowercase();
+    // The Studio's workflows: the sessions that make them ("Make one with Po") are the user's.
+    let studio = crate::video::load_config().map(|c| c.workflows_dir.replace('\\', "/").to_lowercase().trim_end_matches('/').to_owned());
+    if studio.is_some_and(|w| !w.is_empty() && p.trim_end_matches('/') == w) {
+        return false;
+    }
     let under = |dir: Option<std::ffi::OsString>| {
         dir.map(|d| d.to_string_lossy().replace('\\', "/").to_lowercase().trim_end_matches('/').to_owned())
             .is_some_and(|d| !d.is_empty() && (p == d || p.starts_with(&format!("{d}/"))))

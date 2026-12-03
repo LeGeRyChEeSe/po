@@ -65,7 +65,7 @@ Outils
   /mcp add <name> <command|url> [args…]   branche un serveur (stdio, ou HTTP par son adresse)
   /mcp keep <name>        l'enregistre dans .mcp.json pour les prochaines sessions
   /mcp remove <name>      le débranche
-  /studio                 le Studio : génération vidéo (ComfyUI), galerie, workflows, modèles
+  /studio                 le Studio : génération de vidéos, images et sons (ComfyUI), galerie, workflows, modèles
   /skills [reload]        compétences disponibles (.po/skills, .claude/skills)
   /memory [forget <name>]   ce que Po retient de lui-même, pour ce projet et partout
   /rewind [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
@@ -152,7 +152,7 @@ Tools
   /mcp add <name> <command|url> [args…]   connect a server (stdio, or HTTP by its address)
   /mcp keep <name>        save it to .mcp.json for future sessions
   /mcp remove <name>      disconnect it
-  /studio                 the Studio: video generation (ComfyUI), gallery, workflows, models
+  /studio                 the Studio: videos, images and sounds (ComfyUI), gallery, workflows, models
   /skills [reload]        available skills (.po/skills, .claude/skills)
   /memory [forget <name>]   what Po remembers by itself, for this project and everywhere
   /rewind [n]             undoes the last turn (or the last n): files and conversation
