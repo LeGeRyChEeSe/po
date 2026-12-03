@@ -123,6 +123,8 @@ pub fn stop_server_on(port: u16) {
 /// Stops the llama-server listening on `port` (Windows or WSL), and forgets the background record
 /// when it was that one.
 pub fn stop_llama_on(port: u16) {
+    // The server Po started there, with every model process of a router: by its job's name.
+    po_local::supervisor::terminate_llama_on(port);
     if let Some(info) = BackgroundServerInfo::load()
         && info.port == port
     {

@@ -108,6 +108,10 @@ pub struct RunningServer {
     pub state: ServerState,
     started_at: Instant,
     last_used: Instant,
+    /// The named job the server runs in, with every process it starts (a router's models):
+    /// stopping it stops them all, and another Po finds it by the port.
+    #[allow(dead_code)]
+    job: Option<named_job::NamedJob>,
 }
 
 impl RunningServer {
@@ -338,6 +342,131 @@ fn spawn_logged(mut command: tokio::process::Command, log: &Path, low_priority: 
     crate::spawn_detached(|| command.spawn()).map_err(|e| SupervisorError::Spawn(e.to_string()))
 }
 
+#[cfg(windows)]
+fn child_handle(child: &tokio::process::Child) -> Option<std::os::windows::io::RawHandle> {
+    child.raw_handle()
+}
+
+#[cfg(not(windows))]
+fn child_handle(_child: &tokio::process::Child) -> Option<()> {
+    None
+}
+
+/// Stops every process of the llama-server Po started on `port`, from any Po (the job is named
+/// after the port). False when there is no such job.
+pub fn terminate_llama_on(port: u16) -> bool {
+    named_job::terminate_by_port(port)
+}
+
+/// The job a llama-server Po starts runs in. Named `Local\po-llama-<port>`; no limit kills its
+/// processes when Po closes its handle (a server kept running after Po stays), but stopping it
+/// stops the router and every model it started.
+mod named_job {
+    #[cfg(windows)]
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    #[cfg(windows)]
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, OpenJobObjectW, TerminateJobObject};
+
+    #[cfg(windows)]
+    fn name(port: u16) -> Vec<u16> {
+        format!("Local\\po-llama-{port}").encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    #[derive(Debug)]
+    pub struct NamedJob {
+        #[cfg(windows)]
+        handle: HANDLE,
+    }
+
+    // SAFETY: a job handle can be used and closed from any thread.
+    unsafe impl Send for NamedJob {}
+    unsafe impl Sync for NamedJob {}
+
+    impl NamedJob {
+        #[cfg(windows)]
+        pub fn adopt(port: u16, process: &Option<std::os::windows::io::RawHandle>) -> Option<Self> {
+            let process = (*process)?;
+            let name = name(port);
+            // SAFETY: a named job with default security; both handles are checked or alive.
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), name.as_ptr());
+                if handle.is_null() {
+                    return None;
+                }
+                if AssignProcessToJobObject(handle, process as HANDLE) == 0 {
+                    CloseHandle(handle);
+                    return None;
+                }
+                Some(Self { handle })
+            }
+        }
+
+        #[cfg(not(windows))]
+        pub fn adopt(_port: u16, _process: &Option<()>) -> Option<Self> {
+            None
+        }
+
+        pub fn terminate(&self) {
+            // SAFETY: the handle is alive until drop.
+            #[cfg(windows)]
+            unsafe {
+                TerminateJobObject(self.handle, 1);
+            }
+        }
+    }
+
+    impl Drop for NamedJob {
+        fn drop(&mut self) {
+            // Closing does not stop the processes (no kill-on-close). The name goes with the
+            // last handle: a server kept running after its Po is then stopped by its pid.
+            #[cfg(windows)]
+            // SAFETY: the handle is ours, closed once.
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn terminate_by_port(port: u16) -> bool {
+        const JOB_OBJECT_TERMINATE: u32 = 0x0008;
+        let name = name(port);
+        // SAFETY: the name is a NUL-terminated wide string; the handle is checked and closed.
+        unsafe {
+            let job = OpenJobObjectW(JOB_OBJECT_TERMINATE, 0, name.as_ptr());
+            if job.is_null() {
+                return false;
+            }
+            let done = TerminateJobObject(job, 1) != 0;
+            CloseHandle(job);
+            done
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn terminate_by_port(_port: u16) -> bool {
+        false
+    }
+}
+
+#[cfg(all(test, windows))]
+mod named_job_tests {
+    /// A server Po started is stopped by its port's job from anywhere, whole.
+    #[tokio::test]
+    async fn a_server_is_stopped_by_its_job_name() {
+        let port = 18_999;
+        let mut child = tokio::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let job = super::named_job::NamedJob::adopt(port, &super::child_handle(&child));
+        assert!(job.is_some(), "the process joins its job");
+        // Another Po (the service, a session) finds it by its name while this one holds it.
+        assert!(super::terminate_llama_on(port), "found by its name");
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
+        assert!(ended.is_ok(), "the process is stopped");
+        assert!(!super::terminate_llama_on(18_998), "no job on another port");
+        drop(job);
+    }
+}
+
 /// Which route to take to run the binary that was found.
 ///
 /// On Windows, "the same machine" includes WSL: that is where most users' CUDA-built llama.cpp
@@ -541,6 +670,7 @@ impl Supervisor {
         command.args(&args).envs(options.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let log = log_path(port);
         let child = spawn_logged(command, &log, options.low_priority)?;
+        let job = named_job::NamedJob::adopt(port, &child_handle(&child));
 
         let now = Instant::now();
         self.running = Some(RunningServer {
@@ -551,6 +681,7 @@ impl Supervisor {
             state: ServerState::Starting,
             started_at: now,
             last_used: now,
+            job,
         });
 
         match self.wait_ready(port).await {
@@ -621,6 +752,7 @@ impl Supervisor {
         command.args(&args);
         let log = log_path(port);
         let child = spawn_logged(command, &log, false)?;
+        let job = named_job::NamedJob::adopt(port, &child_handle(&child));
 
         let now = Instant::now();
         self.running = Some(RunningServer {
@@ -631,6 +763,7 @@ impl Supervisor {
             state: ServerState::Starting,
             started_at: now,
             last_used: now,
+            job,
         });
         self.router_mode = true;
 
@@ -716,6 +849,11 @@ impl Supervisor {
     pub async fn stop(&mut self) {
         if let Some(mut server) = self.running.take() {
             let port = server.port;
+            // The whole tree: a router's models are processes of their own, which killing the
+            // router alone left holding the card's memory.
+            if let Some(job) = &server.job {
+                job.terminate();
+            }
             let _ = server.child.kill().await;
             let _ = server.child.wait().await;
             // Killing `wsl.exe` kills the relay, not always the ELF at the end. Without this
@@ -771,6 +909,9 @@ impl Drop for Supervisor {
     fn drop(&mut self) {
         if let Some(server) = &mut self.running {
             if !self.detached {
+                if let Some(job) = &server.job {
+                    job.terminate();
+                }
                 let _ = server.child.start_kill();
             }
             server.state = ServerState::Stopped;
