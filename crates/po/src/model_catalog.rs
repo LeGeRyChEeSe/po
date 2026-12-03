@@ -69,7 +69,7 @@ fn plan_fit(plan: &po_local::LaunchPlan) -> &'static str {
 
 /// Where a model of `size_mib` would run on these cards: its weights and some room for the
 /// context (a fifth more) on the freest card, on all of them, or with the PC's memory.
-fn size_fit(size_mib: u64, cards: &[u64]) -> &'static str {
+pub(crate) fn size_fit(size_mib: u64, cards: &[u64]) -> &'static str {
     let needed = size_mib + size_mib / 5;
     if cards.iter().any(|free| *free >= needed) {
         "vram"

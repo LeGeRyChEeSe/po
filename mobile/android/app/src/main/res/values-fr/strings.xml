@@ -806,4 +806,10 @@
     <string name="wl_next">Suivant</string>
     <string name="wl_finish">Terminer</string>
     <string name="wl_again">Premier démarrage</string>
+    <string name="hf_title">Chercher sur Hugging Face</string>
+    <string name="hf_hint">Nom du modèle (ex. qwen3.5 9b)</string>
+    <string name="hf_search">Chercher</string>
+    <string name="hf_none">Aucun modèle GGUF trouvé sous ce nom</string>
+    <string name="hf_have">déjà sur le PC</string>
+    <string name="hf_get">Télécharger</string>
 </resources>

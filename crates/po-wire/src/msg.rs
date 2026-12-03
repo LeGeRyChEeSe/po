@@ -409,6 +409,19 @@ pub struct ModelOfferInfo {
     pub installed: bool,
 }
 
+/// A GGUF model found on Hugging Face: its repository, its file, its size, where it would run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelFoundInfo {
+    pub repo: String,
+    pub file: String,
+    pub bytes: u64,
+    /// "vram", "vram_split", "vram_ram" (estimated).
+    pub fit: String,
+    /// Already in the models folder.
+    pub installed: bool,
+}
+
 /// A version of an engine Po installed itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -579,6 +592,10 @@ pub enum Request {
     EngineLocate { kind: String, path: String },
     /// Removes a version Po installed (never the one in use).
     EngineRemove { kind: String, folder: String },
+    /// GGUF models on Hugging Face matching `query` ([`Reply::ModelFound`]).
+    ModelSearch { query: String },
+    /// Downloads one file of a Hugging Face repository (a split model whole) into the models folder.
+    ModelDownloadFile { repo: String, file: String },
     /// The models Po recommends for this PC and can download ([`Reply::ModelOffers`]).
     ModelOffers,
     /// The Studio: gallery, workflows, models, ComfyUI ([`Reply::Studio`]).
@@ -927,6 +944,7 @@ pub enum Reply {
     RemoteProbe { probe: RemoteProbeInfo },
     EngineTask { task: Option<EngineTaskInfo> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
+    ModelFound { found: Vec<ModelFoundInfo> },
     SupportDraft { title: String, body: String, repo: String },
     /// The installed version, the one Po supports, whether they are the same, and the issue
     /// already asking for this version's support, if any.

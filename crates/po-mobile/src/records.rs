@@ -380,6 +380,16 @@ pub struct KeyImportRec {
     pub need: Option<String>,
 }
 
+/// A GGUF model found on Hugging Face.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ModelFoundRec {
+    pub repo: String,
+    pub file: String,
+    pub bytes: u64,
+    pub fit: String,
+    pub installed: bool,
+}
+
 /// One of a model's settings (none: Po decides).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ModelSettingRec {

@@ -1324,6 +1324,14 @@ impl Backend for Service {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },
             },
+            Request::ModelSearch { query } => match crate::engine_installs::search_models(&query).await {
+                Ok(found) => Reply::ModelFound { found },
+                Err(message) => Reply::Error { message },
+            },
+            Request::ModelDownloadFile { repo, file } => match crate::engine_installs::start_file_download(repo, file) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::ModelOffers => Reply::ModelOffers { offers: tokio::task::spawn_blocking(crate::engine_installs::offers).await.unwrap_or_default() },
             Request::ModelDownload { id, quant } => match crate::engine_installs::start_download(id, quant) {
                 Ok(()) => Reply::Done { text: String::new() },

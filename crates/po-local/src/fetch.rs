@@ -150,6 +150,45 @@ pub async fn search(query: &str, author: Option<&str>, limit: usize) -> Result<V
     Ok(found.into_iter().map(|f| f.id).collect())
 }
 
+/// Repositories of GGUF files whose name matches `query`, the most downloaded first.
+pub async fn search_gguf(query: &str, limit: usize) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct Found {
+        id: String,
+    }
+    let request = client()
+        .get("https://huggingface.co/api/models")
+        .query(&[("search", query), ("filter", "gguf"), ("sort", "downloads"), ("limit", &limit.to_string())]);
+    let response = request.send().await.map_err(|e| format!("Hugging Face: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Hugging Face: {}", response.status()));
+    }
+    let found: Vec<Found> = response.json().await.map_err(|e| format!("Hugging Face: {e}"))?;
+    Ok(found.into_iter().map(|f| f.id).collect())
+}
+
+/// A repository's GGUF models: one entry a model (its first file, a split model counted whole),
+/// with its total size. Draft heads and vision projectors (`mmproj`) are left out.
+pub async fn gguf_models(repo: &str) -> Result<Vec<(String, u64)>, String> {
+    let files = tree(repo).await?;
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for f in files.iter().filter(|f| f.path.to_lowercase().ends_with(".gguf")) {
+        let lower = f.path.to_lowercase();
+        if lower.contains("mmproj") || lower.contains("imatrix") || lower.contains("-mtp") || (lower.contains("-of-") && !lower.contains("-00001-of-")) {
+            continue;
+        }
+        let total: u64 = if lower.contains("-00001-of-") {
+            let shards = shards(&f.path);
+            files.iter().filter(|g| shards.contains(&g.path)).map(|g| g.size).sum()
+        } else {
+            f.size
+        };
+        out.push((f.path.clone(), total));
+    }
+    out.sort_by_key(|(_, size)| *size);
+    Ok(out)
+}
+
 /// Where models go: the first models folder the user gave llama.cpp, else Po's own.
 pub fn models_dir() -> PathBuf {
     let prefs = crate::prefs::LocalPrefs::load();

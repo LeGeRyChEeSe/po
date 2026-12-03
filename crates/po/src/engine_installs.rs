@@ -316,6 +316,71 @@ pub fn offers() -> Vec<po_wire::ModelOfferInfo> {
         .collect()
 }
 
+/// GGUF models on Hugging Face matching `query`: the first repositories, each model with its size
+/// and where it would run on these cards, smallest first in each.
+pub async fn search_models(query: &str) -> Result<Vec<po_wire::ModelFoundInfo>, String> {
+    let query = query.trim();
+    if query.len() < 2 {
+        return Err(t!("models.search_short").to_owned());
+    }
+    let repos = po_local::fetch::search_gguf(query, 6).await?;
+    let cards: Vec<u64> = po_local::Hardware::detect().gpus.iter().map(|g| g.vram_total_mib).collect();
+    let on_pc = gguf_on_pc();
+    let mut out = Vec::new();
+    for repo in repos {
+        let Ok(models) = po_local::fetch::gguf_models(&repo).await else { continue };
+        for (file, bytes) in models.into_iter().take(8) {
+            let name = file.rsplit('/').next().unwrap_or(&file).to_owned();
+            out.push(po_wire::ModelFoundInfo {
+                fit: crate::model_catalog::size_fit(bytes >> 20, &cards).to_owned(),
+                installed: on_pc.iter().any(|p| p.eq_ignore_ascii_case(&name)),
+                repo: repo.clone(),
+                file,
+                bytes,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Starts downloading one file of a repository (a split model whole) into the models folder,
+/// followed as the model download is.
+pub fn start_file_download(repo: String, file: String) -> Result<(), String> {
+    {
+        let mut task = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner());
+        if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
+            return Err(t!("installs.busy").to_owned());
+        }
+        *task = Some(po_wire::EngineTaskInfo { kind: "model".into(), folder: file.rsplit('/').next().unwrap_or(&file).to_owned(), stage: "downloading".into(), ..Default::default() });
+    }
+    tokio::spawn(async move {
+        let into = po_local::fetch::models_dir();
+        let outcome = po_local::fetch::download(&repo, &file, &into, &|done, total| {
+            if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.done_bytes = done;
+                t.total_bytes = total;
+            }
+        })
+        .await;
+        if outcome.is_ok() {
+            let mut prefs = po_local::prefs::LocalPrefs::load();
+            if prefs.add_models_dir(&into.display().to_string()) {
+                let _ = prefs.save();
+            }
+        }
+        if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            match outcome {
+                Ok(_) => t.stage = "done".into(),
+                Err(error) => {
+                    t.stage = "failed".into();
+                    t.error = Some(error);
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
 /// Starts downloading a model in the background of the service (followed as kind `model`).
 pub fn start_download(id: String, quant: Option<String>) -> Result<(), String> {
     let (card, q) = model_to_fetch(Some(&id), quant.as_deref())?;
@@ -412,4 +477,19 @@ pub fn start_comfy_release(release: Option<String>) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod hf_search {
+    /// On Hugging Face (network): GGUF models of a query, each with its size and fit.
+    #[tokio::test]
+    #[ignore]
+    async fn gguf_models_are_found() {
+        let found = super::search_models("qwen3.5 2b").await.unwrap();
+        for f in &found {
+            eprintln!("  {:<40} {:<45} {:>6} MiB {}", f.repo, f.file, f.bytes >> 20, f.fit);
+        }
+        assert!(found.iter().any(|f| f.file.to_lowercase().ends_with(".gguf") && f.bytes > 0));
+        assert!(super::search_models("q").await.is_err(), "too short");
+    }
 }

@@ -556,6 +556,20 @@ impl PoCore {
     }
 
     /// Uses a version Po installed, or the engine found on the PC again (`folder` none).
+    /// GGUF models on Hugging Face matching `query` (searched by the PC).
+    pub fn model_search(&self, pc: String, query: String) -> Result<Vec<ModelFoundRec>, CoreError> {
+        match self.call(&pc, Request::ModelSearch { query }, 60)? {
+            Reply::ModelFound { found } => Ok(found.into_iter().map(|f| ModelFoundRec { repo: f.repo, file: f.file, bytes: f.bytes, fit: f.fit, installed: f.installed }).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Downloads one of them on the PC (followed as the model download, kind "model").
+    pub fn model_download_file(&self, pc: String, repo: String, file: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::ModelDownloadFile { repo, file }, 30)
+    }
+
     /// A model's own settings, as the user set them.
     pub fn model_settings(&self, pc: String, model: String) -> Result<Vec<ModelSettingRec>, CoreError> {
         match self.call(&pc, Request::ModelSettings { model }, 15)? {

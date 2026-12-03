@@ -352,9 +352,12 @@ internal fun ModelOffers(state: AppState, pc: String) {
     }
     val toFetch = offers.orEmpty().filter { !it.installed }
     val running = task
-    if (toFetch.isEmpty() && running == null) return
+    var query by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var found by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<uniffi.po_mobile.ModelFoundRec>?>(null) }
+    var searching by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var askingFile by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uniffi.po_mobile.ModelFoundRec?>(null) }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.md_to_download), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        if (toFetch.isNotEmpty() || running != null) Text(stringResource(R.string.md_to_download), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         if (running != null && (following || running.stage == "failed")) {
             val fraction = if (running.totalBytes > 0u) (running.doneBytes.toFloat() / running.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
             Text("${running.folder} \u00B7 ${running.doneBytes / 1_048_576u} / ${running.totalBytes / 1_048_576u} Mo", fontSize = 12.sp)
@@ -368,6 +371,46 @@ internal fun ModelOffers(state: AppState, pc: String) {
                 if (o.about.isNotBlank()) Text(o.about, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        // Any GGUF model of Hugging Face, searched by the PC: each with its size and how it would run.
+        Text(stringResource(R.string.hf_title), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedTextField(
+                query, { query = it }, Modifier.weight(1f), singleLine = true,
+                placeholder = { Text(stringResource(R.string.hf_hint), fontSize = 13.sp) },
+            )
+            if (searching) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            else ActionPill(stringResource(R.string.hf_search), on = query.trim().length >= 2) {
+                if (query.trim().length >= 2) {
+                    searching = true
+                    state.modelSearch(pc, query.trim()) { found = it ?: found; searching = false }
+                }
+            }
+        }
+        found?.let { list ->
+            if (list.isEmpty()) Text(stringResource(R.string.hf_none), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            list.forEach { f ->
+                val fit = when (f.fit) {
+                    "vram" -> R.string.md_fit_vram
+                    "vram_split" -> R.string.md_fit_split
+                    else -> R.string.md_fit_ram
+                }
+                CutCard(MaterialTheme.colorScheme.outlineVariant, onClick = { if (!f.installed && !following) askingFile = f }) {
+                    Text(f.file.substringAfterLast('/'), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("${f.repo} \u00B7 ${"%.1f".format(f.bytes.toDouble() / 1e9)} Go", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (f.installed) Text(stringResource(R.string.hf_have), fontSize = 12.sp, color = LocalPo.current.ok)
+                    else Text(stringResource(fit), fontSize = 12.sp, color = if (f.fit == "vram_ram") MaterialTheme.colorScheme.onSurfaceVariant else LocalPo.current.ok)
+                }
+            }
+        }
+    }
+    askingFile?.let { f ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askingFile = null },
+            title = { Text(stringResource(R.string.md_download_title, f.file.substringAfterLast('/'))) },
+            text = { Text("${f.repo}\n${"%.1f".format(f.bytes.toDouble() / 1e9)} Go") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { askingFile = null; state.modelDownloadFile(pc, f.repo, f.file) { following = true } }) { Text(stringResource(R.string.hf_get)) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { askingFile = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
     asking?.let { o ->
         androidx.compose.material3.AlertDialog(

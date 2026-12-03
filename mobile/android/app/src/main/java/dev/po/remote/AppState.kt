@@ -248,6 +248,16 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** Uses a version Po installed, or the engine found on the PC again (`folder` null). */
+    /** GGUF models on Hugging Face (searched by the PC); null when it failed (said in a toast). */
+    fun modelSearch(pc: String, query: String, done: (List<uniffi.po_mobile.ModelFoundRec>?) -> Unit) {
+        work(null, { app.core.modelSearch(pc, query) }, failed = { done(null) }, done = done)
+    }
+
+    /** Downloads one of them on the PC; [started] when it began. */
+    fun modelDownloadFile(pc: String, repo: String, file: String, started: () -> Unit) {
+        work(null, { app.core.modelDownloadFile(pc, repo, file) }) { started() }
+    }
+
     /** A model's own settings, as the user set them (null: the PC did not answer). */
     fun modelSettings(pc: String, model: String, done: (List<uniffi.po_mobile.ModelSettingRec>?) -> Unit) {
         app.io.execute {
