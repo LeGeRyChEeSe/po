@@ -351,7 +351,19 @@ impl po_tools::Tool for EnginesTool {
             "health" => match text(&input, "engine") {
                 None => Err("which engine? (`engine`: llama.cpp, strata or comfyui)".into()),
                 Some(kind) => crate::engines_health::of(kind).await.map(|checks| {
-                    checks.iter().map(|c| format!("{} {}: {}", if c.ok { "ok" } else { "PROBLEM" }, c.label, c.detail)).collect::<Vec<_>>().join("\n")
+                    checks
+                        .iter()
+                        .map(|c| {
+                            let fix = match c.fix.as_deref() {
+                                Some("install") => " - fix: `install` (the version Po supports, in its own folder; ask the user first)".to_owned(),
+                                Some(f) if f.starts_with("use:") => format!(" - fix: `use` with folder {} (Po's copy, already installed)", &f[4..]),
+                                Some("support") => " - fix: `support_draft` then, with the user's agreement, `support_send`".to_owned(),
+                                _ => String::new(),
+                            };
+                            format!("{} {}: {}{fix}", if c.ok { "ok" } else { "PROBLEM" }, c.label, c.detail)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 }),
             },
             "support_draft" => match text(&input, "engine") {

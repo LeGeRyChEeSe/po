@@ -246,6 +246,10 @@ pub struct HealthCheck {
     pub label: String,
     pub ok: bool,
     pub detail: String,
+    /// What would set it right, when Po can: "install" (the version Po supports, in its own
+    /// folder), "use:<folder>" (Po's copy already installed), "support" (ask for this version's
+    /// support). None: nothing Po can do there.
+    pub fix: Option<String>,
 }
 
 /// The Studio: what Po generates, the workflows, the models, ComfyUI's state.

@@ -659,7 +659,7 @@ impl PoCore {
     /// An engine's health, checked now (its program, its cards, its models, its ports, its version).
     pub fn engine_health(&self, pc: String, kind: String) -> Result<Vec<HealthCheckRec>, CoreError> {
         match self.call(&pc, Request::EngineHealth { kind }, 150)? {
-            Reply::EngineHealth { checks } => Ok(checks.into_iter().map(|c| HealthCheckRec { label: c.label, ok: c.ok, detail: c.detail }).collect()),
+            Reply::EngineHealth { checks } => Ok(checks.into_iter().map(|c| HealthCheckRec { label: c.label, ok: c.ok, detail: c.detail, fix: c.fix }).collect()),
             Reply::Error { message } => Err(CoreError::Pc { reason: message }),
             other => Err(CoreError::Pc { reason: format!("{other:?}") }),
         }

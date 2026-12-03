@@ -755,4 +755,6 @@
     <string name="eg_health_check">Vérifier</string>
     <string name="eg_health_again">Vérifier à nouveau</string>
     <string name="eg_health_checking">Vérification sur le PC…</string>
+    <string name="eg_fix_install">Réparer : installer %1$s dans le dossier de Po</string>
+    <string name="eg_fix_use">Réparer : utiliser la copie de Po</string>
 </resources>

@@ -237,6 +237,17 @@ internal fun EnginePage(state: AppState, kind: String) {
                                         val path = c.detail.length > 3 && c.detail[1] == ':' && (c.detail[2] == '\\' || c.detail[2] == '/')
                                         // A break allowed after each separator: the line fills, instead of "C:" alone.
                                         Text(if (path) c.detail.replace("\\", "\\​") else c.detail, fontSize = if (path) 11.sp else 12.sp, fontFamily = if (path) FontFamily.Monospace else null, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        // What would set it right, one touch away.
+                                        val fix = c.fix
+                                        when {
+                                            fix == "install" -> ActionPill(stringResource(R.string.eg_fix_install, e.certified ?: ""), on = true, color = po.ok) {
+                                                state.engineInstall(pc, kind, latest = false) { following = true }
+                                            }
+                                            fix != null && fix.startsWith("use:") -> ActionPill(stringResource(R.string.eg_fix_use), on = true, color = po.ok) {
+                                                state.engineUse(pc, kind, fix.removePrefix("use:")); checks = null
+                                            }
+                                            fix == "support" && status?.issue == null -> ActionPill(stringResource(R.string.sp_ask), color = po.warn) { asking = true }
+                                        }
                                     }
                                 }
                             }

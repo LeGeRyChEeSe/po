@@ -8,7 +8,46 @@ use std::path::Path;
 use std::time::Duration;
 
 fn check(label: impl Into<String>, ok: bool, detail: impl Into<String>) -> HealthCheck {
-    HealthCheck { label: label.into(), ok, detail: detail.into() }
+    HealthCheck { label: label.into(), ok, detail: detail.into(), fix: None }
+}
+
+/// The repair a failed check of `engine` (a key of `po_local::install`) calls for: Po's own copy
+/// of the supported version when it has one, else installing it - where Po can install that engine.
+fn repair(engine: &str) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let certified = crate::engines_survey::certified_release(if engine == po_local::install::LLAMA { "llama-cpp" } else { "comfyui" });
+    let installs = po_local::install::installs(engine);
+    let own = installs.iter().find(|i| certified.as_ref().is_some_and(|c| i.receipt.release == c.release)).or(installs.first());
+    // Po's copy, unless it is the one running now (then it needs installing again).
+    match own {
+        Some(i) if !(i.active && uses_po(engine)) => Some(format!("use:{}", i.folder)),
+        _ => Some("install".into()),
+    }
+}
+
+/// The engine running is Po's own copy (not one of the user's found on the PC).
+fn uses_po(engine: &str) -> bool {
+    if engine == po_local::install::LLAMA {
+        let prefs = po_local::prefs::LocalPrefs::load();
+        let found = po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs));
+        matches!(found.located.map(|l| l.origin), Some(po_local::llama::Origin::Po))
+    } else {
+        crate::video::load_config().is_some_and(|c| Path::new(&c.comfy_dir).starts_with(po_local::install::root()))
+    }
+}
+
+/// Sets the repair on every failed check, the version's own: support when Po cannot install it.
+fn with_repairs(mut checks: Vec<HealthCheck>, engine: Option<&str>) -> Vec<HealthCheck> {
+    for c in checks.iter_mut().filter(|c| !c.ok) {
+        c.fix = match engine {
+            Some(engine) => repair(engine),
+            None if c.label == po_i18n::t!("health.version") => Some("support".into()),
+            None => None,
+        };
+    }
+    checks
 }
 
 /// Runs `program` with `args`, its output (stdout then stderr), given up after `limit`.
@@ -61,9 +100,10 @@ fn supported(key: &str, version: Option<&str>) -> HealthCheck {
 /// The checks of the engine `kind`: "llama.cpp", "strata" or "comfyui".
 pub async fn of(kind: &str) -> Result<Vec<HealthCheck>, String> {
     match kind {
-        "llama.cpp" | "llama" | "llama-cpp" => Ok(tokio::task::spawn_blocking(llama).await.map_err(|e| e.to_string())?),
-        "strata" => Ok(strata().await),
-        "comfyui" => Ok(tokio::task::spawn_blocking(comfy).await.map_err(|e| e.to_string())?),
+        "llama.cpp" | "llama" | "llama-cpp" => Ok(with_repairs(tokio::task::spawn_blocking(llama).await.map_err(|e| e.to_string())?, Some(po_local::install::LLAMA))),
+        // Strata is the user's: Po does not install it, a version it does not support is asked for.
+        "strata" => Ok(with_repairs(strata().await, None)),
+        "comfyui" => Ok(with_repairs(tokio::task::spawn_blocking(comfy).await.map_err(|e| e.to_string())?, Some(po_local::install::COMFY))),
         other => Err(format!("no health check for {other}")),
     }
 }
@@ -187,7 +227,7 @@ mod tests {
     async fn every_engine_and_its_health() {
         for kind in ["llama.cpp", "strata", "comfyui"] {
             for c in super::of(kind).await.unwrap() {
-                eprintln!("  {kind:<10} {} {:<10} {}", if c.ok { "✓" } else { "✗" }, c.label, c.detail);
+                eprintln!("  {kind:<10} {} {:<10} {} {:?}", if c.ok { "✓" } else { "✗" }, c.label, c.detail, c.fix);
             }
         }
     }
