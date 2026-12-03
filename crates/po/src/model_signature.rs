@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Read once per file, as long as it does not change.
-static CACHE: Mutex<Option<HashMap<(PathBuf, u64), Option<u64>>>> = Mutex::new(None);
+type Signatures = HashMap<(PathBuf, u64), Option<u64>>;
+static CACHE: Mutex<Option<Signatures>> = Mutex::new(None);
 
 /// The architecture's signature of a model file, `None` when it cannot be read.
 pub fn signature(path: &Path, lora: bool) -> Option<u64> {
