@@ -41,6 +41,7 @@ import dev.po.remote.R
 internal fun ModelSettingsSheet(state: AppState, pc: String, model: String, label: String, engine: String, onClose: () -> Unit) {
     var values by remember(model) { mutableStateOf<Map<String, String?>?>(null) }
     var advanced by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     val reload = { state.modelSettings(pc, model) { list -> values = list?.associate { it.key to it.value } ?: emptyMap() } }
     LaunchedEffect(model) { reload() }
     val set = { key: String, value: String? -> state.modelSettingSet(pc, model, key, value ?: "") { reload() } }
@@ -87,10 +88,24 @@ internal fun ModelSettingsSheet(state: AppState, pc: String, model: String, labe
             }
             // Everything back to Po's own choice, from the PC's hardware.
             val any = v.values.any { it != null }
-            ActionPill(stringResource(R.string.mt_recommended), on = !any) {
-                v.filterValues { it != null }.keys.forEach { key -> set(key, null) }
-            }
+            ActionPill(stringResource(R.string.mt_recommended), on = !any) { if (any) clearing = true }
             Text(stringResource(R.string.mt_recommended_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // The user's own values are said before they are cleared: one touch must not lose them.
+            if (clearing) {
+                val own = v.filterValues { it != null }
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { clearing = false },
+                    title = { Text(stringResource(R.string.mt_clear_title)) },
+                    text = { Text(own.entries.joinToString("\n") { (key, value) -> "$key : $value" }) },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            clearing = false
+                            own.keys.forEach { key -> set(key, null) }
+                        }) { Text(stringResource(R.string.mt_clear)) }
+                    },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { clearing = false }) { Text(stringResource(R.string.cancel)) } },
+                )
+            }
         }
     }
 }

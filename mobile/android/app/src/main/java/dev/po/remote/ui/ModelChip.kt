@@ -222,7 +222,9 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 // A local model's own settings (context, reasoning, sampling...).
-                if (status.model.isNotBlank() && status.engine.lowercase() in listOf("strata", "llama.cpp", "llama")) {
+                // The engine, from the session or the PC's models (unknown while the model is not loaded).
+                val engineOf = status.engine.ifBlank { state.modelChoices?.firstOrNull { it.id == status.model }?.engine ?: "" }
+                if (status.model.isNotBlank() && (engineOf.isBlank() || engineOf.lowercase() in listOf("strata", "llama.cpp", "llama"))) {
                     TextButton(onClick = { tuning = true }) { Text(stringResource(R.string.mt_open)) }
                 }
                 TextButton(onClick = { details = true }) { Text(stringResource(R.string.ms_details)) }
@@ -234,7 +236,7 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
         state.send(InputRec.Setting(if (name == null) "/model name" else "/model name $name"))
     }
     if (details) ModelSheet(state, status.pinned, status.models) { details = false }
-    state.open?.first?.let { pc -> if (tuning) ModelSettingsSheet(state, pc, status.model, label, status.engine) { tuning = false } }
+    state.open?.first?.let { pc -> if (tuning) ModelSettingsSheet(state, pc, status.model, label, status.engine.ifBlank { state.modelChoices?.firstOrNull { it.id == status.model }?.engine ?: "" }) { tuning = false } }
     val pc = state.open?.first
     if (choosing && pc != null) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = {
         choosing = false

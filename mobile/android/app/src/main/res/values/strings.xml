@@ -765,7 +765,7 @@
     <string name="mt_simple">Simple</string>
     <string name="mt_advanced">Advanced</string>
     <string name="mt_recommended">Recommended settings</string>
-    <string name="mt_recommended_hint">Clear them all: Po chooses from the PC\'s hardware</string>
+    <string name="mt_recommended_hint">Your values cleared, Po chooses from the PC\'s hardware (the system prompt stays)</string>
     <string name="mt_context">Context (tokens)</string>
     <string name="mt_reasoning">Reasoning</string>
     <string name="mt_cache">Cache (precision)</string>
@@ -813,4 +813,6 @@
     <string name="hf_get">Download</string>
     <string name="no_other_active">No other conversation at work</string>
     <string name="allow_hold">Hold to allow</string>
+    <string name="mt_clear_title">Clear your settings of this model?</string>
+    <string name="mt_clear">Clear</string>
 </resources>

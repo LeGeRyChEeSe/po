@@ -766,7 +766,7 @@
     <string name="mt_simple">Simple</string>
     <string name="mt_advanced">Avancé</string>
     <string name="mt_recommended">Réglages recommandés</string>
-    <string name="mt_recommended_hint">Tout effacer : Po choisit selon le matériel du PC</string>
+    <string name="mt_recommended_hint">Vos valeurs effacées, Po choisit selon le matériel du PC (le prompt système reste)</string>
     <string name="mt_context">Contexte (tokens)</string>
     <string name="mt_reasoning">Réflexion</string>
     <string name="mt_cache">Cache (précision)</string>
@@ -814,4 +814,6 @@
     <string name="hf_get">Télécharger</string>
     <string name="no_other_active">Aucune autre conversation en cours</string>
     <string name="allow_hold">Maintenir pour autoriser</string>
+    <string name="mt_clear_title">Effacer vos réglages de ce modèle ?</string>
+    <string name="mt_clear">Effacer</string>
 </resources>
