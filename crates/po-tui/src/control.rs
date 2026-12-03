@@ -867,8 +867,10 @@ impl Mirror {
 
     /// A turn starts; `prompt` is the user's message, if the turn has one (a resumed turn has not).
     pub fn turn_started(&self, prompt: Option<&str>) {
-        if let Some(text) = prompt {
-            self.push(po_wire::Event::User { text: po_agent::session::typed_text(text) });
+        // Only what the user typed: a message of Po's own (a job's end that wakes it) has none, and
+        // an empty one counted as the user's on the phone - forking from a message then cut after it.
+        if let Some(typed) = prompt.map(po_agent::session::typed_text).filter(|t| !t.is_empty()) {
+            self.push(po_wire::Event::User { text: typed });
         }
         self.state.lock().unwrap_or_else(|e| e.into_inner()).summary = None;
         self.push(po_wire::Event::TurnStarted);
