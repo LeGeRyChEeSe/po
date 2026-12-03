@@ -867,6 +867,7 @@ impl Service {
                 exchanges: info["exchanges"].as_u64().unwrap_or(0) as u32,
                 approval: serde_json::from_value(info["pending_approval"].clone()).ok().flatten(),
                 question: serde_json::from_value(info["pending_question"].clone()).ok().flatten(),
+                tok_s: if info["busy"].as_bool().unwrap_or(false) { info["status"]["generation_tok_s"].as_f64().unwrap_or(0.0).round() as u32 } else { 0 },
             });
         }
         let store = po_agent::SessionStore::default_location();
@@ -890,6 +891,7 @@ impl Service {
                 exchanges: s.exchange_count() as u32,
                 approval: None,
                 question: None,
+                tok_s: 0,
             });
         }
         out

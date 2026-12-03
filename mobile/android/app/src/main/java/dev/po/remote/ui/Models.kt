@@ -152,7 +152,7 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (Mo
 
 /** A model in memory on the PC: its whole name, its facts, whether it works now. */
 @Composable
-internal fun LoadedModelLine(m: LoadedModelRec) {
+internal fun LoadedModelLine(m: LoadedModelRec, tokS: Int = 0) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (m.busy) LiveDot(MaterialTheme.colorScheme.primary, 10.dp) else Box(Modifier.size(10.dp).clip(CircleShape).background(LocalPo.current.ok))
@@ -160,7 +160,9 @@ internal fun LoadedModelLine(m: LoadedModelRec) {
             Text(m.label.ifBlank { m.id }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         }
         Text(
-            stringResource(if (m.busy) R.string.md_working else R.string.md_ready) + " · " + stringResource(R.string.md_port, m.port.toInt()),
+            // While it writes: how fast, live - the one figure that matters then.
+            stringResource(if (m.busy) R.string.md_working else R.string.md_ready) + " · " +
+                if (m.busy && tokS > 0) "$tokS tok/s" else stringResource(R.string.md_port, m.port.toInt()),
             fontSize = 12.sp, color = if (m.busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ModelFacts(m.engine, m.quant, null, null, m.context, null, null)
@@ -226,7 +228,11 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
         Overline(stringResource(R.string.md_model))
         when {
             loading -> LoadingRing(load!!)
-            loaded.isNotEmpty() -> loaded.forEach { LoadedModelLine(it) }
+            loaded.isNotEmpty() -> {
+                // How fast the model writes, from the sessions at work (refreshed with the cockpit).
+                val tokS = state.allSessions.filter { it.busy }.maxOfOrNull { it.tokS.toInt() } ?: 0
+                loaded.forEach { LoadedModelLine(it, if (it.busy) tokS else 0) }
+            }
             else -> {
                 val label = state.defaultModelLabel
                 Box(

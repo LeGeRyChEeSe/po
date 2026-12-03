@@ -501,6 +501,8 @@ pub struct SessionRec {
     /// What it waits for from the user.
     pub approval: Option<ApprovalRec>,
     pub question: Option<QuestionRec>,
+    /// How fast its model writes while it works (0 otherwise).
+    pub tok_s: u32,
 }
 
 impl From<po_wire::SessionInfo> for SessionRec {
@@ -518,6 +520,7 @@ impl From<po_wire::SessionInfo> for SessionRec {
             loading: s.loading,
             updated: s.updated,
             exchanges: s.exchanges,
+            tok_s: s.tok_s,
             approval: s.approval.map(|a| ApprovalRec { id: a.id, tool: a.tool, summary: a.summary }),
             question: s.question.map(|q| QuestionRec {
                 id: q.id,

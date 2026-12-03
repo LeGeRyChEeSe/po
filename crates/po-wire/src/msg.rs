@@ -450,6 +450,9 @@ pub struct SessionInfo {
     /// What it waits for from the user, if anything: answered from a list as from the session.
     pub approval: Option<crate::PendingApproval>,
     pub question: Option<crate::PendingQuestion>,
+    /// How fast its model writes while it works (tokens a second, 0 otherwise).
+    #[serde(default)]
+    pub tok_s: u32,
 }
 
 /// Requests of the phone on the control stream.
