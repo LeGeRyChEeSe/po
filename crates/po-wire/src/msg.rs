@@ -255,6 +255,19 @@ pub struct StudioInfo {
     pub comfy_outside: Option<String>,
 }
 
+/// A private key of Po's keychain, as it can be shown (never the key itself).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyInfo {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub fingerprint: String,
+    pub public: String,
+    pub encrypted: bool,
+    pub added: u64,
+}
+
 /// A model a workflow lacks: where it goes, where Po found it (Hugging Face) and its size.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -599,7 +612,24 @@ pub enum Request {
         /// The folder's images too, after its subfolders.
         #[serde(default)]
         images: bool,
+        /// The files that may be private keys, from `~/.ssh` when no path is given.
+        #[serde(default)]
+        keys: bool,
     },
+    /// Po's keychain ([`Reply::Keys`]).
+    Keys,
+    /// Adds a private key given as text (from the phone) or as a file of the PC.
+    KeyImport {
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+    KeyRemove { id: String },
     /// A project's icon (`kind` "icon") or background ("background"): sent from the phone (`data`,
     /// base64, named `name`), taken from the PC (`source`), or cleared (neither). The answer says
     /// the size that suits it and the image's own.
@@ -797,6 +827,10 @@ pub enum Reply {
     EngineTask { task: Option<EngineTaskInfo> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
     SupportDraft { title: String, body: String, repo: String },
+    Keys { keys: Vec<KeyInfo> },
+    /// The key added, or what is needed: `passphrase` (it is encrypted), `wrong` (that
+    /// passphrase does not open it).
+    KeyImported { key: Option<KeyInfo>, need: Option<String> },
     StudioSources { sources: Vec<StudioSourceInfo> },
     /// The issue (`new`: created, else commented on), or the page and code to connect Po to
     /// GitHub first (`login_url`, `login_code`).

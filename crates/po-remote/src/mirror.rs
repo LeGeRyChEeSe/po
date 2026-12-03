@@ -65,17 +65,20 @@ pub struct FtpStore {
 }
 
 impl FtpStore {
-    /// Logs in; `secret` the password (none: anonymous).
-    pub fn connect(spec: &Spec, secret: Option<&str>) -> Result<Self, crate::ConnectError> {
+    /// Logs in; `secret` the password (none: anonymous); `trust` a certificate the user accepted.
+    pub fn connect(spec: &Spec, secret: Option<&str>, trust: Option<String>) -> Result<Self, crate::ConnectError> {
         use crate::ConnectError;
         let address = (spec.host.as_str(), spec.port());
         let failed = |e: suppaftp::FtpError| ConnectError::Failed(format!("{}: {e}", spec.label()));
         let mut ftp = if spec.protocol == Protocol::Ftps {
-            let config = tls_config();
+            let (config, seen) = crate::certs::config(&spec.host, spec.port(), trust);
             let connector = suppaftp::RustlsConnector::from(std::sync::Arc::new(config));
             // Explicit TLS (AUTH TLS) only: the implicit kind (port 990) is deprecated.
             let stream = suppaftp::RustlsFtpStream::connect(address).map_err(failed)?;
-            Ftp::Tls(Box::new(stream.into_secure(connector, &spec.host).map_err(failed)?))
+            match stream.into_secure(connector, &spec.host) {
+                Ok(secure) => Ftp::Tls(Box::new(secure)),
+                Err(e) => return Err(crate::certs::verdict(&spec.label(), &seen).unwrap_or_else(|| failed(e))),
+            }
         } else {
             Ftp::Plain(suppaftp::FtpStream::connect(address).map_err(failed)?)
         };
@@ -89,20 +92,16 @@ impl FtpStore {
                 other => failed(other),
             });
         }
-        let _ = ftp!(&mut ftp, transfer_type, suppaftp::types::FileType::Binary);
+        // Binary: files as they are (in ASCII mode, line ends would be changed on the way).
+        // A server that answers a refused login late (it waits, against guessing) is seen here:
+        // 530 is "not logged in".
+        ftp!(&mut ftp, transfer_type, suppaftp::types::FileType::Binary).map_err(|e| {
+            if e.to_string().contains("530") { ConnectError::NeedSecret { host: spec.label(), refused: !anonymous } } else { failed(e) }
+        })?;
         Ok(Self { ftp })
     }
 }
 
-fn tls_config() -> rustls::ClientConfig {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
-}
 
 impl Store for FtpStore {
     fn list(&mut self, dir: &str) -> std::io::Result<Vec<Entry>> {
@@ -148,17 +147,21 @@ pub struct DavStore {
 }
 
 impl DavStore {
-    pub fn connect(spec: &Spec, secret: Option<&str>) -> Result<Self, crate::ConnectError> {
+    pub fn connect(spec: &Spec, secret: Option<&str>, trust: Option<String>) -> Result<Self, crate::ConnectError> {
         let scheme = if spec.plain { "http" } else { "https" };
         let port = match (spec.port, spec.plain) {
             (Some(p), _) => format!(":{p}"),
             (None, true) => String::new(),
             (None, false) => String::new(),
         };
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|e| crate::ConnectError::Failed(e.to_string()))?;
+        let mut builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(60));
+        let mut seen = None;
+        if !spec.plain {
+            let (config, slot) = crate::certs::config(&spec.host, spec.port.unwrap_or(443), trust);
+            builder = builder.use_preconfigured_tls(config);
+            seen = Some(slot);
+        }
+        let http = builder.build().map_err(|e| crate::ConnectError::Failed(e.to_string()))?;
         let password = secret.map(str::to_owned).or_else(|| crate::secrets::load(&spec.secret_key()));
         let store = Self { http, base: format!("{scheme}://{}{port}", spec.host), user: spec.user.clone(), password };
         // Tried once: a refusal says a password is needed.
@@ -168,7 +171,10 @@ impl DavStore {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 Err(crate::ConnectError::NeedSecret { host: spec.label(), refused: store.password.is_some() })
             }
-            Err(e) => Err(crate::ConnectError::Failed(format!("{}: {e}", spec.label()))),
+            Err(e) => Err(seen
+                .as_ref()
+                .and_then(|s| crate::certs::verdict(&spec.label(), s))
+                .unwrap_or_else(|| crate::ConnectError::Failed(format!("{}: {e}", spec.label())))),
         }
     }
 
@@ -306,9 +312,18 @@ impl Store for DavStore {
 
 /// Opens the store of a spec.
 pub fn open_store(spec: &Spec, secret: Option<&str>) -> Result<Box<dyn Store>, crate::ConnectError> {
+    open_store_trusting(spec, secret, None)
+}
+
+/// [`open_store`], a new SFTP machine's key accepted (its fingerprint).
+pub fn open_store_trusting(spec: &Spec, secret: Option<&str>, trust: Option<String>) -> Result<Box<dyn Store>, crate::ConnectError> {
     match spec.protocol {
-        Protocol::Ftp | Protocol::Ftps => Ok(Box::new(FtpStore::connect(spec, secret)?)),
-        Protocol::Webdav => Ok(Box::new(DavStore::connect(spec, secret)?)),
+        Protocol::Ftp | Protocol::Ftps => Ok(Box::new(FtpStore::connect(spec, secret, trust)?)),
+        Protocol::Webdav => Ok(Box::new(DavStore::connect(spec, secret, trust)?)),
+        Protocol::Sftp => {
+            let access = crate::ssh::Access { secret: secret.map(str::to_owned), trust };
+            Ok(Box::new(crate::ssh::SftpStore::connect(spec, access)?))
+        }
         other => Err(crate::ConnectError::Failed(format!("{}: no copy for this protocol", other.name()))),
     }
 }
@@ -661,6 +676,24 @@ mod servers {
     fn a_real_webdav_server_is_copied_both_ways() {
         if let Ok(address) = std::env::var("PO_TEST_DAV") {
             round_trip(&address, None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod ftp_probe {
+    /// `PO_TEST_FTP=1` (the test servers running): logins one after the other.
+    #[test]
+    #[ignore]
+    fn logins_in_a_row() {
+        if std::env::var("PO_TEST_FTP").is_err() {
+            return;
+        }
+        let spec = crate::address::parse("ftp://po@127.0.0.1:2121/projet").unwrap();
+        for (i, secret) in [Some("nope"), Some("po-pass"), Some("po-pass"), None, Some("po-pass")].into_iter().enumerate() {
+            let t = std::time::Instant::now();
+            let r = super::FtpStore::connect(&spec, secret, None).map(|_| ());
+            eprintln!("  {i} {secret:?} -> {r:?} in {:.1} s", t.elapsed().as_secs_f32());
         }
     }
 }

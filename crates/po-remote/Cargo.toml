@@ -7,6 +7,8 @@ license.workspace = true
 description = "Projects on other machines: SSH (with a jump host), addresses in Auto mode, host keys and secrets"
 
 [dependencies]
+sha2 = "0.10"
+base64.workspace = true
 po-tools.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
@@ -18,13 +20,14 @@ tracing.workspace = true
 # changes between minor versions.
 russh = { version = "=0.65.4", default-features = false, features = ["ring", "flate2", "rsa"] }
 # FTP and FTPS (TLS on ring, as the rest of Po), and WebDAV over HTTP: blocking, on the copy's own thread.
+russh-sftp = "4.0"
 suppaftp = { version = "13.1", features = ["rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 reqwest = { workspace = true, features = ["blocking"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Security_Credentials"] }
+windows-sys = { workspace = true, features = ["Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Foundation"] }
 
 [dev-dependencies]
 tempfile.workspace = true

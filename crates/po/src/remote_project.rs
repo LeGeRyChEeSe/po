@@ -158,10 +158,19 @@ fn read_hidden(prompt: &str) -> Option<String> {
     (done && !text.is_empty()).then_some(text)
 }
 
-/// FTP, FTPS and WebDAV: no commands there, the session works on a copy (see
+/// SFTP, FTP, FTPS and WebDAV: no commands there, the session works on a copy (see
 /// [`po_remote::mirror`]).
 pub fn is_copied(spec: &Spec) -> bool {
-    matches!(spec.protocol, po_remote::Protocol::Ftp | po_remote::Protocol::Ftps | po_remote::Protocol::Webdav)
+    matches!(spec.protocol, po_remote::Protocol::Sftp | po_remote::Protocol::Ftp | po_remote::Protocol::Ftps | po_remote::Protocol::Webdav)
+}
+
+/// Where a copied folder starts when none is given: the home folder over SFTP, the root else.
+fn copy_root(spec: &Spec) -> String {
+    match (spec.path.is_empty(), spec.protocol) {
+        (false, _) => spec.path.clone(),
+        (true, po_remote::Protocol::Sftp) => "~".into(),
+        (true, _) => "/".into(),
+    }
 }
 
 /// The server this session's folder is a copy of.
@@ -445,7 +454,7 @@ pub async fn connect_for_phone(
     let spec = spec_from(info)?;
     match spec.protocol {
         po_remote::Protocol::Smb => return Err(t!("remote.smb_as_share").to_owned()),
-        _ if is_copied(&spec) => return connect_copy_for_phone(spec, secret, remember, add, name).await,
+        _ if is_copied(&spec) => return connect_copy_for_phone(spec, secret, remember, trust, add, name).await,
         _ => {}
     }
     let access = Access { secret: secret.clone(), trust };
@@ -489,11 +498,17 @@ pub async fn connect_for_phone(
 }
 
 /// FTP, FTPS, WebDAV from the phone: logged in once to check, added as a project to copy.
-async fn connect_copy_for_phone(spec: Spec, secret: Option<String>, remember: bool, add: bool, name: Option<String>) -> Result<RemoteState, String> {
+async fn connect_copy_for_phone(spec: Spec, secret: Option<String>, remember: bool, trust: Option<String>, add: bool, name: Option<String>) -> Result<RemoteState, String> {
     let (attempt, given) = (spec.clone(), secret.clone());
-    let opened = tokio::task::spawn_blocking(move || po_remote::mirror::open_store(&attempt, given.as_deref())).await.map_err(|e| e.to_string())?;
+    let opened = tokio::task::spawn_blocking(move || po_remote::mirror::open_store_trusting(&attempt, given.as_deref(), trust)).await.map_err(|e| e.to_string())?;
     match opened {
         Ok(_) => {}
+        Err(ConnectError::UnknownKey { host, algorithm, fingerprint }) => {
+            return Ok(RemoteState { status: "key".into(), host, algorithm, fingerprint, ..RemoteState::default() });
+        }
+        Err(ConnectError::ChangedKey { host, fingerprint }) => {
+            return Ok(RemoteState { status: "changed".into(), host, fingerprint, ..RemoteState::default() });
+        }
         Err(ConnectError::NeedSecret { host, refused }) => {
             if refused && secret.is_none() {
                 po_remote::secrets::forget(&spec.secret_key());
@@ -505,7 +520,7 @@ async fn connect_copy_for_phone(spec: Spec, secret: Option<String>, remember: bo
     if let Some(secret) = &secret {
         po_remote::secrets::store(&spec.secret_key(), spec.user.as_deref().unwrap_or(""), secret, remember)?;
     }
-    let root = if spec.path.is_empty() { "/".to_owned() } else { spec.path.clone() };
+    let root = copy_root(&spec);
     let mut state = RemoteState {
         status: "ok".into(),
         host: spec.label(),
@@ -530,7 +545,7 @@ fn folder_of(path: &str) -> String {
 pub async fn browse_for_phone(info: &RemoteSpecInfo, path: Option<&str>) -> Result<Vec<PlaceInfo>, String> {
     let spec = spec_from(info)?;
     if is_copied(&spec) {
-        let at = path.map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned).unwrap_or_else(|| if spec.path.is_empty() { "/".into() } else { spec.path.clone() });
+        let at = path.map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned).unwrap_or_else(|| copy_root(&spec));
         let names = tokio::task::spawn_blocking({
             let (spec, at) = (spec.clone(), at.clone());
             move || -> Result<Vec<String>, String> {
@@ -540,7 +555,7 @@ pub async fn browse_for_phone(info: &RemoteSpecInfo, path: Option<&str>) -> Resu
         })
         .await
         .map_err(|e| e.to_string())??;
-        let here = format!("/{}", at.trim_matches('/'));
+        let here = if at.starts_with('~') { at.trim_end_matches('/').to_owned() } else { format!("/{}", at.trim_matches('/')) };
         return Ok(places_of(&here, names));
     }
     let remote = match kept(&spec) {
@@ -591,5 +606,154 @@ mod tests {
         std::fs::write(dir.path().join(MARKER), serde_json::to_string(&Marker { spec: spec.clone() }).unwrap()).unwrap();
         assert_eq!(spec_at(dir.path()), Some(spec));
         assert_eq!(spec_at(&dir.path().join("nothing")), None);
+    }
+}
+
+#[cfg(test)]
+mod protocols {
+    //! Every protocol on real servers (`PO_TEST_SERVERS` = the test servers' data folder, their
+    //! keys in `PO_TEST_KEYS`): connected as the phone does, a folder browsed, a copy fetched
+    //! and a change sent back. `PO_TEST_PI`: also SSH on the Raspberry Pi with a key of the
+    //! keychain.
+    use super::*;
+    use po_wire::RemoteSpecInfo;
+
+    fn info(address: &str, protocol: &str, user: Option<&str>, key: Option<&str>) -> RemoteSpecInfo {
+        RemoteSpecInfo {
+            address: address.into(),
+            protocol: protocol.into(),
+            user: user.map(str::to_owned),
+            port: None,
+            path: None,
+            key: key.map(str::to_owned),
+            jump: None,
+        }
+    }
+
+    /// Connects as the phone does: a new machine's key accepted, the password given when asked.
+    async fn connect(info: &RemoteSpecInfo, password: Option<&str>) -> RemoteState {
+        let mut trust = None;
+        let mut secret = None;
+        for _ in 0..4 {
+            let state = connect_for_phone(info, secret.clone(), false, trust.clone(), false, None).await.unwrap_or_else(|e| panic!("{}: {e}", info.address));
+            eprintln!("  {} {} -> {}", info.protocol, info.address, state.status);
+            match state.status.as_str() {
+                "key" => trust = Some(state.fingerprint.clone()),
+                "secret" | "refused" => {
+                    secret = Some(password.unwrap_or_else(|| panic!("{}: a password asked", info.address)).to_owned());
+                }
+                _ => return state,
+            }
+        }
+        panic!("{}: never connected", info.address)
+    }
+
+    /// Fetches `projet` into a folder, changes a file there, sends it, and reads it on the server.
+    fn copy_round_trip(spec: &Spec, root: &str, served: &std::path::Path, secret: Option<&str>) {
+        let local = tempfile::tempdir().unwrap();
+        let store = po_remote::mirror::open_store(spec, secret).unwrap_or_else(|e| panic!("{}: {e}", spec.uri()));
+        let mut mirror = po_remote::mirror::Mirror::new(store, root, local.path());
+        mirror.fetch().unwrap();
+        assert!(local.path().join("src").join("main.py").is_file(), "{}: the copy came", spec.uri());
+        std::fs::write(local.path().join("NOTES.md"), "écrit depuis Po\n").unwrap();
+        mirror.send().unwrap();
+        let back = std::fs::read_to_string(served.join("projet").join("NOTES.md")).unwrap_or_default();
+        assert_eq!(back, "écrit depuis Po\n", "{}: the change reached the server", spec.uri());
+        let _ = std::fs::remove_file(served.join("projet").join("NOTES.md"));
+    }
+
+    async fn round_trip(spec: Spec, root: &'static str, served: std::path::PathBuf, secret: Option<&'static str>) {
+        tokio::task::spawn_blocking(move || copy_round_trip(&spec, root, &served, secret)).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn every_protocol_on_real_servers() {
+        let (Ok(data), Ok(keys)) = (std::env::var("PO_TEST_SERVERS"), std::env::var("PO_TEST_KEYS")) else { return };
+        let data = std::path::PathBuf::from(data);
+        let keychain = tempfile::tempdir().unwrap();
+        // SAFETY: this test alone sets it.
+        unsafe {
+            std::env::set_var("PO_KEYCHAIN_DIR", keychain.path());
+            std::env::set_var("PO_KNOWN_CERTS", keychain.path().join("known_certs"));
+        }
+        let began = std::time::Instant::now();
+        let lap = |what: &str| eprintln!("  [{:>5.1} s] {what}", began.elapsed().as_secs_f32());
+
+        // SFTP alone, with an encrypted key of the keychain.
+        let text = std::fs::read_to_string(std::path::Path::new(&keys).join("id_po_chiffree")).unwrap();
+        assert_eq!(po_remote::keys::import("t", &text, None).unwrap_err(), po_remote::keys::ImportError::NeedPassphrase);
+        let key = po_remote::keys::import("chiffrée", &text, Some("po-test-pass")).unwrap();
+        let keyed = format!("{}{}", po_remote::keys::PREFIX, key.id);
+        let sftp = info("po@127.0.0.1:2222", "sftp", None, Some(&keyed));
+        let state = connect(&sftp, None).await;
+        assert_eq!((state.status.as_str(), state.root.as_deref()), ("ok", Some("~")));
+        let places = browse_for_phone(&sftp, None).await.unwrap();
+        assert!(places.iter().any(|p| p.name == "projet"), "{places:?}");
+        round_trip(spec_from(&sftp).unwrap(), "/projet", data.join("sftp"), None).await;
+        lap("sftp, encrypted key");
+        // An RSA key from a file of the PC, unencrypted.
+        let rsa = po_remote::keys::import_file(&std::path::Path::new(&keys).join("id_po_rsa").display().to_string(), "", None).unwrap();
+        assert_eq!(rsa.kind, "RSA");
+        let state = connect(&info("po@127.0.0.1:2222", "sftp", None, Some(&format!("{}{}", po_remote::keys::PREFIX, rsa.id))), None).await;
+        assert_eq!(state.status, "ok");
+        // SFTP with a password, no key.
+        let state = connect(&info("po@127.0.0.1:2222", "sftp", None, None), Some("po-pass")).await;
+        assert_eq!(state.status, "ok");
+        // SSH where there is no shell: said plainly.
+        let shell = connect_for_phone(&info("po@127.0.0.1:2222", "ssh", None, Some(&keyed)), None, false, None, false, None).await;
+        eprintln!("  ssh on an SFTP-only server: {shell:?}");
+        assert!(shell.as_ref().is_err_and(|e| e.contains("choose SFTP")), "no shell there, said plainly");
+        lap("sftp, rsa, password, ssh refused");
+
+        // FTP, FTPS, WebDAV, with a password.
+        let ftp = info("ftp://po@127.0.0.1:2121/projet", "ftp", None, None);
+        assert_eq!(connect(&ftp, Some("po-pass")).await.status, "ok");
+        assert!(browse_for_phone(&info("ftp://po@127.0.0.1:2121/", "ftp", None, None), None).await.unwrap().iter().any(|p| p.name == "projet"));
+        round_trip(spec_from(&ftp).unwrap(), "/projet", data.join("ftp"), Some("po-pass")).await;
+        lap("ftp");
+        let ftps = info("ftps://po@127.0.0.1:2990/projet", "ftps", None, None);
+        let first = connect_for_phone(&ftps, Some("po-pass".into()), false, None, false, None).await.unwrap();
+        assert_eq!((first.status.as_str(), first.algorithm.as_str()), ("key", "TLS certificate"), "a self-signed certificate is shown to accept");
+        assert_eq!(connect(&ftps, Some("po-pass")).await.status, "ok");
+        round_trip(spec_from(&ftps).unwrap(), "/projet", data.join("ftps"), Some("po-pass")).await;
+        lap("ftps");
+        let dav = info("dav://po@127.0.0.1:8085/projet", "webdav", None, None);
+        assert_eq!(connect(&dav, Some("po-pass")).await.status, "ok");
+        round_trip(spec_from(&dav).unwrap(), "/projet", data.join("dav"), Some("po-pass")).await;
+        lap("webdav");
+        let davs = info("davs://po@127.0.0.1:8443/projet", "webdav", None, None);
+        assert_eq!(connect(&davs, Some("po-pass")).await.status, "ok");
+        round_trip(spec_from(&davs).unwrap(), "/projet", data.join("davs"), Some("po-pass")).await;
+        lap("webdav https");
+
+        // The Raspberry Pi over SSH with a key of the keychain only.
+        if let Ok(pi_key) = std::env::var("PO_TEST_PI") {
+            let bare = info("alex@192.168.1.2", "ssh", None, None);
+            let without = connect_for_phone(&bare, None, false, None, false, None).await.unwrap();
+            eprintln!("  pi without the key: {}", without.status);
+            let mine = po_remote::keys::import_file(&pi_key, "pi", None).unwrap();
+            let with = info("alex@192.168.1.2", "ssh", None, Some(&format!("{}{}", po_remote::keys::PREFIX, mine.id)));
+            let state = connect(&with, None).await;
+            assert_eq!(state.status, "ok");
+            eprintln!("  pi: {:?} {:?}", state.root, state.system);
+            po_remote::keys::remove(&mine.id).unwrap();
+            lap("pi");
+        }
+        // SMB: a share of the network, used as a folder of this PC (read only here).
+        if let Ok(share) = std::env::var("PO_TEST_SHARE") {
+            crate::projects::connect_share(&share, None, None, false).unwrap_or_else(|e| panic!("{share}: {e}"));
+            let inside = crate::projects::browse_with(Some(&share), false).unwrap();
+            eprintln!("  smb {share}: {} folders", inside.len());
+            assert!(crate::projects::connect_share(r"\\no-such-server-po\x", None, None, false).is_err());
+            lap("smb");
+        }
+        for k in po_remote::keys::list() {
+            po_remote::keys::remove(&k.id).unwrap();
+        }
+        po_remote::ssh::forget_host("127.0.0.1", 2222);
+        for s in [&ftp, &ftps, &dav, &davs, &info("po@127.0.0.1:2222", "sftp", None, None)] {
+            po_remote::secrets::forget(&spec_from(s).unwrap().secret_key());
+        }
     }
 }

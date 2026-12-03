@@ -11,8 +11,11 @@ pub enum Protocol {
     /// Found by Po: SSH when the machine answers on its port, else what it answers.
     #[default]
     Auto,
-    /// SSH: files and commands there (SFTP and SCP are SSH too).
+    /// SSH: files and commands there.
     Ssh,
+    /// SFTP alone: files only, over SSH - for the servers that give no shell (hostings,
+    /// chrooted accounts). The session works on a copy, as with FTP.
+    Sftp,
     Ftp,
     Ftps,
     /// A Windows share, used as a folder of this PC.
@@ -26,6 +29,7 @@ impl Protocol {
         match self {
             Protocol::Auto => "auto",
             Protocol::Ssh => "ssh",
+            Protocol::Sftp => "sftp",
             Protocol::Ftp => "ftp",
             Protocol::Ftps => "ftps",
             Protocol::Smb => "smb",
@@ -36,7 +40,8 @@ impl Protocol {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name.to_ascii_lowercase().as_str() {
             "auto" | "" => Protocol::Auto,
-            "ssh" | "sftp" | "scp" => Protocol::Ssh,
+            "ssh" => Protocol::Ssh,
+            "sftp" | "scp" => Protocol::Sftp,
             "ftp" => Protocol::Ftp,
             "ftps" => Protocol::Ftps,
             "smb" | "cifs" => Protocol::Smb,
@@ -47,7 +52,7 @@ impl Protocol {
 
     pub fn default_port(self) -> u16 {
         match self {
-            Protocol::Auto | Protocol::Ssh => 22,
+            Protocol::Auto | Protocol::Ssh | Protocol::Sftp => 22,
             Protocol::Ftp => 21,
             Protocol::Ftps => 21,
             Protocol::Smb => 445,
@@ -206,7 +211,7 @@ mod tests {
         let ssh = read("ssh://u@h:2222/srv/app");
         assert_eq!((ssh.protocol, ssh.port(), ssh.path.as_str()), (Protocol::Ssh, 2222, "/srv/app"));
         assert_eq!(ssh.uri(), "ssh://u@h:2222/srv/app");
-        assert_eq!(read("sftp://h/p").protocol, Protocol::Ssh);
+        assert_eq!(read("sftp://h/p").protocol, Protocol::Sftp);
         assert_eq!(read("ftp://u@h/www").protocol, Protocol::Ftp);
         assert_eq!(read("ftps://h:990/").port(), 990);
         let dav = read("https://cloud.example/remote.php/dav/files/u/");

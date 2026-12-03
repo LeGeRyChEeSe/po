@@ -1102,6 +1102,10 @@ fn forget(id: &str) -> Result<(), String> {
     std::fs::rename(&from, bin.join(format!("{id}.json"))).map_err(|e| e.to_string())
 }
 
+fn key_info(k: po_remote::keys::KeyInfo) -> po_wire::KeyInfo {
+    po_wire::KeyInfo { id: k.id, label: k.label, kind: k.kind, fingerprint: k.fingerprint, public: k.public, encrypted: k.encrypted, added: k.added }
+}
+
 fn done(answer: Result<Value, String>) -> Reply {
     match answer {
         Ok(v) if v["error"].as_bool() == Some(true) => Reply::Error { message: v["text"].as_str().unwrap_or_default().to_owned() },
@@ -1315,7 +1319,29 @@ impl Backend for Service {
                     Err(message) => Reply::Error { message },
                 }
             }
-            Request::Browse { path, images } => match crate::projects::browse_with(path.as_deref(), images) {
+            Request::Browse { path, keys: true, .. } => match crate::projects::browse_keys(path.as_deref()) {
+                Ok(places) => Reply::Places { places },
+                Err(message) => Reply::Error { message },
+            },
+            Request::Keys => Reply::Keys { keys: po_remote::keys::list().into_iter().map(key_info).collect() },
+            Request::KeyImport { label, text, path, passphrase } => {
+                let done = match (text, path) {
+                    (Some(text), _) => po_remote::keys::import(&label, &text, passphrase.as_deref()),
+                    (None, Some(path)) => po_remote::keys::import_file(&path, &label, passphrase.as_deref()),
+                    (None, None) => Err(po_remote::keys::ImportError::Failed("no key given".into())),
+                };
+                match done {
+                    Ok(key) => Reply::KeyImported { key: Some(key_info(key)), need: None },
+                    Err(po_remote::keys::ImportError::NeedPassphrase) => Reply::KeyImported { key: None, need: Some("passphrase".into()) },
+                    Err(po_remote::keys::ImportError::WrongPassphrase) => Reply::KeyImported { key: None, need: Some("wrong".into()) },
+                    Err(other) => Reply::Error { message: other.to_string() },
+                }
+            }
+            Request::KeyRemove { id } => match po_remote::keys::remove(&id) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::Browse { path, images, .. } => match crate::projects::browse_with(path.as_deref(), images) {
                 Ok(places) => Reply::Places { places },
                 Err(message) => Reply::Error { message },
             },

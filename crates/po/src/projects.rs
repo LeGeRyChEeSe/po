@@ -295,6 +295,36 @@ fn starts() -> Vec<Place> {
     places
 }
 
+/// The subfolders of `path` and the files there that may be private keys (by their names);
+/// `~/.ssh` when no path is given.
+pub fn browse_keys(path: Option<&str>) -> Result<Vec<Place>, String> {
+    let folder = match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => po_remote::keys::default_folder().filter(|d| d.is_dir()).or_else(dirs::home_dir).ok_or("no home folder")?,
+    };
+    let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(&folder).map_err(|e| po_i18n::t!("projects.cannot_read", path = folder.display(), err = e))?.flatten().collect();
+    let mut places: Vec<Place> = Vec::new();
+    if let Some(parent) = folder.parent() {
+        places.push(Place { name: "..".into(), path: parent.display().to_string(), file: false });
+    }
+    let mut dirs: Vec<Place> = entries
+        .iter()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| Place { name: e.file_name().to_string_lossy().into_owned(), path: e.path().display().to_string(), file: false })
+        .collect();
+    dirs.sort_by_key(|p| p.name.to_lowercase());
+    let mut keys: Vec<Place> = entries
+        .iter()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && po_remote::keys::looks_like_key(&e.file_name().to_string_lossy()))
+        .filter(|e| e.metadata().is_ok_and(|m| m.len() < 64 * 1024))
+        .map(|e| Place { name: e.file_name().to_string_lossy().into_owned(), path: e.path().display().to_string(), file: true })
+        .collect();
+    keys.sort_by_key(|p| p.name.to_lowercase());
+    places.extend(dirs);
+    places.extend(keys);
+    Ok(places)
+}
+
 /// Connects a network share (`\\server\share`) with a user and a password, for this session of
 /// Windows; `remember`: Windows keeps the password (its credential manager) and connects again
 /// by itself. Without a password, only checks that the share answers.

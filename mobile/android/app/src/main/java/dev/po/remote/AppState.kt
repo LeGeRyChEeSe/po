@@ -572,6 +572,31 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** The folders in `path` on the PC, or where to start. */
+    /** Po's keychain on the PC. */
+    fun keys(pc: String, done: (List<uniffi.po_mobile.KeyRec>) -> Unit) {
+        work(null, { app.core.keys(pc) }, failed = { done(emptyList()) }, done = done)
+    }
+
+    /** Adds a private key (its text from the phone, or a file of the PC); `null` when it is not one. */
+    fun keyImport(pc: String, label: String, text: String?, path: String?, passphrase: String?, done: (uniffi.po_mobile.KeyImportRec?) -> Unit) {
+        app.io.execute {
+            val result = runCatching { app.core.keyImport(pc, label, text, path, passphrase) }
+            ui {
+                result.exceptionOrNull()?.let { toast = it.message }
+                done(result.getOrNull())
+            }
+        }
+    }
+
+    fun keyRemove(pc: String, id: String, done: () -> Unit) {
+        work(null, { app.core.keyRemove(pc, id) }) { done() }
+    }
+
+    /** The PC's folders and its files that may be private keys (`~/.ssh` when `path` is null). */
+    fun browseKeys(pc: String, path: String?, done: (List<uniffi.po_mobile.PlaceRec>) -> Unit) {
+        work(null, { app.core.browseKeys(pc, path) }, failed = { done(emptyList()) }, done = done)
+    }
+
     fun browse(pc: String, path: String?, images: Boolean = false, done: (List<uniffi.po_mobile.PlaceRec>) -> Unit) {
         work(null, { app.core.browse(pc, path, images) }, failed = { done(emptyList()) }, done = done)
     }

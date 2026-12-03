@@ -46,13 +46,26 @@ import uniffi.po_mobile.RemoteProbeRec
 import uniffi.po_mobile.RemoteSpecRec
 import uniffi.po_mobile.RemoteStateRec
 
-/** The protocols offered, Auto first: what the PC finds on the machine. */
-private val Protocols = listOf("auto", "ssh", "jump", "sftp", "scp", "ftp", "ftps", "smb", "webdav")
+/**
+ * The protocols offered, Auto first (what the PC finds on the machine). SSH works there (files
+ * and commands); SFTP, FTP, FTPS and WebDAV give files only: the session works on a copy.
+ * SCP is SSH's own copy, the same as SFTP here; a tunnel is an option of SSH and SFTP.
+ */
+private val Protocols = listOf("auto", "ssh", "sftp", "ftp", "ftps", "webdav", "smb")
+
+/** Over SSH: a key of the keychain, or a password. */
+private fun overSsh(p: String) = p == "auto" || p == "ssh" || p == "sftp"
+
+private fun defaultPort(p: String) = when (p) {
+    "ftp", "ftps" -> "21"
+    "webdav" -> "443"
+    "smb" -> "445"
+    else -> "22"
+}
 
 @Composable
 private fun protocolName(p: String): String = when (p) {
     "auto" -> stringResource(R.string.rm_auto)
-    "jump" -> stringResource(R.string.rm_jump)
     "ssh" -> "SSH"
     "sftp" -> "SFTP"
     "scp" -> "SCP"
@@ -76,7 +89,10 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
     var more by remember { mutableStateOf(false) }
     var user by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
+    // The key of Po's keychain (its id), none: the PC's own keys (~/.ssh).
+    var keyId by remember { mutableStateOf<String?>(null) }
+    // Over SSH: by key or by password.
+    var byPassword by remember { mutableStateOf(false) }
     var jump by remember { mutableStateOf("") }
     var probe by remember { mutableStateOf<RemoteProbeRec?>(null) }
     var probing by remember { mutableStateOf(false) }
@@ -103,12 +119,12 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
 
     fun spec(path: String? = null) = RemoteSpecRec(
         address = address.trim(),
-        protocol = if (protocol == "jump") "ssh" else protocol,
+        protocol = protocol,
         user = user.trim().ifBlank { null },
         port = port.trim().toUShortOrNull(),
         path = path,
-        key = key.trim().ifBlank { null },
-        jump = jump.trim().ifBlank { null },
+        key = if (overSsh(protocol) && !byPassword) keyId?.let { "keychain:$it" } else null,
+        jump = if (overSsh(protocol)) jump.trim().ifBlank { null } else null,
     )
 
     fun connect(path: String? = null, add: Boolean = false) {
@@ -152,27 +168,55 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
         ProbeLine(probe, probing)
         Text(stringResource(R.string.rm_protocol), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Protocols.forEach { p -> Pill(protocolName(p), protocol == p) { protocol = p; if (p == "jump") more = true } }
+            Protocols.forEach { p -> Pill(protocolName(p), protocol == p) { protocol = p } }
         }
-        when (protocol) {
-            "smb" -> Text(stringResource(R.string.rm_smb_hint), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            "ftp", "ftps", "webdav" -> Text(stringResource(R.string.rm_copied), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            "sftp", "scp" -> Text(stringResource(R.string.rm_over_ssh), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        // What each protocol does, in one line.
         Text(
-            if (more) stringResource(R.string.rm_less) else stringResource(R.string.rm_more), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { more = !more }.padding(vertical = 6.dp),
+            stringResource(when (protocol) {
+                "auto" -> R.string.rm_what_auto
+                "ssh" -> R.string.rm_what_ssh
+                "sftp" -> R.string.rm_what_sftp
+                "smb" -> R.string.rm_smb_hint
+                else -> R.string.rm_copied
+            }),
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (more) {
+        if (protocol != "smb") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(user, { user = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.pj_share_user)) }, placeholder = { probe?.user?.let { Text(it) } })
                 OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, singleLine = true, modifier = Modifier.width(96.dp), label = { Text(stringResource(R.string.rm_port)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), placeholder = { Text("22") })
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), placeholder = { Text(defaultPort(protocol)) })
             }
-            OutlinedTextField(key, { key = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rm_key)) }, placeholder = { Text(probe?.key ?: "~/.ssh/id_ed25519") })
-            OutlinedTextField(jump, { jump = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rm_jump_host)) }, placeholder = { Text(probe?.jump ?: "user@passerelle") })
         }
-        val asking = askPassword
+        if (overSsh(protocol)) {
+            // By key (Po's keychain or the PC's own) or by password: SSH and SFTP take both.
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill(stringResource(R.string.rm_by_key), !byPassword) { byPassword = false }
+                Pill(stringResource(R.string.rm_by_password), byPassword) { byPassword = true }
+            }
+            if (!byPassword) KeyChooser(state, pc, keyId) { keyId = it }
+        }
+        // FTP, FTPS, WebDAV take a password only (no private keys there); SSH when chosen.
+        if (protocol == "ftp" || protocol == "ftps" || protocol == "webdav" || (overSsh(protocol) && byPassword)) {
+            OutlinedTextField(
+                password, { password = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rm_password)) },
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+            Row(Modifier.fillMaxWidth().clickable { remember = !remember }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(remember, { remember = it })
+                Text(stringResource(R.string.rm_remember), fontSize = 13.sp)
+            }
+        }
+        if (overSsh(protocol)) {
+            Text(
+                if (more) stringResource(R.string.rm_less) else stringResource(R.string.rm_more), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { more = !more }.padding(vertical = 6.dp),
+            )
+            if (more) {
+                OutlinedTextField(jump, { jump = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rm_jump_host)) }, placeholder = { Text(probe?.jump ?: "user@passerelle") })
+            }
+        }
+        val asking = askPassword?.takeIf { !(protocol == "ftp" || protocol == "ftps" || protocol == "webdav" || (overSsh(protocol) && byPassword)) }
         if (asking != null) {
             Text(stringResource(R.string.rm_password_for, asking), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
@@ -188,7 +232,7 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
             Spacer(Modifier.weight(1f))
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            TextButton(enabled = !busy && address.isNotBlank() && (asking == null || password.isNotBlank() || key.isNotBlank()), onClick = {
+            TextButton(enabled = !busy && address.isNotBlank() && (asking == null || password.isNotBlank()), onClick = {
                 if (protocol == "smb") onShare() else connect()
             }) { Text(stringResource(R.string.connect), fontWeight = FontWeight.SemiBold) }
         }

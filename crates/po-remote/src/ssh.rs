@@ -138,7 +138,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// The private keys tried, in order: the one named, then the usual ones of `~/.ssh`.
 fn key_files(spec: &Spec) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = spec.key.iter().map(|k| PathBuf::from(crate::ssh_config::expand_home(k))).collect();
+    let mut files: Vec<PathBuf> = spec.key.iter().filter(|k| !k.starts_with(crate::keys::PREFIX)).map(|k| PathBuf::from(crate::ssh_config::expand_home(k))).collect();
     if let Some(ssh) = dirs::home_dir().map(|h| h.join(".ssh")) {
         for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
             let file = ssh.join(name);
@@ -197,6 +197,14 @@ fn open<'a>(spec: &'a Spec, access: &'a Access) -> std::pin::Pin<Box<dyn std::fu
 async fn authenticate(session: &mut Session, spec: &Spec, access: &Access) -> Result<(), ConnectError> {
     let user = spec.user.clone().unwrap_or_else(local_user);
     let hash = session.best_supported_rsa_hash().await.ok().flatten().flatten();
+    // A key of Po's keychain, named for this connection, first.
+    if let Some(id) = spec.key.as_deref().and_then(|k| k.strip_prefix(crate::keys::PREFIX)) {
+        let key = crate::keys::load(id).map_err(ConnectError::Failed)?;
+        let attempt = session.authenticate_publickey(user.clone(), PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await;
+        if attempt.is_ok_and(|r| r.success()) {
+            return Ok(());
+        }
+    }
     for file in key_files(spec) {
         let key = match russh::keys::load_secret_key(&file, None) {
             Ok(key) => key,
@@ -219,6 +227,88 @@ async fn authenticate(session: &mut Session, spec: &Spec, access: &Access) -> Re
         Ok(result) if result.success() => Ok(()),
         Ok(_) => Err(ConnectError::NeedSecret { host: spec.label(), refused: true }),
         Err(e) => Err(ConnectError::Failed(format!("{}: {e}", spec.label()))),
+    }
+}
+
+/// Files over SFTP (a server without a shell): the copy's store. Its connection runs on a
+/// runtime of its own, the copy being made from threads that wait.
+pub struct SftpStore {
+    runtime: Option<tokio::runtime::Runtime>,
+    sftp: russh_sftp::client::SftpSession,
+    _link: Link,
+    /// The home folder, for `~` and relative paths.
+    home: String,
+}
+
+impl SftpStore {
+    pub fn connect(spec: &Spec, access: Access) -> Result<Self, ConnectError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(|e| ConnectError::Failed(e.to_string()))?;
+        let (link, sftp, home) = runtime.block_on(async {
+            let link = open(spec, &access).await?;
+            let channel = link.session.channel_open_session().await.map_err(|e| ConnectError::Failed(e.to_string()))?;
+            channel.request_subsystem(true, "sftp").await.map_err(|e| ConnectError::Failed(format!("{}: no SFTP there ({e})", spec.label())))?;
+            let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.map_err(|e| ConnectError::Failed(format!("{}: SFTP: {e}", spec.label())))?;
+            let home = sftp.canonicalize(".").await.map(|h| h.to_string()).unwrap_or_else(|_| "/".into());
+            Ok::<_, ConnectError>((link, sftp, home))
+        })?;
+        Ok(Self { runtime: Some(runtime), sftp, _link: link, home })
+    }
+
+    fn wait<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+        self.runtime.as_ref().expect("alive until dropped").block_on(work)
+    }
+
+    fn path(&self, path: &str) -> String {
+        match path {
+            "" | "~" => self.home.clone(),
+            p if p.starts_with("~/") => format!("{}/{}", self.home.trim_end_matches('/'), &p[2..]),
+            p if !p.starts_with('/') => format!("{}/{p}", self.home.trim_end_matches('/')),
+            p => p.to_owned(),
+        }
+    }
+}
+
+impl crate::mirror::Store for SftpStore {
+    fn list(&mut self, dir: &str) -> std::io::Result<Vec<crate::mirror::Entry>> {
+        let dir = self.path(dir);
+        let entries = self.wait(self.sftp.read_dir(dir)).map_err(std::io::Error::other)?;
+        Ok(entries
+            .filter_map(|e| {
+                let name = e.file_name().to_string();
+                if name == "." || name == ".." {
+                    return None;
+                }
+                let meta = e.metadata();
+                let size = meta.size.unwrap_or(0);
+                Some(crate::mirror::Entry { dir: meta.is_dir(), size, stamp: format!("{size}:{}", meta.mtime.unwrap_or(0)), name })
+            })
+            .collect())
+    }
+
+    fn get(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+        let path = self.path(path);
+        self.wait(self.sftp.read(path)).map_err(std::io::Error::other)
+    }
+
+    fn put(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let path = self.path(path);
+        let parent = path.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
+        let mut made = String::new();
+        for part in parent.split('/').filter(|p| !p.is_empty()) {
+            made.push('/');
+            made.push_str(part);
+            let _ = self.wait(self.sftp.create_dir(made.clone()));
+        }
+        self.wait(self.sftp.write(path, bytes)).map_err(std::io::Error::other)
+    }
+}
+
+impl Drop for SftpStore {
+    /// Its runtime stops without waiting: the store may be dropped where nothing may wait.
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
     }
 }
 
@@ -363,6 +453,11 @@ impl RemoteHost for SshHost {
                     }
                 }
                 ChannelMsg::ExitStatus { exit_status } => out.status = Some(exit_status),
+                // The command itself refused: no shell for this account.
+                ChannelMsg::Failure => {
+                    reaper.done = true;
+                    return Err(std::io::Error::other(NO_SHELL));
+                }
                 _ => {}
             }
         }
@@ -388,13 +483,23 @@ p=$1; case "$p" in "~") p=$HOME;; "~/"*) p="$HOME/${p#??}";; "") p=$HOME;; esac
 command -v bash >/dev/null 2>&1 && echo bash || echo sh
 command -v rg >/dev/null 2>&1 && echo rg || echo no"#;
 
+const NO_SHELL: &str = "this machine gives no shell (an account for files only?): choose SFTP, Po then works on a copy of the folder";
+
 async fn probe(host: &dyn RemoteHost, path: &str) -> Result<Found, String> {
     let script = format!("set -- {}\n{PROBE}", quote(path));
     let out = host.exec(&script, None, Duration::from_secs(20), None).await.map_err(|e| e.to_string())?;
+    if out.timed_out && out.stdout.is_empty() {
+        return Err(NO_SHELL.into());
+    }
     let text = out.stdout_text();
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() < 6 {
-        return Err(format!("the machine did not answer as a POSIX system: {}", out.stderr_text()));
+        let said = out.stderr_text();
+        // Nothing at all: the account gives no shell (SFTP only, a hosting's).
+        if text.trim().is_empty() && said.trim().is_empty() {
+            return Err(NO_SHELL.into());
+        }
+        return Err(format!("the machine did not answer as a POSIX system: {said}"));
     }
     let system = match lines[1].trim() {
         "" => lines[0].trim().to_owned(),

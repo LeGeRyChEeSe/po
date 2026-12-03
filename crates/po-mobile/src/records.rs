@@ -309,6 +309,30 @@ pub struct StudioSourceRec {
     pub error: Option<String>,
 }
 
+/// A private key of Po's keychain (never the key itself).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyRec {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub fingerprint: String,
+    pub public: String,
+    pub encrypted: bool,
+}
+
+impl From<po_wire::KeyInfo> for KeyRec {
+    fn from(k: po_wire::KeyInfo) -> Self {
+        Self { id: k.id, label: k.label, kind: k.kind, fingerprint: k.fingerprint, public: k.public, encrypted: k.encrypted }
+    }
+}
+
+/// A key added, or what is needed (`passphrase`, `wrong`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyImportRec {
+    pub key: Option<KeyRec>,
+    pub need: Option<String>,
+}
+
 /// What a support request would send.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SupportDraftRec {

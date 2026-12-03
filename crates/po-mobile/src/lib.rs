@@ -679,8 +679,36 @@ impl PoCore {
     }
 
     /// The folders in `path` on the PC, or where to start.
+    /// Po's keychain on the PC.
+    pub fn keys(&self, pc: String) -> Result<Vec<KeyRec>, CoreError> {
+        match self.call(&pc, Request::Keys, 20)? {
+            Reply::Keys { keys } => Ok(keys.into_iter().map(KeyRec::from).collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Adds a private key: its text (a file of the phone) or a file of the PC (`path`).
+    pub fn key_import(&self, pc: String, label: String, text: Option<String>, path: Option<String>, passphrase: Option<String>) -> Result<KeyImportRec, CoreError> {
+        match self.call(&pc, Request::KeyImport { label, text, path, passphrase }, 30)? {
+            Reply::KeyImported { key, need } => Ok(KeyImportRec { key: key.map(KeyRec::from), need }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    pub fn key_remove(&self, pc: String, id: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::KeyRemove { id }, 20)
+    }
+
+    /// The folders of the PC and the files there that may be private keys (`~/.ssh` first).
+    pub fn browse_keys(&self, pc: String, path: Option<String>) -> Result<Vec<PlaceRec>, CoreError> {
+        match self.call(&pc, Request::Browse { path, images: false, keys: true }, 20)? {
+            Reply::Places { places } => Ok(places.into_iter().map(PlaceRec::from).collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     pub fn browse(&self, pc: String, path: Option<String>, images: bool) -> Result<Vec<PlaceRec>, CoreError> {
-        match self.call(&pc, Request::Browse { path, images }, 20)? {
+        match self.call(&pc, Request::Browse { path, images, keys: false }, 20)? {
             Reply::Places { places } => Ok(places.into_iter().map(PlaceRec::from).collect()),
             Reply::Error { message } => Err(CoreError::Pc { reason: message }),
             other => Err(CoreError::Pc { reason: format!("{other:?}") }),
