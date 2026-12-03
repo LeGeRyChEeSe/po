@@ -465,6 +465,9 @@
     <string name="md_loaded">chargé</string>
     <string name="md_default">par défaut</string>
     <string name="md_too_big">Probablement trop gros pour ce PC (estimation)</string>
+    <string name="md_risky_title">Ce modèle risque de ne pas tenir</string>
+    <string name="md_risky_text">D\'après l\'estimation de Po, %1$s est trop gros pour la mémoire de ce PC : son chargement peut échouer, ou ralentir fortement le PC.</string>
+    <string name="md_risky_go">Charger quand même</string>
     <string name="md_fit_vram">≈ tient sur une carte (estimation)</string>
     <string name="md_fit_split">≈ tient sur vos cartes réunies (estimation)</string>
     <string name="md_fit_ram">≈ en partie dans la mémoire du PC, plus lent (estimation)</string>

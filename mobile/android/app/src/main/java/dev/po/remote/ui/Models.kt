@@ -38,6 +38,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -140,6 +142,17 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onClick: () -> Unit) {
 @Composable
 internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (ModelChoiceRec) -> Unit, onClose: () -> Unit) {
     LaunchedEffect(pc) { state.loadModelChoices(pc) }
+    // A model Po thinks too big is loaded only once the user knows what may happen.
+    var risky by remember { mutableStateOf<ModelChoiceRec?>(null) }
+    risky?.let { m ->
+        AlertDialog(
+            onDismissRequest = { risky = null },
+            title = { Text(stringResource(R.string.md_risky_title)) },
+            text = { Text(stringResource(R.string.md_risky_text, m.label)) },
+            confirmButton = { TextButton(onClick = { risky = null; onPick(m) }) { Text(stringResource(R.string.md_risky_go)) } },
+            dismissButton = { TextButton(onClick = { risky = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
@@ -148,7 +161,7 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (Mo
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
             } else {
                 LazyColumn(Modifier.heightIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(list, key = { it.id }) { m -> ModelChoiceCard(m) { onPick(m) } }
+                    items(list, key = { it.id }) { m -> ModelChoiceCard(m) { if (!m.loaded && (m.fit == "too_big" || m.fits == false)) risky = m else onPick(m) } }
                     item { ModelOffers(state, pc) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
