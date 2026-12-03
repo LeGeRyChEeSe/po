@@ -650,4 +650,25 @@
     <string name="rk_remove">Remove</string>
     <string name="rk_remove_title">Remove this key?</string>
     <string name="rk_remove_text">%1$s leaves Po\'s keychain (its file on the PC, if any, stays).</string>
+    <string name="ri_identity">Identity</string>
+    <string name="ri_none">None</string>
+    <string name="ri_new">New identity</string>
+    <string name="ri_manage">Identities</string>
+    <string name="ri_with_key">key</string>
+    <string name="ri_with_password">password</string>
+    <string name="ri_new_title">New identity</string>
+    <string name="ri_edit_title">Change the identity</string>
+    <string name="ri_hint">A user with a key and/or a password, kept under a name and picked for any connection. Changing it changes every connection that uses it.</string>
+    <string name="ri_name">Name</string>
+    <string name="ri_name_hint">e.g. Me on the servers</string>
+    <string name="ri_no_key">No key</string>
+    <string name="ri_password_kept">Kept: leave empty to keep it</string>
+    <string name="ri_forget_password">Forget its password</string>
+    <string name="ri_password_forgotten">Password forgotten on save</string>
+    <string name="ri_password_where">The password stays on the PC, in the Windows Credential Manager.</string>
+    <string name="ri_save">Save</string>
+    <string name="ri_identities">Identities</string>
+    <string name="ri_edit">Change</string>
+    <string name="ri_remove_title">Remove this identity?</string>
+    <string name="ri_remove_text">%1$s and its password leave Po (its key stays in the keychain). The connections that used it ask again.</string>
 </resources>

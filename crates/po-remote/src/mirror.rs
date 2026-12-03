@@ -83,7 +83,7 @@ impl FtpStore {
             Ftp::Plain(suppaftp::FtpStream::connect(address).map_err(failed)?)
         };
         let user = spec.user.clone().unwrap_or_else(|| "anonymous".into());
-        let password = secret.map(str::to_owned).or_else(|| crate::secrets::load(&spec.secret_key()));
+        let password = secret.map(str::to_owned).or_else(|| crate::identities::password_for(spec));
         let anonymous = password.is_none();
         let pass = password.unwrap_or_else(|| "po@".into());
         if let Err(e) = ftp!(&mut ftp, login, user.as_str(), pass.as_str()) {
@@ -162,7 +162,7 @@ impl DavStore {
             seen = Some(slot);
         }
         let http = builder.build().map_err(|e| crate::ConnectError::Failed(e.to_string()))?;
-        let password = secret.map(str::to_owned).or_else(|| crate::secrets::load(&spec.secret_key()));
+        let password = secret.map(str::to_owned).or_else(|| crate::identities::password_for(spec));
         let store = Self { http, base: format!("{scheme}://{}{port}", spec.host), user: spec.user.clone(), password };
         // Tried once: a refusal says a password is needed.
         let root = if spec.path.is_empty() { "/".to_owned() } else { spec.path.clone() };
@@ -317,6 +317,9 @@ pub fn open_store(spec: &Spec, secret: Option<&str>) -> Result<Box<dyn Store>, c
 
 /// [`open_store`], a new SFTP machine's key accepted (its fingerprint).
 pub fn open_store_trusting(spec: &Spec, secret: Option<&str>, trust: Option<String>) -> Result<Box<dyn Store>, crate::ConnectError> {
+    let mut resolved = spec.clone();
+    crate::identities::apply(&mut resolved);
+    let spec = &resolved;
     match spec.protocol {
         Protocol::Ftp | Protocol::Ftps => Ok(Box::new(FtpStore::connect(spec, secret, trust)?)),
         Protocol::Webdav => Ok(Box::new(DavStore::connect(spec, secret, trust)?)),

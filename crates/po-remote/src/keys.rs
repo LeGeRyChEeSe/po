@@ -67,7 +67,9 @@ pub fn list() -> Vec<KeyInfo> {
     let mut keys: Vec<KeyInfo> = entries
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok())
+        .filter_map(|e| serde_json::from_str::<KeyInfo>(&std::fs::read_to_string(e.path()).ok()?).ok())
+        // A key is its sealed file and what is shown of it; any other file is not one.
+        .filter(|k| !k.id.is_empty() && dir.join(format!("{}.key", k.id)).is_file())
         .collect();
     keys.sort_by_key(|k| std::cmp::Reverse(k.added));
     keys

@@ -93,6 +93,8 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
     var keyId by remember { mutableStateOf<String?>(null) }
     // Over SSH: by key or by password.
     var byPassword by remember { mutableStateOf(false) }
+    // An identity of Po: its user, key and password, instead of the fields.
+    var identity by remember { mutableStateOf<uniffi.po_mobile.IdentityRec?>(null) }
     var jump by remember { mutableStateOf("") }
     var probe by remember { mutableStateOf<RemoteProbeRec?>(null) }
     var probing by remember { mutableStateOf(false) }
@@ -120,10 +122,11 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
     fun spec(path: String? = null) = RemoteSpecRec(
         address = address.trim(),
         protocol = protocol,
-        user = user.trim().ifBlank { null },
+        identity = identity?.id,
+        user = if (identity != null) null else user.trim().ifBlank { null },
         port = port.trim().toUShortOrNull(),
         path = path,
-        key = if (overSsh(protocol) && !byPassword) keyId?.let { "keychain:$it" } else null,
+        key = if (identity == null && overSsh(protocol) && !byPassword) keyId?.let { "keychain:$it" } else null,
         jump = if (overSsh(protocol)) jump.trim().ifBlank { null } else null,
     )
 
@@ -181,14 +184,16 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
             }),
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (protocol != "smb") IdentityChooser(state, pc, identity?.id) { identity = it }
+        val own = identity == null
         if (protocol != "smb") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(user, { user = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.pj_share_user)) }, placeholder = { probe?.user?.let { Text(it) } })
+                if (own) OutlinedTextField(user, { user = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.pj_share_user)) }, placeholder = { probe?.user?.let { Text(it) } })
                 OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, singleLine = true, modifier = Modifier.width(96.dp), label = { Text(stringResource(R.string.rm_port)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), placeholder = { Text(defaultPort(protocol)) })
             }
         }
-        if (overSsh(protocol)) {
+        if (own && overSsh(protocol)) {
             // By key (Po's keychain or the PC's own) or by password: SSH and SFTP take both.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill(stringResource(R.string.rm_by_key), !byPassword) { byPassword = false }
@@ -197,7 +202,7 @@ internal fun ConnectRemote(state: AppState, pc: String, onBack: () -> Unit, onSh
             if (!byPassword) KeyChooser(state, pc, keyId) { keyId = it }
         }
         // FTP, FTPS, WebDAV take a password only (no private keys there); SSH when chosen.
-        if (protocol == "ftp" || protocol == "ftps" || protocol == "webdav" || (overSsh(protocol) && byPassword)) {
+        if (own && (protocol == "ftp" || protocol == "ftps" || protocol == "webdav" || (overSsh(protocol) && byPassword))) {
             OutlinedTextField(
                 password, { password = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rm_password)) },
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

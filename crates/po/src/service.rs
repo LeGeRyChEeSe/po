@@ -1102,6 +1102,10 @@ fn forget(id: &str) -> Result<(), String> {
     std::fs::rename(&from, bin.join(format!("{id}.json"))).map_err(|e| e.to_string())
 }
 
+fn identity_info(i: po_remote::identities::Identity) -> po_wire::IdentityInfo {
+    po_wire::IdentityInfo { id: i.id, label: i.label, user: i.user, key: i.key, password: i.password }
+}
+
 fn key_info(k: po_remote::keys::KeyInfo) -> po_wire::KeyInfo {
     po_wire::KeyInfo { id: k.id, label: k.label, kind: k.kind, fingerprint: k.fingerprint, public: k.public, encrypted: k.encrypted, added: k.added }
 }
@@ -1337,6 +1341,17 @@ impl Backend for Service {
                     Err(other) => Reply::Error { message: other.to_string() },
                 }
             }
+            Request::Identities => Reply::Identities { identities: po_remote::identities::list().into_iter().map(identity_info).collect() },
+            Request::IdentitySave { id, label, user, key, password } => {
+                match po_remote::identities::save(id.as_deref(), &label, &user, key.as_deref(), password.as_deref()) {
+                    Ok(identity) => Reply::Done { text: identity.id },
+                    Err(message) => Reply::Error { message },
+                }
+            }
+            Request::IdentityRemove { id } => match po_remote::identities::remove(&id) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::KeyRemove { id } => match po_remote::keys::remove(&id) {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },

@@ -572,6 +572,23 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** The folders in `path` on the PC, or where to start. */
+    /** Po's identities on the PC. */
+    fun identities(pc: String, done: (List<uniffi.po_mobile.IdentityRec>) -> Unit) {
+        work(null, { app.core.identities(pc) }, failed = { done(emptyList()) }, done = done)
+    }
+
+    /** Adds an identity (`id` null) or changes one; `done` gets its id. */
+    fun identitySave(pc: String, id: String?, label: String, user: String, key: String?, password: String?, failed: (String) -> Unit, done: (String) -> Unit) {
+        app.io.execute {
+            val result = runCatching { app.core.identitySave(pc, id, label, user, key, password) }
+            ui { result.fold(onSuccess = done, onFailure = { failed(it.message ?: "") }) }
+        }
+    }
+
+    fun identityRemove(pc: String, id: String, done: () -> Unit) {
+        work(null, { app.core.identityRemove(pc, id) }) { done() }
+    }
+
     /** Po's keychain on the PC. */
     fun keys(pc: String, done: (List<uniffi.po_mobile.KeyRec>) -> Unit) {
         work(null, { app.core.keys(pc) }, failed = { done(emptyList()) }, done = done)

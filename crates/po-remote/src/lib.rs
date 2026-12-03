@@ -7,6 +7,7 @@
 
 pub mod address;
 pub mod certs;
+pub mod identities;
 pub mod keys;
 pub mod mirror;
 pub mod probe;

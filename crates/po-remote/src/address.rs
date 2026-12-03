@@ -85,6 +85,9 @@ pub struct Spec {
     /// HTTP rather than HTTPS (WebDAV), FTPS with TLS from the start.
     #[serde(default)]
     pub plain: bool,
+    /// An identity of Po (its id): its user, key and password, read at each connection.
+    #[serde(default)]
+    pub identity: Option<String>,
 }
 
 impl Spec {

@@ -651,4 +651,25 @@
     <string name="rk_remove">Retirer</string>
     <string name="rk_remove_title">Retirer cette clé ?</string>
     <string name="rk_remove_text">%1$s quitte le trousseau de Po (son fichier sur le PC, s\'il y en a un, reste).</string>
+    <string name="ri_identity">Identité</string>
+    <string name="ri_none">Aucune</string>
+    <string name="ri_new">Nouvelle identité</string>
+    <string name="ri_manage">Identités</string>
+    <string name="ri_with_key">clé</string>
+    <string name="ri_with_password">mot de passe</string>
+    <string name="ri_new_title">Nouvelle identité</string>
+    <string name="ri_edit_title">Modifier l\'identité</string>
+    <string name="ri_hint">Un utilisateur avec une clé et/ou un mot de passe, rangé sous un nom et choisi pour n\'importe quelle connexion. La modifier change toutes les connexions qui l\'utilisent.</string>
+    <string name="ri_name">Nom</string>
+    <string name="ri_name_hint">ex. : Moi sur les serveurs</string>
+    <string name="ri_no_key">Aucune clé</string>
+    <string name="ri_password_kept">Gardé : laisser vide pour le conserver</string>
+    <string name="ri_forget_password">Oublier son mot de passe</string>
+    <string name="ri_password_forgotten">Mot de passe oublié à l\'enregistrement</string>
+    <string name="ri_password_where">Le mot de passe reste sur le PC, dans le Gestionnaire d\'identification Windows.</string>
+    <string name="ri_save">Enregistrer</string>
+    <string name="ri_identities">Identités</string>
+    <string name="ri_edit">Modifier</string>
+    <string name="ri_remove_title">Retirer cette identité ?</string>
+    <string name="ri_remove_text">%1$s et son mot de passe quittent Po (sa clé reste dans le trousseau). Les connexions qui l\'utilisaient redemanderont.</string>
 </resources>

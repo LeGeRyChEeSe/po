@@ -69,7 +69,7 @@ private data class Pending(val label: String, val text: String?, val path: Strin
  * try those of `~/.ssh` and of `~/.ssh/config`.
  */
 @Composable
-internal fun KeyChooser(state: AppState, pc: String, chosen: String?, onChoose: (String?) -> Unit) {
+internal fun KeyChooser(state: AppState, pc: String, chosen: String?, noneLabel: String? = null, onChoose: (String?) -> Unit) {
     val context = LocalContext.current
     var keys by remember { mutableStateOf<List<KeyRec>>(emptyList()) }
     var pending by remember { mutableStateOf<Pending?>(null) }
@@ -106,7 +106,7 @@ internal fun KeyChooser(state: AppState, pc: String, chosen: String?, onChoose: 
 
     Text(stringResource(R.string.rk_key), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        KeyPill(stringResource(R.string.rk_pc_keys), chosen == null) { onChoose(null) }
+        KeyPill(noneLabel ?: stringResource(R.string.rk_pc_keys), chosen == null) { onChoose(null) }
         keys.forEach { k -> KeyPill("${k.label} · ${k.kind}", chosen == k.id) { onChoose(k.id) } }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

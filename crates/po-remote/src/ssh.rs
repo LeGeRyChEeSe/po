@@ -156,6 +156,10 @@ fn local_user() -> String {
 
 fn open<'a>(spec: &'a Spec, access: &'a Access) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Link, ConnectError>> + Send + 'a>> {
     Box::pin(async move {
+        // The identity's user and key, as they are now.
+        let mut resolved = spec.clone();
+        crate::identities::apply(&mut resolved);
+        let spec = &resolved;
         let verdict = Arc::new(Mutex::new(None));
         let client = Client { host: spec.host.clone(), port: spec.port(), trust: access.trust.clone(), verdict: verdict.clone() };
         let failed = |why: String| verdict.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or(ConnectError::Failed(why));
@@ -219,7 +223,7 @@ async fn authenticate(session: &mut Session, spec: &Spec, access: &Access) -> Re
             return Ok(());
         }
     }
-    let secret = access.secret.clone().or_else(|| crate::secrets::load(&spec.secret_key()));
+    let secret = access.secret.clone().or_else(|| crate::identities::password_for(spec));
     let Some(secret) = secret else {
         return Err(ConnectError::NeedSecret { host: spec.label(), refused: false });
     };

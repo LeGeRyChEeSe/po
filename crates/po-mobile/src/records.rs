@@ -89,11 +89,13 @@ pub struct RemoteSpecRec {
     pub path: Option<String>,
     pub key: Option<String>,
     pub jump: Option<String>,
+    /// An identity of Po (its id).
+    pub identity: Option<String>,
 }
 
 impl From<RemoteSpecRec> for po_wire::RemoteSpecInfo {
     fn from(r: RemoteSpecRec) -> Self {
-        Self { address: r.address, protocol: r.protocol, user: r.user, port: r.port, path: r.path, key: r.key, jump: r.jump }
+        Self { address: r.address, protocol: r.protocol, user: r.user, port: r.port, path: r.path, key: r.key, jump: r.jump, identity: r.identity }
     }
 }
 
@@ -307,6 +309,16 @@ pub struct StudioSourceRec {
     pub repo: Option<String>,
     pub bytes: u64,
     pub error: Option<String>,
+}
+
+/// An identity: a user with a key of the keychain and/or a password.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct IdentityRec {
+    pub id: String,
+    pub label: String,
+    pub user: String,
+    pub key: Option<String>,
+    pub password: bool,
 }
 
 /// A private key of Po's keychain (never the key itself).

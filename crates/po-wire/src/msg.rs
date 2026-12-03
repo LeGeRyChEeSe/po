@@ -146,6 +146,20 @@ pub struct RemoteSpecInfo {
     pub key: Option<String>,
     /// A machine to go through first (an SSH tunnel): `user@host[:port]` or an alias.
     pub jump: Option<String>,
+    /// An identity of Po (its id): its user, key and password.
+    #[serde(default)]
+    pub identity: Option<String>,
+}
+
+/// An identity: a user with a key of the keychain and/or a password, under a name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdentityInfo {
+    pub id: String,
+    pub label: String,
+    pub user: String,
+    pub key: Option<String>,
+    pub password: bool,
 }
 
 /// What the PC found of an address: read, completed by `~/.ssh/config`, and what the machine
@@ -630,6 +644,20 @@ pub enum Request {
         passphrase: Option<String>,
     },
     KeyRemove { id: String },
+    /// Po's identities ([`Reply::Identities`]).
+    Identities,
+    /// Adds an identity (`id` none) or changes one; `password`: none keeps it, empty forgets it.
+    IdentitySave {
+        #[serde(default)]
+        id: Option<String>,
+        label: String,
+        user: String,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
+    },
+    IdentityRemove { id: String },
     /// A project's icon (`kind` "icon") or background ("background"): sent from the phone (`data`,
     /// base64, named `name`), taken from the PC (`source`), or cleared (neither). The answer says
     /// the size that suits it and the image's own.
@@ -828,6 +856,7 @@ pub enum Reply {
     ModelOffers { offers: Vec<ModelOfferInfo> },
     SupportDraft { title: String, body: String, repo: String },
     Keys { keys: Vec<KeyInfo> },
+    Identities { identities: Vec<IdentityInfo> },
     /// The key added, or what is needed: `passphrase` (it is encrypted), `wrong` (that
     /// passphrase does not open it).
     KeyImported { key: Option<KeyInfo>, need: Option<String> },

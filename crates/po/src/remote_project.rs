@@ -389,6 +389,12 @@ pub fn spec_from(info: &RemoteSpecInfo) -> Result<Spec, String> {
     if let Some(jump) = given(&info.jump) {
         spec.jump = Some(jump);
     }
+    if let Some(identity) = given(&info.identity) {
+        if po_remote::identities::get(&identity).is_none() {
+            return Err(format!("no identity {identity}"));
+        }
+        spec.identity = Some(identity);
+    }
     Ok(spec)
 }
 
@@ -627,6 +633,7 @@ mod protocols {
             path: None,
             key: key.map(str::to_owned),
             jump: None,
+            identity: None,
         }
     }
 
@@ -676,6 +683,7 @@ mod protocols {
         unsafe {
             std::env::set_var("PO_KEYCHAIN_DIR", keychain.path());
             std::env::set_var("PO_KNOWN_CERTS", keychain.path().join("known_certs"));
+            std::env::set_var("PO_IDENTITIES", keychain.path().join("identities.json"));
         }
         let began = std::time::Instant::now();
         let lap = |what: &str| eprintln!("  [{:>5.1} s] {what}", began.elapsed().as_secs_f32());
@@ -740,6 +748,21 @@ mod protocols {
             po_remote::keys::remove(&mine.id).unwrap();
             lap("pi");
         }
+        // Identities: the user and the key, or the user and the password, from an identity only.
+        let keyed_identity = po_remote::identities::save(None, "test sftp", "po", Some(&key.id), None).unwrap();
+        let mut by_identity = info("127.0.0.1:2222", "sftp", None, None);
+        by_identity.identity = Some(keyed_identity.id.clone());
+        assert_eq!(connect(&by_identity, None).await.status, "ok");
+        let passworded = po_remote::identities::save(None, "test ftp", "po", None, Some("po-pass")).unwrap();
+        po_remote::secrets::forget(&spec_from(&ftp).unwrap().secret_key());
+        let mut ftp_identity = info("ftp://127.0.0.1:2121/projet", "ftp", None, None);
+        ftp_identity.identity = Some(passworded.id.clone());
+        assert_eq!(connect(&ftp_identity, None).await.status, "ok", "the identity's password, never typed");
+        // The project keeps the identity, not its secrets: a copy opens from it alone.
+        round_trip(spec_from(&ftp_identity).unwrap(), "/projet", data.join("ftp"), None).await;
+        po_remote::identities::remove(&keyed_identity.id).unwrap();
+        po_remote::identities::remove(&passworded.id).unwrap();
+        lap("identities");
         // SMB: a share of the network, used as a folder of this PC (read only here).
         if let Ok(share) = std::env::var("PO_TEST_SHARE") {
             crate::projects::connect_share(&share, None, None, false).unwrap_or_else(|e| panic!("{share}: {e}"));

@@ -679,6 +679,27 @@ impl PoCore {
     }
 
     /// The folders in `path` on the PC, or where to start.
+    /// Po's identities on the PC.
+    pub fn identities(&self, pc: String) -> Result<Vec<IdentityRec>, CoreError> {
+        match self.call(&pc, Request::Identities, 20)? {
+            Reply::Identities { identities } => Ok(identities
+                .into_iter()
+                .map(|i| IdentityRec { id: i.id, label: i.label, user: i.user, key: i.key, password: i.password })
+                .collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Adds an identity (`id` none) or changes one; the answer is its id. `password`: none keeps
+    /// it, empty forgets it.
+    pub fn identity_save(&self, pc: String, id: Option<String>, label: String, user: String, key: Option<String>, password: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::IdentitySave { id, label, user, key, password }, 20)
+    }
+
+    pub fn identity_remove(&self, pc: String, id: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::IdentityRemove { id }, 20)
+    }
+
     /// Po's keychain on the PC.
     pub fn keys(&self, pc: String) -> Result<Vec<KeyRec>, CoreError> {
         match self.call(&pc, Request::Keys, 20)? {

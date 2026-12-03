@@ -760,6 +760,7 @@ pub async fn run(
     // as the app's screens and the `po` commands do.
     registry.register(Arc::new(crate::manage::StudioTool));
     registry.register(Arc::new(crate::manage::EnginesTool));
+    registry.register(Arc::new(crate::manage::ConnectionsTool));
     extras.skills = po_tools::skills::discover(&workspace_dir);
     if !extras.skills.is_empty() {
         registry.register(Arc::new(po_tools::skills::SkillTool::new(extras.skills.clone())));

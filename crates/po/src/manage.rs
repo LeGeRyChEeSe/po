@@ -349,6 +349,92 @@ impl po_tools::Tool for EnginesTool {
     }
 }
 
+// ---- Connections ----
+
+pub struct ConnectionsTool;
+
+const CONNECTION_READS: &[&str] = &["projects", "keys", "identities"];
+
+#[async_trait::async_trait]
+impl po_tools::Tool for ConnectionsTool {
+    fn name(&self) -> &str {
+        "connections"
+    }
+
+    fn spec(&self) -> po_core::ToolSpec {
+        po_core::ToolSpec::new(
+            "connections",
+            "Po's connections to other machines (SSH, SFTP, FTP, FTPS, WebDAV, SMB), its keychain of private keys and its \
+             identities (a user with a key and/or a password, under a name), as the app's remote project screen has them. \
+             Actions: `projects` (the remote projects: address, protocol, identity); `keys` (the keychain: name, type, \
+             fingerprint, public key - never the private key); `identities`; `import_key` (`path` of a private key file of \
+             this PC, `label`; an encrypted key needs its passphrase: the user adds it from the app, never you); \
+             `save_identity` (`label`, `user`, `key` id - a password is typed by the user in the app, never by you); \
+             `remove_key` / `remove_identity` (`id`).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["projects", "keys", "identities", "import_key", "save_identity", "remove_key", "remove_identity"]},
+                    "path": {"type": "string"},
+                    "label": {"type": "string"},
+                    "user": {"type": "string"},
+                    "key": {"type": "string"},
+                    "id": {"type": "string"}
+                },
+                "required": ["action"]
+            }),
+        )
+    }
+
+    fn permission(&self, input: &Value) -> Permission {
+        match text(input, "action") {
+            Some(action) if CONNECTION_READS.contains(&action) => Permission::Allow,
+            _ => Permission::Ask,
+        }
+    }
+
+    async fn run(&self, id: &str, input: Value, ctx: &po_tools::ToolContext) -> ToolOutcome {
+        let action = text(&input, "action").unwrap_or("projects").to_owned();
+        let done: Result<String, String> = match action.as_str() {
+            "projects" => Ok(pretty(
+                &crate::remote_project::all()
+                    .into_iter()
+                    .map(|(dir, spec)| json!({"address": spec.uri(), "protocol": spec.protocol.name(), "identity": spec.identity, "folder": dir.display().to_string()}))
+                    .collect::<Vec<_>>(),
+            )),
+            "keys" => Ok(pretty(&po_remote::keys::list())),
+            "identities" => Ok(pretty(&po_remote::identities::list())),
+            "import_key" => match text(&input, "path") {
+                None => Err("which file? (`path`)".into()),
+                Some(path) => {
+                    let path = ctx.workspace.resolve_for_read(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_owned());
+                    match po_remote::keys::import_file(&path, text(&input, "label").unwrap_or(""), None) {
+                        Ok(key) => Ok(format!("key added to Po's keychain: {} ({}, {})", key.label, key.kind, key.fingerprint)),
+                        Err(po_remote::keys::ImportError::NeedPassphrase) => Err("this key is encrypted: the user adds it from the app (Remote project, Private key, From the PC), which asks for its passphrase".into()),
+                        Err(e) => Err(e.to_string()),
+                    }
+                }
+            },
+            "save_identity" => match text(&input, "user") {
+                None => Err("which user? (`user`)".into()),
+                Some(user) => po_remote::identities::save(None, text(&input, "label").unwrap_or(""), user, text(&input, "key"), None)
+                    .map(|i| format!("identity {} saved ({})", i.label, i.id))
+                    .map_err(|e| if e.contains("key or a password") { format!("{e}: give a `key` of the keychain, or the user adds a password from the app") } else { e }),
+            },
+            "remove_key" => match text(&input, "id") {
+                None => Err("which key? (`id`)".into()),
+                Some(key) => po_remote::keys::remove(key).map(|()| "key removed from Po's keychain".into()),
+            },
+            "remove_identity" => match text(&input, "id") {
+                None => Err("which identity? (`id`)".into()),
+                Some(identity) => po_remote::identities::remove(identity).map(|()| "identity removed".into()),
+            },
+            other => Err(format!("unknown action {other}")),
+        };
+        answer(id, done)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
