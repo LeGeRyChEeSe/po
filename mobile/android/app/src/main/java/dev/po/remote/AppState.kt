@@ -247,6 +247,19 @@ class AppState(private val app: PoApp) : Listener {
     }
 
     /** Uses a version Po installed, or the engine found on the PC again (`folder` null). */
+    /** A model's own settings, as the user set them (null: the PC did not answer). */
+    fun modelSettings(pc: String, model: String, done: (List<uniffi.po_mobile.ModelSettingRec>?) -> Unit) {
+        app.io.execute {
+            val values = runCatching { app.core.modelSettings(pc, model) }.getOrNull()
+            ui { done(values) }
+        }
+    }
+
+    /** Sets one of them ("" : Po decides again); [done] gets whether it was kept. */
+    fun modelSettingSet(pc: String, model: String, key: String, value: String, done: (Boolean) -> Unit) {
+        work(null, { app.core.modelSettingSet(pc, model, key, value) }, failed = { done(false) }) { toast = it; done(true) }
+    }
+
     /** Tells the PC where an engine it did not find is (a folder holding it, or its executable). */
     fun engineLocate(pc: String, kind: String, path: String) {
         work(null, { app.core.engineLocate(pc, kind, path) }) { toast = it; loadEngines(pc) }

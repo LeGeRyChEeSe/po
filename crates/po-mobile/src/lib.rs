@@ -556,6 +556,19 @@ impl PoCore {
     }
 
     /// Uses a version Po installed, or the engine found on the PC again (`folder` none).
+    /// A model's own settings, as the user set them.
+    pub fn model_settings(&self, pc: String, model: String) -> Result<Vec<ModelSettingRec>, CoreError> {
+        match self.call(&pc, Request::ModelSettings { model }, 15)? {
+            Reply::ModelSettings { values } => Ok(values.into_iter().map(|v| ModelSettingRec { key: v.key, value: v.value }).collect()),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Sets one of them (`value` empty: Po decides again); what the PC says of it.
+    pub fn model_setting_set(&self, pc: String, model: String, key: String, value: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::ModelSettingSet { model, key, value }, 15)
+    }
+
     /// Where an engine Po did not find is (a folder holding it, or its executable).
     pub fn engine_locate(&self, pc: String, kind: String, path: String) -> Result<String, CoreError> {
         self.done(&pc, Request::EngineLocate { kind, path }, 30)

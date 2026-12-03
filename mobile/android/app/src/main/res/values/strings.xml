@@ -759,4 +759,20 @@
     <string name="eg_locate">Show where it is on the PC</string>
     <string name="eg_locate_title">Where is %1$s?</string>
     <string name="eg_locate_here">It is in this folder</string>
+    <string name="mt_open">Model settings</string>
+    <string name="mt_title">Settings of %1$s</string>
+    <string name="mt_po">Po decides</string>
+    <string name="mt_simple">Simple</string>
+    <string name="mt_advanced">Advanced</string>
+    <string name="mt_recommended">Recommended settings</string>
+    <string name="mt_recommended_hint">Clear them all: Po chooses from the PC\'s hardware</string>
+    <string name="mt_context">Context (tokens)</string>
+    <string name="mt_reasoning">Reasoning</string>
+    <string name="mt_cache">Cache (precision)</string>
+    <string name="mt_temperature">Temperature</string>
+    <string name="mt_top_p">Top-p</string>
+    <string name="mt_top_k">Top-k</string>
+    <string name="mt_min_p">Min-p</string>
+    <string name="mt_repeat">Repetition penalty</string>
+    <string name="mt_max_output">Longest answer (tokens)</string>
 </resources>

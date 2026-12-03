@@ -760,4 +760,20 @@
     <string name="eg_locate">Indiquer son dossier sur le PC</string>
     <string name="eg_locate_title">Où est %1$s ?</string>
     <string name="eg_locate_here">Il est dans ce dossier</string>
+    <string name="mt_open">Réglages du modèle</string>
+    <string name="mt_title">Réglages de %1$s</string>
+    <string name="mt_po">Po décide</string>
+    <string name="mt_simple">Simple</string>
+    <string name="mt_advanced">Avancé</string>
+    <string name="mt_recommended">Réglages recommandés</string>
+    <string name="mt_recommended_hint">Tout effacer : Po choisit selon le matériel du PC</string>
+    <string name="mt_context">Contexte (tokens)</string>
+    <string name="mt_reasoning">Réflexion</string>
+    <string name="mt_cache">Cache (précision)</string>
+    <string name="mt_temperature">Température</string>
+    <string name="mt_top_p">Top-p</string>
+    <string name="mt_top_k">Top-k</string>
+    <string name="mt_min_p">Min-p</string>
+    <string name="mt_repeat">Pénalité de répétition</string>
+    <string name="mt_max_output">Longueur maximale d\'une réponse (tokens)</string>
 </resources>

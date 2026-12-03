@@ -779,3 +779,69 @@ mod tests {
         assert!(setting_menu("/moteurs", &model, "couleur").is_none());
     }
 }
+
+/// The settings a model can have of its own, in the order the phone shows them.
+pub const MODEL_KEYS: &[&str] = &["context", "reasoning", "cache", "temperature", "top_p", "top_k", "min_p", "repeat_penalty", "max_output"];
+
+/// A model's settings as the user set them: each key with its value, none where Po decides.
+pub fn model_settings(model: &str) -> Vec<po_wire::ModelSetting> {
+    let p = po_local::prefs::LocalPrefs::load().model(model);
+    let num = |v: Option<f32>| v.map(|v| format!("{v}"));
+    MODEL_KEYS
+        .iter()
+        .map(|key| po_wire::ModelSetting {
+            key: (*key).to_owned(),
+            value: match *key {
+                "context" => p.context.map(|v| v.to_string()),
+                "reasoning" => p.reasoning.clone(),
+                "cache" => p.cache.clone(),
+                "temperature" => num(p.temperature),
+                "top_p" => num(p.top_p),
+                "top_k" => p.top_k.map(|v| v.to_string()),
+                "min_p" => num(p.min_p),
+                "repeat_penalty" => num(p.repeat_penalty),
+                "max_output" => p.max_output.map(|v| v.to_string()),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// Sets one of a model's settings (empty: Po decides again), checked as `/engines` checks it.
+pub fn set_model_setting(model: &str, key: &str, value: &str) -> Result<String, String> {
+    if !MODEL_KEYS.contains(&key) {
+        return Err(po_i18n::t!("engines.setting.unknown", key = key).to_owned());
+    }
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    if !prefs.model_mut(model).set(key, value) {
+        return Err(po_i18n::t!("engines.setting.refused", key = key, value = value).to_owned());
+    }
+    if prefs.model(model).is_empty() {
+        prefs.models.remove(model);
+    }
+    prefs.save().map_err(|e| e.to_string())?;
+    // What starts the model (its context, its cache) takes effect at its next load.
+    Ok(if matches!(key, "context" | "cache") { po_i18n::t!("engines.setting.next_load").to_owned() } else { po_i18n::t!("engines.setting.saved").to_owned() })
+}
+
+#[cfg(test)]
+mod model_setting_tests {
+    /// A setting is kept checked, refused when wrong, and cleared back to Po's choice.
+    #[test]
+    fn a_models_settings_are_kept_checked() {
+        let _guard = crate::PREFS_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests that touch PO_LOCAL_PREFS hold PREFS_ENV.
+        unsafe { std::env::set_var("PO_LOCAL_PREFS", dir.path().join("local.json")) };
+        assert!(super::set_model_setting("m", "context", "32k").is_ok());
+        assert!(super::set_model_setting("m", "temperature", "9").is_err());
+        assert!(super::set_model_setting("m", "colour", "red").is_err());
+        let values = super::model_settings("m");
+        assert_eq!(values.iter().find(|v| v.key == "context").and_then(|v| v.value.clone()), Some("32768".into()));
+        assert_eq!(values.iter().find(|v| v.key == "temperature").and_then(|v| v.value.clone()), None);
+        super::set_model_setting("m", "context", "").unwrap();
+        assert!(super::model_settings("m").iter().all(|v| v.value.is_none()));
+        assert!(!po_local::prefs::LocalPrefs::load().models.contains_key("m"), "an empty profile is not kept");
+        unsafe { std::env::remove_var("PO_LOCAL_PREFS") };
+    }
+}

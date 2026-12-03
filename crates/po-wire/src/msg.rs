@@ -239,6 +239,14 @@ pub struct EngineInfo {
     pub installable: bool,
 }
 
+/// One of a model's settings: its key, and the user's value (none: Po decides).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelSetting {
+    pub key: String,
+    pub value: Option<String>,
+}
+
 /// One check of an engine's health: what was looked at, whether it is right, what was found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -563,6 +571,10 @@ pub enum Request {
         #[serde(default)]
         folder: Option<String>,
     },
+    /// A model's own settings, as the user set them ([`Reply::ModelSettings`]).
+    ModelSettings { model: String },
+    /// Sets one of them (`value` empty: back to what Po decides).
+    ModelSettingSet { model: String, key: String, value: String },
     /// Where an engine Po did not find is: a folder holding it, or its executable.
     EngineLocate { kind: String, path: String },
     /// Removes a version Po installed (never the one in use).
@@ -918,6 +930,7 @@ pub enum Reply {
         issue: Option<String>,
     },
     EngineHealth { checks: Vec<HealthCheck> },
+    ModelSettings { values: Vec<ModelSetting> },
     Keys { keys: Vec<KeyInfo> },
     Identities { identities: Vec<IdentityInfo> },
     /// The key added, or what is needed: `passphrase` (it is encrypted), `wrong` (that

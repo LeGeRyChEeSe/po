@@ -144,6 +144,7 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
     var renaming by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    var tuning by remember { mutableStateOf(false) }
     val label = status.modelLabel.ifBlank { status.model }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
         Column(
@@ -219,7 +220,13 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
                 Switch(checked = asks || style == Style.Plan, enabled = style != Style.Plan, onCheckedChange = { state.send(InputRec.Setting(commandFor(style, it))) })
             }
 
-            TextButton(onClick = { details = true }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.ms_details)) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                // A local model's own settings (context, reasoning, sampling...).
+                if (status.model.isNotBlank() && status.engine.lowercase() in listOf("strata", "llama.cpp", "llama")) {
+                    TextButton(onClick = { tuning = true }) { Text(stringResource(R.string.mt_open)) }
+                }
+                TextButton(onClick = { details = true }) { Text(stringResource(R.string.ms_details)) }
+            }
         }
     }
     if (renaming) RenameDialog(label, onClose = { renaming = false }) { name ->
@@ -227,6 +234,7 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
         state.send(InputRec.Setting(if (name == null) "/model name" else "/model name $name"))
     }
     if (details) ModelSheet(state, status.pinned, status.models) { details = false }
+    state.open?.first?.let { pc -> if (tuning) ModelSettingsSheet(state, pc, status.model, label, status.engine) { tuning = false } }
     val pc = state.open?.first
     if (choosing && pc != null) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = {
         choosing = false
@@ -252,7 +260,7 @@ private fun ModelRow(name: String, engine: String?, current: Boolean, onClick: (
 
 /** A row of choices, one of them on. */
 @Composable
-private fun Segments(choices: List<Triple<String, Boolean, () -> Unit>>) {
+internal fun Segments(choices: List<Triple<String, Boolean, () -> Unit>>) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),

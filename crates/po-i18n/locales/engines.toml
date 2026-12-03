@@ -188,6 +188,22 @@ en = "Strata is not found on this machine: set its folder."
 fr = "{model} est déjà servi par Strata (port {port}) : il est utilisable dans la session."
 en = "{model} is already served by Strata (port {port}): it is usable in the session."
 
+[engines.setting.unknown]
+fr = "Réglage inconnu : {key}"
+en = "Unknown setting: {key}"
+
+[engines.setting.refused]
+fr = "Valeur refusée pour {key} : {value}"
+en = "Value refused for {key}: {value}"
+
+[engines.setting.next_load]
+fr = "Enregistré : pris en compte au prochain chargement du modèle"
+en = "Saved: used the next time the model loads"
+
+[engines.setting.saved]
+fr = "Enregistré : pris en compte dans les nouvelles sessions"
+en = "Saved: used in new sessions"
+
 [engines.locate.not_this]
 fr = "Po ne cherche pas {engine} à un emplacement donné"
 en = "Po does not look for {engine} at a given place"

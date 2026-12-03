@@ -50,6 +50,7 @@ internal fun OptionRow(
     numeric: Boolean = true,
     valid: (String) -> Boolean = { it.isNotBlank() },
     shown: (String) -> String = { it },
+    ownLabel: String? = null,
     onChoose: (String?) -> Unit,
 ) {
     var entering by remember { mutableStateOf(false) }
@@ -57,7 +58,7 @@ internal fun OptionRow(
     Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            ActionPill(stringResource(R.string.st_own, own ?: "-"), on = chosen == null) { onChoose(null) }
+            ActionPill(ownLabel ?: stringResource(R.string.st_own, own ?: "-"), on = chosen == null) { onChoose(null) }
             presets.filter { it != own }.forEach { v -> ActionPill(shown(v), on = chosen == v) { onChoose(v) } }
             mine.filter { it !in presets }.forEach { v ->
                 CustomPill(shown(v), on = chosen == v, onClick = { onChoose(v) }) {

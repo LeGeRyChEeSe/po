@@ -1220,6 +1220,11 @@ impl Backend for Service {
                 }
             }
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
+            Request::ModelSettings { model } => Reply::ModelSettings { values: crate::engines_ops::model_settings(&model) },
+            Request::ModelSettingSet { model, key, value } => match crate::engines_ops::set_model_setting(&model, &key, &value) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineLocate { kind, path } => match crate::engines_ui::locate(&kind, &path) {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },

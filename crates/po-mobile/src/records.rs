@@ -380,6 +380,13 @@ pub struct KeyImportRec {
     pub need: Option<String>,
 }
 
+/// One of a model's settings (none: Po decides).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ModelSettingRec {
+    pub key: String,
+    pub value: Option<String>,
+}
+
 /// One check of an engine's health.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct HealthCheckRec {
