@@ -568,7 +568,7 @@ fun PcPage(state: AppState) {
             // The open session's model; without a session, the list below says it all.
             if (status != null) Surface(
                 shape = CardShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -682,7 +682,7 @@ fun PcPage(state: AppState) {
                 usage.gpus.forEachIndexed { idx, gpu ->
                     Surface(
                         shape = CardShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, PoColors.Moss.copy(alpha = 0.25f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -750,7 +750,7 @@ fun PcPage(state: AppState) {
                 )
                 Surface(
                     shape = CardShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -796,7 +796,7 @@ fun PcPage(state: AppState) {
                 usage.disks.forEach { disk ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(12.dp)) {
