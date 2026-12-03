@@ -1,5 +1,6 @@
 package dev.po.remote.ui
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.launch
@@ -71,8 +72,16 @@ internal fun labsColor(): Color = if (MaterialTheme.colorScheme.background.lumin
 private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 /** A cockpit card: the top-right corner cut, a fine edge in the card's colour. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun CutCard(edge: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, background: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun CutCard(
+    edge: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    background: Color? = null,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val shape = CardShape
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
@@ -81,7 +90,13 @@ internal fun CutCard(edge: Color, modifier: Modifier = Modifier, onClick: (() ->
                 .clip(shape)
                 .background(background ?: MaterialTheme.colorScheme.surfaceContainer)
                 .border(1.dp, edge.copy(alpha = 0.55f), shape)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(
+                    when {
+                        onLongClick != null -> Modifier.combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick)
+                        onClick != null -> Modifier.clickable(onClick = onClick)
+                        else -> Modifier
+                    },
+                )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             content = content,

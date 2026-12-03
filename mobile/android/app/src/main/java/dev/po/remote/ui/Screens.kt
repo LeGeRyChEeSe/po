@@ -282,23 +282,21 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
             state.refreshSessions(screen.pc, screen.path)
         }
     }
+    // The project as the projects page shows it: its colour on every card, its background behind.
+    val project = state.projects[screen.pc]?.firstOrNull { it.path == screen.path }
+    val edge = project?.let { projectColor(it) } ?: MaterialTheme.colorScheme.outlineVariant
+    val backdrop = project?.background
+    if (backdrop != null) SessionBackdrop(state, screen.pc, backdrop)
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = if (backdrop != null) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             Column {
-                TopAppBar(
-                    title = {
-                        // A folder of another machine is named as it is there, not by its anchor on the PC.
-                        val where = state.projects[screen.pc]?.firstOrNull { it.path == screen.path }?.remote ?: screen.path
-                        Column { Text(screen.name); Text(where, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    },
-                    navigationIcon = { IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
-                    actions = {
-                        IconButton(onClick = { state.openHardware(screen.pc) }) { Icon(PoIcons.Hardware, stringResource(R.string.hardware_title)) }
-                        IconButton(onClick = { state.loadSessions(screen.pc, screen.path) }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
-                        IconButton(onClick = { state.go(Screen.Settings) }) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
-                    },
-                )
+                PageTop(screen.name, onBack = { state.back() }) {
+                    IconButton(onClick = { state.openHardware(screen.pc) }) { Icon(PoIcons.Hardware, stringResource(R.string.hardware_title)) }
+                    IconButton(onClick = { state.loadSessions(screen.pc, screen.path) }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
+                    IconButton(onClick = { state.go(Screen.Settings) }) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
+                }
                 state.globalLoading?.let { loading ->
                     ModelLoadingBanner(
                         loading = loading,
@@ -320,6 +318,16 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
         val recent = saved.take(RECENT)
         val rest = saved.drop(RECENT)
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Where it is: its badge, its folder (on another machine, named as it is there).
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                    if (project != null) {
+                        ProjectBadge(state, screen.pc, project, 36)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Text(project?.remote ?: screen.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (state.sessionsLoading && all.isEmpty()) {
                 item { Waiting(stringResource(R.string.loading_sessions)) }
             } else if (all.isEmpty()) {
@@ -327,20 +335,20 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
             }
             if (live.isNotEmpty()) {
                 item { Section(stringResource(R.string.sessions_open)) }
-                items(live, key = { it.key }) { s -> SessionRow(s, onLong = null) { state.openSaved(screen.pc, s) } }
+                items(live, key = { it.key }) { s -> SessionRow(s, edge, onLong = null) { state.openSaved(screen.pc, s) } }
             }
             if (recent.isNotEmpty()) {
                 item { Section(stringResource(R.string.sessions_recent)) }
-                items(recent, key = { it.key }) { s -> SessionRow(s, onLong = { forgetting = s }) { state.openSaved(screen.pc, s) } }
+                items(recent, key = { it.key }) { s -> SessionRow(s, edge, onLong = { forgetting = s }) { state.openSaved(screen.pc, s) } }
             }
             if (rest.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { older = !older }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.sessions_older, rest.size), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Overline(stringResource(R.string.sessions_older, rest.size), modifier = Modifier.weight(1f))
                         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.rotate(if (older) 180f else 0f))
                     }
                 }
-                if (older) items(rest, key = { it.key }) { s -> SessionRow(s, onLong = { forgetting = s }) { state.openSaved(screen.pc, s) } }
+                if (older) items(rest, key = { it.key }) { s -> SessionRow(s, edge, onLong = { forgetting = s }) { state.openSaved(screen.pc, s) } }
             }
             if (saved.isNotEmpty()) item { Text(stringResource(R.string.sessions_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
         }
@@ -358,16 +366,16 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
 
 @Composable
 private fun Section(text: String) {
-    Text(text, Modifier.padding(top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Overline(text, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(s: SessionRec, onLong: (() -> Unit)?, onClick: () -> Unit) {
-    Card(shape = CardShape, modifier = Modifier.fillMaxWidth().clip(CardShape).combinedClickable(onClick = onClick, onLongClick = onLong)) {
+private fun SessionRow(s: SessionRec, edge: Color, onLong: (() -> Unit)?, onClick: () -> Unit) {
+    CutCard(edge, onClick = onClick, onLongClick = onLong) {
         // The title over the full width, its state below it, then the details on one line: a
         // badge beside the title squeezed both into wrapping.
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             when {
                 s.loading -> Badge(stringResource(R.string.loading_model), PoColors.Amber)

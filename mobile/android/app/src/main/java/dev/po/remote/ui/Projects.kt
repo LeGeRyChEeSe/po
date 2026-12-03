@@ -220,7 +220,7 @@ private fun EmptyProjects(onAdd: () -> Unit) {
 
 /** Its icon on its colour: the image chosen, else the icon chosen, else the name's first letter. */
 @Composable
-private fun ProjectBadge(state: AppState, pc: String, p: ProjectRec, size: Int) {
+internal fun ProjectBadge(state: AppState, pc: String, p: ProjectRec, size: Int) {
     val color = projectColor(p)
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((size / 3.2).dp)).background(color.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
         val image = p.iconImage
