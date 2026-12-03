@@ -233,7 +233,9 @@ internal fun EnginePage(state: AppState, kind: String) {
                                     Text(if (c.ok) "✓" else "✗", color = if (c.ok) po.ok else po.warn, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(c.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                        Text(c.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        // A path reads as one, in the mono font, cut anywhere rather than at its first ":".
+                                        val path = c.detail.length > 3 && c.detail[1] == ':' && (c.detail[2] == '\\' || c.detail[2] == '/')
+                                        Text(c.detail, fontSize = if (path) 11.sp else 12.sp, fontFamily = if (path) FontFamily.Monospace else null, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
