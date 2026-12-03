@@ -204,6 +204,7 @@ fn output_kind(workflow: &serde_json::Value) -> &'static str {
 }
 
 pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflowInfo> {
+    let groups = models(config);
     let Ok(entries) = std::fs::read_dir(&config.workflows_dir) else { return Vec::new() };
     let mut out: Vec<StudioWorkflowInfo> = entries
         .flatten()
@@ -213,7 +214,27 @@ pub fn workflows(config: &VideoConfig, present: &[String]) -> Vec<StudioWorkflow
             let name = e.path().file_stem()?.to_string_lossy().into_owned();
             let (models, missing) = needed_models(&workflow, present);
             let own = crate::video::settings(&workflow);
+            // Each model and what could take its place: the same kind, the same format.
+            let slots = crate::studio_models::needed(&workflow)
+                .into_iter()
+                .map(|n| {
+                    let gguf = n.file.to_lowercase().ends_with(".gguf");
+                    let alias = |k: &str| k == n.kind || (n.kind == "diffusion_models" && k == "unet") || (n.kind == "text_encoders" && k == "clip");
+                    let mut choices: Vec<String> = groups
+                        .iter()
+                        .filter(|g| alias(&g.kind))
+                        .flat_map(|g| g.files.iter().cloned())
+                        .filter(|f| f.to_lowercase().ends_with(".gguf") == gguf)
+                        .collect();
+                    choices.sort();
+                    choices.dedup();
+                    po_wire::StudioSlotInfo { file: n.file, kind: n.kind.into(), choices }
+                })
+                .collect();
             Some(StudioWorkflowInfo {
+                steps: own.steps,
+                cfg: own.cfg,
+                slots,
                 width: own.width,
                 height: own.height,
                 frames: own.frames,
@@ -256,6 +277,7 @@ pub async fn info() -> StudioInfo {
         comfy_running: running,
         gpu: config.gpu.clone(),
         output_dir: config.output_dir.clone(),
+        workflows_dir: config.workflows_dir.clone(),
         workflows: workflows(&config, &present),
         models,
         gallery,
@@ -299,6 +321,7 @@ pub fn generate(
     size: Option<(u32, u32)>,
     seconds: Option<f32>,
     sound: Option<String>,
+    tuning: crate::video::Tuning,
 ) -> Result<String, String> {
     use base64::Engine;
     let config = load_config().ok_or("no Studio set up (po studio setup)")?;
@@ -326,7 +349,7 @@ pub fn generate(
     if info.needs_image && image.is_none() {
         return Err(po_i18n::t!("studio.needs_image", workflow = chosen).to_owned());
     }
-    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen, width: size.map(|s| s.0), height: size.map(|s| s.1), seconds, sound, sound_only: None };
+    let spec = crate::video::Spec { prompt, negative, image, workflow: chosen, width: size.map(|s| s.0), height: size.map(|s| s.1), seconds, sound, sound_only: None, tuning };
     launch(&spec, &dir, &stamp)
 }
 

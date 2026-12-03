@@ -68,6 +68,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.po.remote.AppState
 import dev.po.remote.R
+import dev.po.remote.Screen
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import kotlinx.coroutines.delay
 import uniffi.po_mobile.StudioItemRec
 import uniffi.po_mobile.StudioRec
@@ -75,15 +78,15 @@ import uniffi.po_mobile.StudioRec
 private enum class StudioTab { Generate, Gallery, Models, Workflows }
 
 /**
- * The Studio: what Po generates on the PC (videos now; images and sound to come) - a new
- * generation (prompt, image, workflow) followed as it goes, the gallery of what was made, the
- * models ComfyUI reads, the workflows and what each lacks, and ComfyUI's state.
+ * The Studio: what Po generates on the PC (videos, images, sounds) - a new generation with all its
+ * settings, the gallery and its player, the models ComfyUI reads, the workflows (made with Po
+ * too) - its tabs in a bar at the bottom; ComfyUI itself has its engine page.
  */
 @Composable
 fun StudioScreen(state: AppState) {
     val pc = state.pcs.firstOrNull { it.reachable }?.id
     var tab by remember { mutableStateOf(StudioTab.Generate) }
-    var playing by remember { mutableStateOf<StudioItemRec?>(null) }
+    var viewing by remember { mutableStateOf<Int?>(null) }
     val studio = state.studio
     LaunchedEffect(pc) { pc?.let { state.loadStudio(it) } }
     // While a generation runs, its step is followed; the gallery comes back when it is over.
@@ -96,96 +99,69 @@ fun StudioScreen(state: AppState) {
     }
     BackHandler { state.back() }
     Ground {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-                Text(stringResource(R.string.st_title), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { pc?.let { state.loadStudio(it) } }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
-            }
-            if (pc == null) {
-                Text(stringResource(R.string.st_no_pc), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                return@Column
-            }
-            if (studio == null) {
-                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
-                return@Column
-            }
-            ComfyLine(state, pc, studio)
-            if (!studio.setUp) {
-                Text(stringResource(R.string.st_not_set_up), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                return@Column
-            }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioTab.entries.forEach { t ->
-                    val label = when (t) {
-                        StudioTab.Generate -> stringResource(R.string.st_generate)
-                        StudioTab.Gallery -> stringResource(R.string.st_gallery, studio.gallery.size)
-                        StudioTab.Models -> stringResource(R.string.st_models)
-                        StudioTab.Workflows -> stringResource(R.string.st_workflows)
-                    }
-                    StudioPill(label, tab == t) { tab = t }
+        Box(Modifier.fillMaxSize()) {
+            DotSky()
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                PageTop(stringResource(R.string.st_title), onBack = { state.back() }) {
+                    IconButton(onClick = { pc?.let { state.loadStudio(it) } }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
                 }
-            }
-            when (tab) {
-                StudioTab.Generate -> GenerateTab(state, pc, studio) { tab = StudioTab.Gallery }
-                StudioTab.Gallery -> GalleryTab(state, pc, studio) { playing = it }
-                StudioTab.Models -> ModelsTab(studio)
-                StudioTab.Workflows -> WorkflowsTab(state, pc, studio)
+                if (pc == null) {
+                    Text(stringResource(R.string.st_no_pc), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    return@Column
+                }
+                if (studio == null) {
+                    Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
+                    return@Column
+                }
+                ComfyLine(state, studio)
+                if (!studio.setUp) {
+                    Text(stringResource(R.string.st_not_set_up), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    return@Column
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+                    when (tab) {
+                        StudioTab.Generate -> GenerateTab(state, pc, studio) { tab = StudioTab.Gallery }
+                        StudioTab.Gallery -> GalleryTab(state, pc, studio) { viewing = it }
+                        StudioTab.Models -> ModelsTab(studio)
+                        StudioTab.Workflows -> WorkflowsTab(state, pc, studio)
+                    }
+                }
+                // The tabs, at the bottom.
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    StudioTab.entries.forEach { t ->
+                        val (label, icon) = when (t) {
+                            StudioTab.Generate -> stringResource(R.string.st_generate) to PoIcons.Studio
+                            StudioTab.Gallery -> stringResource(R.string.st_gallery, studio.gallery.size) to PoIcons.Image
+                            StudioTab.Models -> stringResource(R.string.st_models) to PoIcons.Hardware
+                            StudioTab.Workflows -> stringResource(R.string.st_workflows) to PoIcons.File
+                        }
+                        NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { Icon(icon, null) }, label = { Text(label, fontSize = 11.sp, maxLines = 1) })
+                    }
+                }
             }
         }
     }
-    playing?.let { item -> PlayerDialog(state, pc ?: return, item) { playing = null } }
+    viewing?.let { at -> MediaViewer(state, pc ?: return, studio?.gallery.orEmpty(), at) { viewing = null } }
 }
 
-/** ComfyUI: set up, ready, running; its version, Po's own installs, installing or switching. */
+/** ComfyUI in one line: ready or not, its version and whether Po supports it; its page a touch away. */
 @Composable
-private fun ComfyLine(state: AppState, pc: String, studio: StudioRec) {
-    var task by remember { mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
-    var following by remember { mutableStateOf(false) }
-    var asking by remember { mutableStateOf(false) }
-    LaunchedEffect(pc) { state.engineTask(pc, "comfyui") { t -> task = t; following = t != null && t.stage != "done" && t.stage != "failed" } }
-    LaunchedEffect(following) {
-        while (following) {
-            delay(1500)
-            state.engineTask(pc, "comfyui") { t ->
-                task = t
-                if (t == null || t.stage == "done" || t.stage == "failed") {
-                    following = false
-                    state.loadStudio(pc)
-                }
-            }
-        }
-    }
+private fun ComfyLine(state: AppState, studio: StudioRec) {
     val (text, color) = when {
         !studio.setUp -> stringResource(R.string.st_comfy_none) to MaterialTheme.colorScheme.error
         studio.comfyRunning -> stringResource(R.string.st_comfy_running) to LocalPo.current.ok
         studio.comfyReady -> stringResource(R.string.st_comfy_ready) to MaterialTheme.colorScheme.onSurfaceVariant
         else -> stringResource(R.string.st_comfy_broken) to MaterialTheme.colorScheme.error
     }
-    CutCard(color.copy(alpha = 0.6f), Modifier.padding(horizontal = 16.dp)) {
-        Text("ComfyUI \u00B7 $text", fontWeight = FontWeight.SemiBold, color = color, fontSize = 14.sp)
-        if (studio.comfyDir.isNotBlank()) Text(studio.comfyDir, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-        studio.gpu?.let { Text(stringResource(R.string.st_gpu, it), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        studio.comfyVersion?.let { v ->
-            Text(stringResource(if (studio.comfyManaged) R.string.st_comfy_po else R.string.st_comfy_yours, v), fontSize = 12.sp, color = if (studio.comfyManaged) LocalPo.current.ok else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val running = task
-        if (running != null && (following || running.stage == "failed")) {
-            val fraction = if (running.totalBytes > 0u) (running.doneBytes.toFloat() / running.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-            Text("${running.folder} \u00B7 ${running.stage} \u00B7 ${running.doneBytes / 1_048_576u} / ${running.totalBytes / 1_048_576u} Mo", fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-            if (running.stage != "failed") LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-            running.error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
-        }
-        if (!following) Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudioPill(stringResource(if (studio.comfyInstalls.isEmpty()) R.string.st_comfy_install else R.string.st_comfy_update), false) {
-                state.studioInstallComfy(pc) { following = true }
+    CutCard(color.copy(alpha = 0.6f), Modifier.padding(horizontal = 16.dp), onClick = { state.go(Screen.Engine("comfyui")) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ComfyUI \u00B7 $text", fontWeight = FontWeight.SemiBold, color = color, fontSize = 14.sp)
+                val bits = listOfNotNull(studio.comfyVersion, studio.gpu?.let { stringResource(R.string.st_gpu, it) })
+                if (bits.isNotEmpty()) Text(bits.joinToString(" \u00B7 "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val ours = studio.comfyInstalls.firstOrNull { it.active }
-            if (ours != null && !studio.comfyManaged) StudioPill(stringResource(R.string.st_comfy_use_po), false) { state.studioUseComfy(pc, ours.folder) }
-            if (studio.comfyManaged && studio.comfyOutside != null) StudioPill(stringResource(R.string.st_comfy_use_yours), false) { state.studioUseComfy(pc, null) }
-            if (studio.comfyVersion != null) StudioPill(stringResource(R.string.sp_ask), false) { asking = true }
+            Text(stringResource(R.string.st_comfy_manage) + " \u203A", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         }
-        if (asking) SupportSheet(state, pc, "comfyui", "ComfyUI") { asking = false }
     }
 }
 
@@ -197,9 +173,14 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
     var workflow by remember { mutableStateOf(studio.workflows.firstOrNull { it.default }?.name ?: studio.workflows.firstOrNull()?.name) }
     var image by remember { mutableStateOf<ByteArray?>(null) }
     var imageName by remember { mutableStateOf("image.png") }
-    // Length and size: the workflow's own unless chosen.
-    var seconds by remember { mutableStateOf<UInt?>(null) }
-    var size by remember { mutableStateOf<Pair<UInt, UInt>?>(null) }
+    // Every setting: the workflow's own unless chosen (null).
+    var seconds by remember { mutableStateOf<String?>(null) }
+    var size by remember { mutableStateOf<String?>(null) }
+    var steps by remember { mutableStateOf<String?>(null) }
+    var cfg by remember { mutableStateOf<String?>(null) }
+    var seed by remember { mutableStateOf<String?>(null) }
+    var fps by remember { mutableStateOf<String?>(null) }
+    val swaps = remember(workflow) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     // A sound added after the video (MMAudio): off, or on with what is heard (empty: the prompt).
     var withSound by remember { mutableStateOf(false) }
     var heard by remember { mutableStateOf("") }
@@ -225,71 +206,100 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
                 Text(job.video!!.substringAfterLast('\\').substringAfterLast('/'), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        // What to make.
         item {
-            Text(stringResource(R.string.st_workflow), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                studio.workflows.forEach { w -> StudioPill(w.name.replace('_', ' '), workflow == w.name) { workflow = w.name } }
-            }
-            chosen?.takeIf { it.missing.isNotEmpty() }?.let { Text(stringResource(R.string.st_missing, it.missing.size), fontSize = 12.sp, color = LocalPo.current.warn, modifier = Modifier.padding(top = 4.dp)) }
-        }
-        if (chosen?.kind == "video") item {
-            val fps = chosen.fps ?: 16f
-            val own = chosen.frames?.let { ((it.toInt() - 1) / fps).toInt().coerceAtLeast(1) }
-            Text(stringResource(R.string.st_length), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioPill(stringResource(R.string.st_own, own?.let { "$it s" } ?: "-"), seconds == null) { seconds = null }
-                listOf(3u, 5u, 8u).filter { it.toInt() != own }.forEach { s -> StudioPill("$s s", seconds == s) { seconds = s } }
-            }
-            val w = chosen.width
-            val h = chosen.height
-            if (w != null && h != null) {
-                Text(stringResource(R.string.st_size), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioPill(stringResource(R.string.st_own, "${w}\u00D7${h}"), size == null) { size = null }
-                    val small = Pair(w * 2u / 3u / 16u * 16u, h * 2u / 3u / 16u * 16u)
-                    val large = Pair(w * 4u / 3u / 16u * 16u, h * 4u / 3u / 16u * 16u)
-                    StudioPill("${small.first}\u00D7${small.second}", size == small) { size = small }
-                    StudioPill("${large.first}\u00D7${large.second}", size == large) { size = large }
+            CutCard(MaterialTheme.colorScheme.primary) {
+                Overline(stringResource(R.string.st_what))
+                OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text(stringResource(R.string.st_prompt)) })
+                OutlinedTextField(negative, { negative = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.st_negative)) })
+                if (chosen?.needsImage == true || chosen?.takesImage == true) {
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val shown = image?.let { remember(it) { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }
+                        if (shown != null) {
+                            Image(shown.asImageBitmap(), null, Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        ActionPill(stringResource(if (image == null) R.string.st_pick_image else R.string.st_change_image)) {
+                            pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    }
+                    Text(stringResource(if (chosen.needsImage) R.string.st_needs_image else R.string.st_takes_image), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text(stringResource(R.string.st_longer_note), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            Text(stringResource(R.string.st_sound), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioPill(stringResource(R.string.st_sound_off), !withSound) { withSound = false }
-                StudioPill(stringResource(R.string.st_sound_on), withSound) { withSound = true }
-            }
-            if (withSound) {
-                OutlinedTextField(
-                    heard, { heard = it }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    label = { Text(stringResource(R.string.st_sound_heard)) }, placeholder = { Text(stringResource(R.string.st_sound_hint)) },
-                )
-            }
         }
+        // With which workflow, and which models.
         item {
-            OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text(stringResource(R.string.st_prompt)) })
-        }
-        item {
-            OutlinedTextField(negative, { negative = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.st_negative)) })
-        }
-        if (chosen?.needsImage == true || chosen?.takesImage == true) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val shown = image?.let { remember(it) { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }
-                if (shown != null) {
-                    Image(shown.asImageBitmap(), null, Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
-                    Spacer(Modifier.width(10.dp))
+            CutCard(MaterialTheme.colorScheme.outlineVariant) {
+                Overline(stringResource(R.string.st_workflow))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    studio.workflows.forEach { w -> ActionPill(w.name.replace('_', ' '), on = workflow == w.name) { workflow = w.name } }
                 }
-                StudioPill(stringResource(if (image == null) R.string.st_pick_image else R.string.st_change_image), false) {
-                    pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                chosen?.takeIf { it.missing.isNotEmpty() }?.let { Text(stringResource(R.string.st_missing, it.missing.size), fontSize = 12.sp, color = LocalPo.current.warn) }
+                chosen?.slots?.filter { it.choices.size > 1 }?.forEach { slot ->
+                    Text(slot.kind.replace('_', ' '), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val current = swaps[slot.file] ?: slot.file
+                        slot.choices.forEach { c ->
+                            ActionPill(c.substringAfterLast('/').substringAfterLast('\\'), on = current.substringAfterLast('/').substringAfterLast('\\') == c.substringAfterLast('/').substringAfterLast('\\')) {
+                                if (c.substringAfterLast('/') == slot.file.substringAfterLast('/')) swaps.remove(slot.file) else swaps[slot.file] = c
+                            }
+                        }
+                    }
                 }
             }
-            Text(stringResource(if (chosen?.needsImage == true) R.string.st_needs_image else R.string.st_takes_image), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+        // Its settings: the workflow's own, values proposed, the user's own.
+        if (chosen != null) item {
+            CutCard(MaterialTheme.colorScheme.outlineVariant) {
+                Overline(stringResource(R.string.st_settings))
+                val isVideo = chosen.kind == "video"
+                val ownFps = chosen.fps ?: 16f
+                if (isVideo) {
+                    val ownSeconds = chosen.frames?.let { ((it.toInt() - 1) / ownFps).toInt().coerceAtLeast(1) }
+                    OptionRow(state, "seconds", stringResource(R.string.st_length), ownSeconds?.let { "$it s" }, listOf("3", "5", "8"), seconds, "6", valid = { it.toFloatOrNull()?.let { s -> s in 0.5f..60f } == true }, shown = { "$it s" }) { seconds = it }
+                }
+                val w = chosen.width
+                val h = chosen.height
+                if (w != null && h != null) {
+                    val presets = listOf("${w * 2u / 3u / 16u * 16u}x${h * 2u / 3u / 16u * 16u}", "${w * 4u / 3u / 16u * 16u}x${h * 4u / 3u / 16u * 16u}")
+                    OptionRow(state, "size", stringResource(R.string.st_size), "${w}\u00D7${h}", presets, size, "1024x576", numeric = false,
+                        valid = { v -> v.lowercase().split('x', '\u00D7', '*').mapNotNull { it.trim().toIntOrNull() }.let { it.size == 2 && it.all { d -> d in 64..4096 } } },
+                        shown = { it.replace("x", "\u00D7") }) { size = it }
+                }
+                chosen.steps?.let { own -> OptionRow(state, "steps", stringResource(R.string.st_steps), "$own", listOf("4", "8", "20", "30"), steps, "12", valid = { it.toIntOrNull() in 1..200 }) { steps = it } }
+                chosen.cfg?.let { own -> OptionRow(state, "cfg", stringResource(R.string.st_cfg), "%.1f".format(own), listOf("1", "3.5", "5", "7"), cfg, "4.5", valid = { it.replace(',', '.').toFloatOrNull()?.let { c -> c in 0f..30f } == true }) { cfg = it } }
+                if (isVideo) OptionRow(state, "fps", stringResource(R.string.st_fps), "%.0f".format(ownFps), listOf("16", "24", "30"), fps, "25", valid = { it.toIntOrNull() in 1..120 }) { fps = it }
+                OptionRow(state, "seed", stringResource(R.string.st_seed), stringResource(R.string.st_seed_random), emptyList(), seed, "123456", valid = { it.toULongOrNull() != null }) { seed = it }
+                if (isVideo) {
+                    Text(stringResource(R.string.st_sound), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionPill(stringResource(R.string.st_sound_off), on = !withSound) { withSound = false }
+                        ActionPill(stringResource(R.string.st_sound_on), on = withSound) { withSound = true }
+                    }
+                    if (withSound) OutlinedTextField(
+                        heard, { heard = it }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        label = { Text(stringResource(R.string.st_sound_heard)) }, placeholder = { Text(stringResource(R.string.st_sound_hint)) },
+                    )
+                }
+                Text(stringResource(R.string.st_longer_note), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
         }
         item {
             val ready = prompt.isNotBlank() && (chosen?.needsImage != true || image != null) && job?.done != false
             Box(
                 Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp))
                     .background(if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .clickable(enabled = ready) { state.studioGenerate(pc, prompt.trim(), negative.trim().ifBlank { null }, workflow, image, imageName, size, seconds, if (withSound) heard.trim() else null) },
+                    .clickable(enabled = ready) {
+                        val dims = size?.lowercase()?.split('x', '\u00D7', '*')?.mapNotNull { it.trim().toUIntOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+                        val tuning = uniffi.po_mobile.StudioTuningRec(
+                            steps = steps?.toUIntOrNull(),
+                            cfg = cfg,
+                            seed = seed?.toULongOrNull(),
+                            fps = fps?.toUIntOrNull(),
+                            models = swaps.map { (from, to) -> uniffi.po_mobile.StudioSwapRec(from, to) },
+                        )
+                        state.studioGenerate(pc, prompt.trim(), negative.trim().ifBlank { null }, workflow, image, imageName, dims, seconds?.toFloatOrNull()?.let { kotlin.math.round(it).toUInt() }, if (withSound) heard.trim() else null, tuning)
+                    },
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.st_go), color = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold) }
             Text(stringResource(R.string.st_engine_note), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 24.dp))
@@ -298,14 +308,15 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
 }
 
 @Composable
-private fun GalleryTab(state: AppState, pc: String, studio: StudioRec, onPlay: (StudioItemRec) -> Unit) {
+private fun GalleryTab(state: AppState, pc: String, studio: StudioRec, onPlay: (Int) -> Unit) {
     if (studio.gallery.isEmpty()) {
         Text(stringResource(R.string.st_gallery_empty), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(studio.gallery, key = { it.path }) { item ->
-            Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onPlay(item) }) {
+        items(studio.gallery.size, key = { studio.gallery[it].path }) { i ->
+            val item = studio.gallery[i]
+            Column(Modifier.clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainer).clickable { onPlay(i) }) {
                 Thumb(state, pc, item.path, Modifier.fillMaxWidth().aspectRatio(1.4f))
                 Text(item.prompt ?: item.name, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
             }
@@ -320,65 +331,6 @@ private fun Thumb(state: AppState, pc: String, path: String, modifier: Modifier)
     val shown = bitmap
     if (shown != null) Image(shown.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
     else Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest))
-}
-
-@Composable
-private fun PlayerDialog(state: AppState, pc: String, item: StudioItemRec, onClose: () -> Unit) {
-    var file by remember(item.path) { mutableStateOf<java.io.File?>(null) }
-    var failed by remember(item.path) { mutableStateOf(false) }
-    var removing by remember { mutableStateOf(false) }
-    var sounding by remember { mutableStateOf(false) }
-    var heard by remember { mutableStateOf("") }
-    LaunchedEffect(item.path) { state.studioFile(pc, item.path) { f -> file = f; failed = f == null } }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(item.name, fontSize = 14.sp) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val shown = file
-                when {
-                    shown != null -> AndroidView(
-                        factory = { context ->
-                            android.widget.VideoView(context).apply {
-                                setVideoPath(shown.absolutePath)
-                                // With its sound, when it has one.
-                                setOnPreparedListener { it.isLooping = true; it.setVolume(1f, 1f); start() }
-                                setOnClickListener { if (isPlaying) pause() else start() }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1.5f).clip(RoundedCornerShape(10.dp)),
-                    )
-                    failed -> Text(stringResource(R.string.st_cannot_play), color = MaterialTheme.colorScheme.error)
-                    else -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
-                }
-                item.prompt?.let { Text(it, fontSize = 13.sp) }
-                val facts = listOfNotNull(item.workflow, item.seconds?.let { "%.0f s".format(it) }, "%.1f Mo".format(item.bytes.toDouble() / 1_048_576.0))
-                Text(facts.joinToString(" \u00B7 "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (item.kind == "video") {
-                    if (!sounding) {
-                        StudioPill(stringResource(R.string.st_add_sound), false) { sounding = true }
-                    } else {
-                        OutlinedTextField(
-                            heard, { heard = it }, modifier = Modifier.fillMaxWidth(),
-                            label = { Text(stringResource(R.string.st_sound_heard)) }, placeholder = { Text(stringResource(R.string.st_sound_hint)) },
-                        )
-                        StudioPill(stringResource(R.string.st_add_sound_go), true) { state.studioAddSound(pc, item.path, heard.trim()); onClose() }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },
-        dismissButton = { TextButton(onClick = { removing = true }) { Text(stringResource(R.string.st_remove), color = MaterialTheme.colorScheme.error) } },
-    )
-    if (removing) {
-        AlertDialog(
-            onDismissRequest = { removing = false },
-            title = { Text(stringResource(R.string.st_remove_title)) },
-            text = { Text(item.name) },
-            confirmButton = { TextButton(onClick = { removing = false; state.studioRemove(pc, item.path); onClose() }) { Text(stringResource(R.string.st_remove), color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { removing = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
 }
 
 @Composable
@@ -415,7 +367,13 @@ private fun WorkflowsTab(state: AppState, pc: String, studio: StudioRec) {
     var fetching by remember { mutableStateOf<String?>(null) }
     fetching?.let { name -> MissingModelsSheet(state, pc, name) { fetching = null; state.loadStudio(pc) } }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { StudioPill(stringResource(R.string.st_import), false) { open.launch(arrayOf("application/json", "text/plain", "*/*")) } }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // A session of its own makes the workflow with the user, tests it and adds it.
+                ActionPill(stringResource(R.string.st_make_with_po), on = true) { state.newSession(pc, studio.workflowsDir, context.getString(R.string.st_make_prompt)) }
+                ActionPill(stringResource(R.string.st_import)) { open.launch(arrayOf("application/json", "text/plain", "*/*")) }
+            }
+        }
         items(studio.workflows, key = { it.name }) { w ->
             CutCard(if (w.missing.isEmpty()) LocalPo.current.ok.copy(alpha = 0.6f) else LocalPo.current.warn) {
                 Text((if (w.default) "\u2605 " else "") + w.name.replace('_', ' '), fontWeight = FontWeight.SemiBold)

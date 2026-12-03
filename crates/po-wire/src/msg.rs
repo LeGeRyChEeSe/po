@@ -252,6 +252,8 @@ pub struct StudioInfo {
     pub comfy_running: bool,
     pub gpu: Option<String>,
     pub output_dir: String,
+    /// Where its workflows are (a session that makes one works there).
+    pub workflows_dir: String,
     pub workflows: Vec<StudioWorkflowInfo>,
     pub models: Vec<StudioModelGroup>,
     /// What was generated, the latest first.
@@ -316,6 +318,20 @@ pub struct StudioWorkflowInfo {
     pub height: Option<u32>,
     pub frames: Option<u32>,
     pub fps: Option<f32>,
+    /// Its own steps and guidance.
+    pub steps: Option<u32>,
+    pub cfg: Option<f32>,
+    /// Each model it names, and the files of the PC that could take its place.
+    pub slots: Vec<StudioSlotInfo>,
+}
+
+/// A model of a workflow and the files that fit instead (the same kind, the same format).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioSlotInfo {
+    pub file: String,
+    pub kind: String,
+    pub choices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -565,6 +581,18 @@ pub enum Request {
         /// A sound added after it (MMAudio): what is heard, empty for the prompt itself.
         #[serde(default)]
         sound: Option<String>,
+        #[serde(default)]
+        steps: Option<u32>,
+        /// The guidance, as written ("3.5").
+        #[serde(default)]
+        cfg: Option<String>,
+        #[serde(default)]
+        seed: Option<u64>,
+        #[serde(default)]
+        fps: Option<u32>,
+        /// Models replaced: (named in the workflow, used instead).
+        #[serde(default)]
+        models: Vec<(String, String)>,
     },
     /// Adds a sound to a video of the gallery (MMAudio), as a job.
     StudioAddSound {

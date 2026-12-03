@@ -724,4 +724,20 @@
     <string name="sp_supported_version">Version supportée par Po aujourd\'hui</string>
     <string name="sp_show_details">Voir tout ce qui sera envoyé</string>
     <string name="sp_hide_details">Masquer le détail</string>
+    <string name="st_comfy_manage">Gérer</string>
+    <string name="st_what">Ce qu\'il faut faire</string>
+    <string name="st_settings">Réglages</string>
+    <string name="st_steps">Pas</string>
+    <string name="st_cfg">Guidage (CFG)</string>
+    <string name="st_fps">Images par seconde</string>
+    <string name="st_seed">Graine</string>
+    <string name="st_seed_random">aléatoire</string>
+    <string name="st_make_with_po">Créer avec Po</string>
+    <string name="st_make_prompt">Je veux un nouveau workflow ComfyUI pour le Studio de Po. Commence par me demander, simplement, quel média final je veux (ce qu\'il montre ou fait entendre, son genre, sa durée, sa taille, son style) et attends ma réponse. Ensuite, retranscris fidèlement ma demande en un workflow précis et fonctionnel : vérifie avec l\'outil studio quels modèles sont sur ce PC (missing_models, et fetch_models seulement avec mon accord, en me donnant les tailles), enregistre-le avec add_workflow, et teste-le toi-même avec l\'outil generate en petite taille et courte durée ; regarde le résultat (lis le fichier) et corrige le workflow jusqu\'à ce qu\'il fasse ce que j\'ai demandé. Seulement alors, dis-moi qu\'il est prêt, ce qu\'il produit et comment l\'utiliser.</string>
+    <string name="mv_previous">Précédent</string>
+    <string name="mv_next">Suivant</string>
+    <string name="mv_download">Enregistrer sur le téléphone</string>
+    <string name="mv_speed">Vitesse</string>
+    <string name="mv_kept">Enregistré dans %1$s</string>
+    <string name="mv_not_kept">Impossible de l\'enregistrer sur le téléphone</string>
 </resources>

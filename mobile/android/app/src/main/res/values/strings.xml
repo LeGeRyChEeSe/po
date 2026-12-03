@@ -723,4 +723,20 @@
     <string name="sp_supported_version">Version Po supports today</string>
     <string name="sp_show_details">See everything that will be sent</string>
     <string name="sp_hide_details">Hide the details</string>
+    <string name="st_comfy_manage">Manage</string>
+    <string name="st_what">What to make</string>
+    <string name="st_settings">Settings</string>
+    <string name="st_steps">Steps</string>
+    <string name="st_cfg">Guidance (CFG)</string>
+    <string name="st_fps">Frames per second</string>
+    <string name="st_seed">Seed</string>
+    <string name="st_seed_random">random</string>
+    <string name="st_make_with_po">Make one with Po</string>
+    <string name="st_make_prompt">I want a new ComfyUI workflow for Po\'s Studio. Start by asking me, plainly, what final media I want (what it shows or sounds like, its kind, length, size, style) and wait for my answer. Then turn exactly what I said into a precise, working workflow: check with the studio tool which models are on this PC (missing_models, and fetch_models only with my agreement, telling me the sizes), save it with add_workflow, and test it yourself with the generate tool at a small size and short length; look at the result (read the file) and fix the workflow until it does what I asked. Only then tell me it is ready, what it makes and how to use it.</string>
+    <string name="mv_previous">Previous</string>
+    <string name="mv_next">Next</string>
+    <string name="mv_download">Save on the phone</string>
+    <string name="mv_speed">Speed</string>
+    <string name="mv_kept">Saved in %1$s</string>
+    <string name="mv_not_kept">Could not save it on the phone</string>
 </resources>

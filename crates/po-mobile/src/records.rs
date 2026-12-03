@@ -200,6 +200,7 @@ pub struct StudioRec {
     pub comfy_running: bool,
     pub gpu: Option<String>,
     pub output_dir: String,
+    pub workflows_dir: String,
     pub workflows: Vec<StudioWorkflowRec>,
     pub models: Vec<StudioModelGroupRec>,
     pub gallery: Vec<StudioItemRec>,
@@ -224,6 +225,36 @@ pub struct StudioWorkflowRec {
     pub height: Option<u32>,
     pub frames: Option<u32>,
     pub fps: Option<f32>,
+    pub steps: Option<u32>,
+    pub cfg: Option<f32>,
+    /// Each model it names, and the files of the PC that could take its place.
+    pub slots: Vec<StudioSlotRec>,
+}
+
+/// A model of a workflow and the files that fit instead.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioSlotRec {
+    pub file: String,
+    pub kind: String,
+    pub choices: Vec<String>,
+}
+
+/// What the user changes of a workflow for one generation.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct StudioTuningRec {
+    pub steps: Option<u32>,
+    /// As written ("3.5").
+    pub cfg: Option<String>,
+    pub seed: Option<u64>,
+    pub fps: Option<u32>,
+    /// Models replaced.
+    pub models: Vec<StudioSwapRec>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioSwapRec {
+    pub from: String,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -263,6 +294,7 @@ impl From<po_wire::StudioInfo> for StudioRec {
             comfy_running: s.comfy_running,
             gpu: s.gpu,
             output_dir: s.output_dir,
+            workflows_dir: s.workflows_dir,
             workflows: s
                 .workflows
                 .into_iter()
@@ -278,6 +310,9 @@ impl From<po_wire::StudioInfo> for StudioRec {
                     height: w.height,
                     frames: w.frames,
                     fps: w.fps,
+                    steps: w.steps,
+                    cfg: w.cfg,
+                    slots: w.slots.into_iter().map(|s| StudioSlotRec { file: s.file, kind: s.kind, choices: s.choices }).collect(),
                 })
                 .collect(),
             models: s.models.into_iter().map(|g| StudioModelGroupRec { kind: g.kind, files: g.files, bytes: g.bytes }).collect(),

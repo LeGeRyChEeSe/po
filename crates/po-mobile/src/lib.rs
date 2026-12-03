@@ -597,10 +597,13 @@ impl PoCore {
         height: Option<u32>,
         seconds: Option<u32>,
         sound: Option<String>,
+        tuning: StudioTuningRec,
     ) -> Result<String, CoreError> {
         use base64::Engine;
         let data = bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b));
-        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds, sound }, 60)
+        let StudioTuningRec { steps, cfg, seed, fps, models } = tuning;
+        let models = models.into_iter().map(|m| (m.from, m.to)).collect();
+        self.done(&pc, Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds, sound, steps, cfg, seed, fps, models }, 60)
     }
 
     /// Adds a sound to a video of the gallery (MMAudio), on the PC.

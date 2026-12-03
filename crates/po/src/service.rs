@@ -1290,7 +1290,18 @@ impl Backend for Service {
                 Ok(id) => Reply::Done { text: id },
                 Err(message) => Reply::Error { message },
             },
-            Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds, sound } => match crate::studio::generate(prompt, negative, workflow, image, data, name, width.zip(height), seconds.map(|s| s as f32), sound) {
+            Request::StudioGenerate { prompt, negative, workflow, image, data, name, width, height, seconds, sound, steps, cfg, seed, fps, models } => match crate::studio::generate(
+                prompt,
+                negative,
+                workflow,
+                image,
+                data,
+                name,
+                width.zip(height),
+                seconds.map(|s| s as f32),
+                sound,
+                crate::video::Tuning { steps, cfg: cfg.and_then(|c| c.replace(',', ".").parse().ok()), seed, fps: fps.map(|f| f as f32), models },
+            ) {
                 Ok(id) => Reply::Done { text: id },
                 Err(message) => Reply::Error { message },
             },

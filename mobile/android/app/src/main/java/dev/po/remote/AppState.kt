@@ -75,6 +75,25 @@ class AppState(private val app: PoApp) : Listener {
     private val main = Handler(Looper.getMainLooper())
     private val prefs = app.getSharedPreferences("po", Context.MODE_PRIVATE)
 
+    // The values the user entered for the Studio's settings, kept on the phone ("studio.custom.<key>").
+    private val customs = androidx.compose.runtime.mutableStateMapOf<String, List<String>>()
+
+    fun customValues(key: String): List<String> = customs.getOrPut(key) {
+        prefs.getString("studio.custom.$key", "").orEmpty().split('|').filter { it.isNotBlank() }
+    }
+
+    fun addCustomValue(key: String, value: String) {
+        val now = (customValues(key) - value) + value
+        customs[key] = now
+        prefs.edit().putString("studio.custom.$key", now.joinToString("|")).apply()
+    }
+
+    fun removeCustomValue(key: String, value: String) {
+        val now = customValues(key) - value
+        customs[key] = now
+        prefs.edit().putString("studio.custom.$key", now.joinToString("|")).apply()
+    }
+
     /** A text of the app, for code that is not a composable. */
     fun appString(id: Int, vararg args: Any): String = app.getString(id, *args)
 
@@ -262,8 +281,8 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
-    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String, size: Pair<UInt, UInt>?, seconds: UInt?, sound: String?) {
-        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name, size?.first, size?.second, seconds, sound) }) { loadStudio(pc) }
+    fun studioGenerate(pc: String, prompt: String, negative: String?, workflow: String?, image: ByteArray?, name: String, size: Pair<UInt, UInt>?, seconds: UInt?, sound: String?, tuning: uniffi.po_mobile.StudioTuningRec) {
+        work(null, { app.core.studioGenerate(pc, prompt, negative, workflow, null, image, name, size?.first, size?.second, seconds, sound, tuning) }) { loadStudio(pc) }
     }
 
     /** Adds a sound to a video of the gallery (MMAudio, on the PC). */
@@ -895,12 +914,13 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
-    fun newSession(pc: String, project: String) {
+    /** A new session in `project`; `prompt` its first message (sent as the user's). */
+    fun newSession(pc: String, project: String, prompt: String? = null) {
         closeConversation()
         val pending = OPENING + project
         resetConversation(pc, pending)
         go(Screen.Conversation(pc, pending))
-        work(null, { app.core.newSession(pc, project, null) }, failed = {
+        work(null, { app.core.newSession(pc, project, prompt) }, failed = {
             if (open == pc to pending) back()
         }) { key ->
             if (open != pc to pending) {

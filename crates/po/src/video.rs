@@ -223,7 +223,7 @@ fn known_widgets(kind: &str) -> Option<&'static [&'static str]> {
 /// output prefix and a new seed put in.
 #[cfg(test)]
 pub fn api_prompt(workflow: &Value, prompt: &str, negative: Option<&str>, image: Option<&str>, prefix: &str, seed: u64) -> Result<Value, String> {
-    api_prompt_with(workflow, prompt, negative, image, prefix, seed, None, None)
+    api_prompt_with(workflow, prompt, negative, image, prefix, seed, None, None, &Tuning::default())
 }
 
 /// [`api_prompt`] with a size (rounded to 16 pixels) and a length in seconds put in.
@@ -237,9 +237,13 @@ pub fn api_prompt_with(
     seed: u64,
     size: Option<(u32, u32)>,
     seconds: Option<f32>,
+    tuning: &Tuning,
 ) -> Result<Value, String> {
-    let mut api = api_prompt_raw(workflow, prompt, negative, image, prefix, seed)?;
-    let fps = settings(workflow).fps.unwrap_or(16.0);
+    let mut api = api_prompt_raw(workflow, prompt, negative, image, prefix, tuning.seed.unwrap_or(seed))?;
+    let fps = tuning.fps.or(settings(workflow).fps).unwrap_or(16.0);
+    if let Some(nodes) = api.as_object_mut() {
+        tune(nodes, tuning);
+    }
     if let Some(nodes) = api.as_object_mut() {
         for node in nodes.values_mut() {
             let kind = node.get("class_type").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -423,15 +427,81 @@ pub struct Spec {
     /// Only a sound, added to this video already made.
     #[serde(default)]
     pub sound_only: Option<String>,
+    /// Steps, guidance, seed, frame rate, models: what the user changed.
+    #[serde(default)]
+    pub tuning: Tuning,
 }
 
-/// A video workflow's own settings: its size, its length in frames, its frame rate.
+/// A video workflow's own settings: its size, its length in frames, its frame rate, its steps
+/// and guidance.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Settings {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub frames: Option<u32>,
     pub fps: Option<f32>,
+    pub steps: Option<u32>,
+    pub cfg: Option<f32>,
+}
+
+/// What the user changes of a workflow for one generation, beyond size and length.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tuning {
+    /// The sampling steps (a two-pass workflow keeps the share of each pass).
+    pub steps: Option<u32>,
+    /// The guidance (CFG).
+    pub cfg: Option<f32>,
+    /// A fixed seed, to make the same again.
+    pub seed: Option<u64>,
+    /// The video's frames per second.
+    pub fps: Option<f32>,
+    /// Model files replaced by others of the same kind: (named in the workflow, used instead).
+    pub models: Vec<(String, String)>,
+}
+
+const SAMPLERS: &[&str] = &["KSampler", "KSamplerAdvanced", "SamplerCustom"];
+
+/// Puts the tuning in a converted workflow.
+fn tune(api: &mut serde_json::Map<String, Value>, tuning: &Tuning) {
+    for node in api.values_mut() {
+        let class = node.get("class_type").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let Some(inputs) = node.get_mut("inputs").and_then(Value::as_object_mut) else { continue };
+        // A model replaced: wherever the workflow names it (by its file alone, too).
+        for (from, to) in &tuning.models {
+            let bare = |s: &str| s.rsplit(['/', '\\']).next().unwrap_or(s).to_owned();
+            for value in inputs.values_mut() {
+                if value.as_str().is_some_and(|v| v == from || bare(v) == bare(from)) {
+                    *value = json!(to);
+                }
+            }
+        }
+        if SAMPLERS.contains(&class.as_str()) {
+            if let Some(cfg) = tuning.cfg
+                && inputs.get("cfg").is_some_and(Value::is_number)
+            {
+                inputs.insert("cfg".into(), json!(cfg));
+            }
+            if let Some(steps) = tuning.steps
+                && let Some(old) = inputs.get("steps").and_then(Value::as_u64).filter(|o| *o > 0)
+            {
+                // A pass of a two-pass sampling keeps its share of the steps.
+                let scale = |v: u64| ((v as f64) * (steps as f64) / (old as f64)).round() as u64;
+                if let Some(start) = inputs.get("start_at_step").and_then(Value::as_u64) {
+                    inputs.insert("start_at_step".into(), json!(scale(start)));
+                }
+                if let Some(end) = inputs.get("end_at_step").and_then(Value::as_u64).filter(|e| *e < 1000) {
+                    inputs.insert("end_at_step".into(), json!(scale(end)));
+                }
+                inputs.insert("steps".into(), json!(steps));
+            }
+        }
+        if class == "CreateVideo"
+            && let Some(fps) = tuning.fps
+        {
+            inputs.insert("fps".into(), json!(fps));
+        }
+    }
 }
 
 /// The latent video nodes, which carry the size and the length.
@@ -453,6 +523,12 @@ pub fn settings(workflow: &Value) -> Settings {
         } else if LATENT_IMAGE.contains(&kind.as_str()) {
             out.width = value("width", 0).map(|v| v as u32);
             out.height = value("height", 1).map(|v| v as u32);
+        } else if SAMPLERS.contains(&kind.as_str()) && out.steps.is_none() {
+            // The first sampler's: a KSampler's widgets are seed, its control, steps, cfg…; an
+            // advanced one's add_noise, seed, its control, steps, cfg.
+            let (steps_at, cfg_at) = if kind == "KSamplerAdvanced" { (3, 4) } else { (2, 3) };
+            out.steps = value("steps", steps_at).map(|v| v as u32);
+            out.cfg = value("cfg", cfg_at).map(|v| v as f32);
         } else if kind == "CreateVideo" {
             out.fps = value("fps", 0).map(|v| v as f32);
         }
@@ -726,7 +802,7 @@ async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, S
         learn_widgets(&info);
     }
     let size = spec.width.zip(spec.height);
-    let prompt = api_prompt_with(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed, size, spec.seconds)?;
+    let prompt = api_prompt_with(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed, size, spec.seconds, &spec.tuning)?;
     say(format!("4/6 generating ({})", spec.workflow));
     queue(config, prompt).await
 }
@@ -1031,7 +1107,10 @@ impl po_tools::Tool for GenerateTool {
                     "seconds": {"type": "number", "description": "Length in seconds (the workflow's own otherwise, often 5)"},
                     "width": {"type": "integer", "description": "Width in pixels, with height (the workflow's own otherwise)"},
                     "height": {"type": "integer"},
-                    "sound": {"type": "string", "description": "Add a sound after the video (MMAudio): what is heard, concrete, in English (sounds, not images); empty for the prompt itself. Omit for a silent video"}
+                    "sound": {"type": "string", "description": "Add a sound after the video (MMAudio): what is heard, concrete, in English (sounds, not images); empty for the prompt itself. Omit for a silent video"},
+                    "steps": {"type": "integer", "description": "Sampling steps (the workflow's own otherwise)"},
+                    "cfg": {"type": "number", "description": "Guidance (the workflow's own otherwise)"},
+                    "seed": {"type": "integer", "description": "A fixed seed, to make the same again"}
                 },
                 "required": ["prompt"]
             }),
@@ -1077,6 +1156,12 @@ impl po_tools::Tool for GenerateTool {
             seconds: number("seconds").map(|v| v as f32),
             sound: input.get("sound").and_then(Value::as_str).map(str::to_owned),
             sound_only: None,
+            tuning: Tuning {
+                steps: number("steps").map(|v| v as u32),
+                cfg: number("cfg").map(|v| v as f32),
+                seed: number("seed").map(|v| v as u64),
+                ..Tuning::default()
+            },
         };
         let Some(dir) = dirs::config_dir().map(|d| d.join("po").join("video")) else { return ToolOutcome::error(id, "no data folder") };
         let _ = std::fs::create_dir_all(&dir);
@@ -1136,7 +1221,7 @@ mod tests {
         assert!(api_prompt(&workflow, "x", None, None, "p", 1).unwrap_err().contains("image"));
         assert_eq!(settings(&workflow).width, Some(640));
         assert_eq!(settings(&workflow).frames, Some(81));
-        let longer = api_prompt_with(&workflow, "x", None, Some("i.png"), "p", 1, Some((725, 480)), Some(3.0)).unwrap();
+        let longer = api_prompt_with(&workflow, "x", None, Some("i.png"), "p", 1, Some((725, 480)), Some(3.0), &Tuning::default()).unwrap();
         assert_eq!(longer["8"]["inputs"]["width"], 720, "a multiple of 16");
         assert_eq!(longer["8"]["inputs"]["length"], 49, "3 s at 16 fps, as 4k+1");
         assert_eq!(frames_for(5.0, 16.0), 81);
@@ -1182,7 +1267,7 @@ mod base_workflow {
         let latent = image.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
         assert_eq!(latent["inputs"]["start_image"][0], loader);
         assert_eq!(settings(&workflow).width, Some(1280));
-        let sized = api_prompt_with(&workflow, "x", None, None, "p", 1, Some((640, 352)), Some(3.0)).unwrap();
+        let sized = api_prompt_with(&workflow, "x", None, None, "p", 1, Some((640, 352)), Some(3.0), &Tuning::default()).unwrap();
         let latent = sized.as_object().unwrap().values().find(|n| n["class_type"] == "Wan22ImageToVideoLatent").unwrap();
         assert_eq!(latent["inputs"]["width"], 640);
         let models = crate::studio_models::needed(&workflow);
@@ -1207,5 +1292,28 @@ mod base_workflow {
         let api = api_prompt(&workflow, "p", None, None, "x", 1).unwrap();
         assert_eq!(api["3"]["inputs"]["model"], json!(["1", 0]), "through the bypassed LoRA");
         assert!(api.get("2").is_none() && api.get("5").is_none());
+    }
+}
+
+#[cfg(test)]
+mod tuning {
+    use super::*;
+
+    /// Steps change a two-pass sampling keeping each pass's share; guidance, frame rate and a
+    /// model replaced go where the workflow names them.
+    #[test]
+    fn the_tuning_goes_in() {
+        let mut api = serde_json::Map::new();
+        api.insert("1".into(), json!({"class_type": "KSamplerAdvanced", "inputs": {"steps": 4, "cfg": 1.0, "start_at_step": 0, "end_at_step": 2}}));
+        api.insert("2".into(), json!({"class_type": "KSamplerAdvanced", "inputs": {"steps": 4, "cfg": 1.0, "start_at_step": 2, "end_at_step": 10000}}));
+        api.insert("3".into(), json!({"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": "sub/high.gguf"}}));
+        api.insert("4".into(), json!({"class_type": "CreateVideo", "inputs": {"fps": 16.0}}));
+        let tuning = Tuning { steps: Some(8), cfg: Some(3.5), fps: Some(24.0), models: vec![("high.gguf".into(), "other.gguf".into())], ..Tuning::default() };
+        tune(&mut api, &tuning);
+        assert_eq!((api["1"]["inputs"]["steps"].clone(), api["1"]["inputs"]["end_at_step"].clone()), (json!(8), json!(4)));
+        assert_eq!((api["2"]["inputs"]["start_at_step"].clone(), api["2"]["inputs"]["end_at_step"].clone()), (json!(4), json!(10000)));
+        assert_eq!(api["1"]["inputs"]["cfg"], json!(3.5));
+        assert_eq!(api["3"]["inputs"]["unet_name"], json!("other.gguf"));
+        assert_eq!(api["4"]["inputs"]["fps"], json!(24.0));
     }
 }
