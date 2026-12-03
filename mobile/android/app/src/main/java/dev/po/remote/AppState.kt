@@ -872,6 +872,32 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
+    /**
+     * The next conversation at work (writing, or waiting for the user) after the open one, or the
+     * previous one: the PC's list is asked first, so that it is the one of now.
+     */
+    fun nextActiveConversation(pc: String, forward: Boolean) {
+        val current = open?.second ?: return
+        app.io.execute {
+            val list = runCatching { app.core.sessions(pc, null) }.getOrNull() ?: return@execute
+            ui {
+                allSessions = list.filter { !isLabsFolder(it.project) }
+                val active = allSessions.filter { it.busy || it.approval != null || it.question != null || it.key == current }
+                val at = active.indexOfFirst { it.key == current }
+                val next = when {
+                    active.size < 2 -> null
+                    at < 0 -> active.first()
+                    forward -> active[(at + 1) % active.size]
+                    else -> active[(at - 1 + active.size) % active.size]
+                }
+                if (next == null) toast = app.getString(R.string.no_other_active) else {
+                    back()
+                    openConversation(pc, next.key)
+                }
+            }
+        }
+    }
+
     /** Answers a session from the cockpit (an approval), without opening it. */
     fun answerIn(pc: String, key: String, input: InputRec) {
         work(null, { app.core.send(pc, key, input) }) {

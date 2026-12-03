@@ -812,4 +812,5 @@
     <string name="hf_none">Aucun modèle GGUF trouvé sous ce nom</string>
     <string name="hf_have">déjà sur le PC</string>
     <string name="hf_get">Télécharger</string>
+    <string name="no_other_active">Aucune autre conversation en cours</string>
 </resources>

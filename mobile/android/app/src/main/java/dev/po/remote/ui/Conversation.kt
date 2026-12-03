@@ -21,6 +21,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -362,7 +363,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
             if (status != null) {
                 // A folder of another machine: `atlas:/home/alex/dashboard`, not its anchor on the PC.
                 val remote = state.projects[screen.pc]?.firstOrNull { p -> sameFolder(status.workspace, p.path) }?.remote
-                StatusStrip(status, remote, onHardware = { state.openHardware(screen.pc) }, onContext = { contextOpen = true })
+                StatusStrip(status, remote, onHardware = { state.openHardware(screen.pc) }, onContext = { contextOpen = true }, onSwipe = { forward -> state.nextActiveConversation(screen.pc, forward) })
             }
             status?.goals?.takeIf { it.isNotEmpty() }?.let { GoalsBar(it) }
             val activeLoading = status?.loading ?: state.globalLoading
@@ -2260,19 +2261,28 @@ private fun LowWorkRow(
 }
 
 @Composable
-private fun StatusStrip(status: StatusRec, remote: String?, onHardware: () -> Unit, onContext: () -> Unit) {
+private fun StatusStrip(status: StatusRec, remote: String?, onHardware: () -> Unit, onContext: () -> Unit, onSwipe: (Boolean) -> Unit = {}) {
     val workspace = remote ?: status.workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() }
     val branch = status.branch?.takeIf { it.isNotBlank() }
     val hasDiff = status.gitAdded > 0u || status.gitRemoved > 0u
 
+    // A firm swipe along the strip goes to the next conversation at work (left) or the previous one.
+    var swept by remember { mutableStateOf(0f) }
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+            detectHorizontalDragGestures(
+                onDragStart = { swept = 0f },
+                onDragEnd = {
+                    if (kotlin.math.abs(swept) > 160f) onSwipe(swept < 0f)
+                    swept = 0f
+                },
+            ) { _, dx: Float -> swept += dx }
+        }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
