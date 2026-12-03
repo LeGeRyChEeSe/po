@@ -924,6 +924,30 @@ en = "The default model {model} is no longer on this PC: /setup to choose anothe
 fr = "Pas assez de mémoire libre pour charger {model} maintenant (cartes graphiques ou RAM occupées)."
 en = "Not enough free memory to load {model} now (graphics cards or RAM in use)."
 
+[setup.big_ask]
+fr = "Charger {model} ? Il fait {size} Go et ne tient pas dans les cartes graphiques : il prendra aussi la mémoire du PC, qui sera plus lent (un jeu, ComfyUI)."
+en = "Load {model}? It is {size} GB and does not fit in the graphics cards: it will take the PC's memory too, and the PC will be slower (a game, ComfyUI)."
+
+[setup.big_load]
+fr = "Charger"
+en = "Load"
+
+[setup.big_load_about]
+fr = "Le message partira dès qu'il sera chargé (plusieurs minutes)."
+en = "The message goes as soon as it is loaded (several minutes)."
+
+[setup.big_skip]
+fr = "Ne pas charger"
+en = "Do not load"
+
+[setup.big_skip_about]
+fr = "Le message attend : choisissez un modèle plus léger, ou chargez celui-ci plus tard."
+en = "The message waits: choose a lighter model, or load this one later."
+
+[setup.big_declined]
+fr = "{model} n'est pas chargé : le message attend. Choisissez un modèle plus léger (/model), ou /model load pour le charger."
+en = "{model} is not loaded: the message waits. Choose a lighter model (/model), or /model load to load it."
+
 [setup.starting]
 fr = "Démarrage de {model} : le message partira dès qu'il sera chargé."
 en = "Starting {model}: the message goes as soon as it is loaded."

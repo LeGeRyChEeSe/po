@@ -53,6 +53,54 @@ fn start_role() -> Option<String> {
     START_ROLE.lock().ok().and_then(|slot| slot.clone())
 }
 
+/// The models the user allowed to load though they spill into the PC's memory: asked once in
+/// this Po's life, not at every message.
+static BIG_ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn big_allowed(name: &str) -> bool {
+    BIG_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == name)
+}
+
+pub fn allow_big(name: &str) {
+    let mut allowed = BIG_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    if !allowed.iter().any(|n| n == name) {
+        allowed.push(name.to_owned());
+    }
+}
+
+/// Whether a Strata model spills out of the cards into the PC's memory: a load of tens of
+/// gigabytes that slows the whole PC (a game, ComfyUI), never started without the user's word.
+fn strata_spills(size_bytes: u64, hardware: &Hardware) -> bool {
+    let cards: Vec<u64> = hardware.gpus.iter().map(|g| g.vram_total_mib).collect();
+    crate::model_catalog::size_fit(size_bytes >> 20, &cards) == "vram_ram"
+}
+
+/// Asks the user whether to load `name` (`size_bytes`), which spills into the PC's memory: true
+/// when allowed (now or earlier in this Po). Nobody to ask (`po -p`, a script, Po Labs) is no
+/// word: such runs go on while the user is away or playing - `/model load` or `--model` loads it.
+async fn may_load_big(agent: &Agent, name: &str, size_bytes: u64) -> bool {
+    if big_allowed(name) {
+        return true;
+    }
+    let Some(asker) = agent.asker() else { return false };
+    // Sized as the app's model list shows it (70,6 GB, not 75.8): one model, one figure.
+    let size = format!("{:.1}", size_bytes as f64 / f64::from(1u32 << 30));
+    let size = if po_i18n::lang() == po_i18n::Lang::Fr { size.replace('.', ",") } else { size };
+    let question = po_agent::question::Question {
+        question: t!("setup.big_ask", model = po_tui::model_label(name), size = size).to_owned(),
+        options: vec![
+            po_agent::question::QuestionOption { label: t!("setup.big_load").to_owned(), description: t!("setup.big_load_about").to_owned(), preview: None },
+            po_agent::question::QuestionOption { label: t!("setup.big_skip").to_owned(), description: t!("setup.big_skip_about").to_owned(), preview: None },
+        ],
+    };
+    if matches!(asker.ask(&question).await, Some(po_agent::question::Answer::Choice(0))) {
+        allow_big(name);
+        true
+    } else {
+        false
+    }
+}
+
 pub fn start(ours: Option<u16>) {
     let cancel = Arc::new(AtomicBool::new(false));
     po_tui::clear_load_cancel();
@@ -63,17 +111,8 @@ pub fn start(ours: Option<u16>) {
         }
         *stage = Stage::Running { since: Instant::now(), cancel: cancel.clone() };
     }
-    let prefs = LocalPrefs::load();
-    if let Some(ref def) = prefs.default_model {
-        let mirror = po_tui::control::mirror();
-        let since_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        let stage_name = po_i18n::t!("setup.starting_now", model = def.clone());
-        mirror.loading(Some(po_wire::Loading {
-            model: def.clone(),
-            stage: stage_name,
-            since_ms,
-        }));
-    }
+    // No "starting" shown yet: the search may find the model too big to start on its own (it
+    // showed a 70 GB model "starting" that never would, 2026-12-03); the launch says it itself.
     // Without a runtime (a test), nothing runs in the background.
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         *stage() = Stage::Idle;
@@ -539,18 +578,31 @@ async fn place(agent: &mut Agent, local: &mut LocalManager, spec: &str, name: &s
     choose(agent, local, model.name(), reply).await;
 }
 
+/// What became of the default model before a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ready {
+    /// A model serves: the message can go.
+    Yes,
+    /// The model could not start.
+    No,
+    /// The user would not load it (it spills into the PC's memory): the message waits.
+    Declined,
+}
+
 /// The default model, ready for a message: nothing when it already serves the session (or the
 /// user chose another), else started - once the machine can hold it - and the session switched
-/// to it. A model another Po is loading is waited for. True when the session can go on.
-pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_message: bool, reply: &mut Reply) -> bool {
+/// to it. A model another Po is loading is waited for. Before a message, a model spilling into
+/// the PC's memory is started only once the user said so.
+pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_message: bool, reply: &mut Reply) -> Ready {
+    let go_on = |agent: &Agent| if agent.router().models().is_empty() { Ready::No } else { Ready::Yes };
     let prefs = LocalPrefs::load();
-    let Some(name) = prefs.default_model.clone() else { return true };
+    let Some(name) = prefs.default_model.clone() else { return Ready::Yes };
     if agent.router().get(&name).is_some() {
-        return true;
+        return Ready::Yes;
     }
     // A model the user pinned by hand stays theirs.
     if agent.router().pinned().is_some_and(|p| agent.router().get(p).is_some()) {
-        return true;
+        return Ready::Yes;
     }
     let mut engines = std::mem::take(&mut local.engines);
     if engines.report.is_none() {
@@ -560,7 +612,7 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
     let Some(model) = crate::engines_ops::find(&models, &name).into_iter().next() else {
         local.engines = engines;
         reply.warn(t!("setup.gone", model = name));
-        return !agent.router().models().is_empty();
+        return go_on(agent);
     };
     // Room for it now, as the launch plan measures it (the cards' free memory, the RAM).
     if let Model::Llama(index, _) = &model
@@ -568,7 +620,15 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
     {
         local.engines = engines;
         reply.warn(t!("setup.no_room", model = name));
-        return !agent.router().models().is_empty();
+        return go_on(agent);
+    }
+    // Its size when it spills out of the cards into the PC's memory.
+    let mut spills: Option<u64> = None;
+    if let Model::Llama(index, _) = &model
+        && let Some(entry) = local.catalog.get(*index)
+        && crate::model_catalog::plan_fit(&entry.plan) == "vram_ram"
+    {
+        spills = Some(entry.info.file_size_bytes);
     }
     if let Model::Strata(index, _) = &model
         && let Some(install) = engines.report.as_ref().and_then(|r| r.strata_install())
@@ -578,8 +638,21 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
         if let Err(why) = config.check_resources(&hardware) {
             local.engines = engines;
             reply.warn(format!("{}: {}", t!("setup.no_room", model = name), why));
-            return !agent.router().models().is_empty();
+            return go_on(agent);
         }
+        if strata_spills(config.size_bytes, &hardware) {
+            spills = Some(config.size_bytes);
+        }
+    }
+    // Before a message, a model that would slow the whole PC is loaded only once the user says
+    // so (chosen by hand, the choice is the word).
+    if for_message
+        && let Some(size) = spills
+        && !may_load_big(agent, &name, size).await
+    {
+        local.engines = engines;
+        reply.dim(t!("setup.big_declined", model = po_tui::model_label(&name)));
+        return Ready::Declined;
     }
     reply.dim(if for_message { t!("setup.starting", model = name) } else { t!("setup.starting_now", model = name) });
     crate::engines_ui::start_model(&model, agent, local, &mut engines, false, reply).await;
@@ -607,9 +680,9 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
     local.engines = engines;
     if agent.router().get(&name).is_some() {
         agent.router_mut().pin(Some(name.clone()));
-        true
+        Ready::Yes
     } else {
-        !agent.router().models().is_empty()
+        go_on(agent)
     }
 }
 
@@ -646,6 +719,10 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         }
         // Safety check 1: ensure enough RAM & VRAM
         if config.check_resources(&scanned.hardware).is_err() {
+            return scanned;
+        }
+        // A model spilling into the PC's memory waits for the user's word, at the first message.
+        if strata_spills(config.size_bytes, &scanned.hardware) && !big_allowed(&default_name) {
             return scanned;
         }
         // Safety check 2: ensure no outside Strata is running
@@ -717,6 +794,9 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         };
         let plan = po_local::plan::plan_placed(&entry.info, &scanned.hardware, &request, &placement);
         if !plan.viable {
+            return scanned;
+        }
+        if crate::model_catalog::plan_fit(&plan) == "vram_ram" && !big_allowed(&default_name) {
             return scanned;
         }
 
@@ -817,6 +897,60 @@ pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> b
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod big_tests {
+    use super::*;
+
+    /// Answers every question with the same option, and counts them.
+    struct Answers(usize, std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl po_agent::question::Asker for Answers {
+        async fn ask(&self, _question: &po_agent::question::Question) -> Option<po_agent::question::Answer> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            Some(po_agent::question::Answer::Choice(self.0))
+        }
+    }
+
+    fn agent(answer: Option<usize>) -> (Agent, Option<Arc<Answers>>) {
+        let dir = std::env::temp_dir();
+        let router = po_router::Router::new(Vec::new(), po_router::BudgetMode::Balanced);
+        let ctx = po_tools::ToolContext::new(po_tools::Workspace::new(&dir));
+        let mut agent = Agent::new(router, po_tools::Registry::with_builtins(), ctx, "system", Arc::new(po_agent::ReadOnly));
+        let asker = answer.map(|a| Arc::new(Answers(a, Default::default())));
+        if let Some(asker) = &asker {
+            agent.set_asker(asker.clone());
+        }
+        (agent, asker)
+    }
+
+    /// A model spills when it holds neither on one card nor on both together.
+    #[test]
+    fn a_model_spills_past_the_cards() {
+        let card = |mib| po_local::Gpu { name: "card".into(), backend: po_local::GpuBackend::Cuda, vram_total_mib: mib, vram_free_mib: mib, index: None };
+        let hardware = Hardware { gpus: vec![card(8192), card(12288)], ..Default::default() };
+        assert!(strata_spills(70_600_000_000, &hardware), "70 GB on 20 GB of cards");
+        assert!(!strata_spills(4_700_000_000, &hardware), "4.7 GB holds on a card");
+        assert!(!strata_spills(14_000_000_000, &hardware), "14 GB holds on both");
+    }
+
+    /// The user is asked once: "no" keeps it unloaded, "load" is remembered; nobody to ask (a
+    /// script, `po -p`) is no word.
+    #[tokio::test]
+    async fn a_big_model_is_loaded_once_the_user_says_so() {
+        let (refused, asker) = agent(Some(1));
+        assert!(!may_load_big(&refused, "big-a", 1).await);
+        assert!(!may_load_big(&refused, "big-a", 1).await);
+        assert_eq!(asker.unwrap().1.load(Ordering::Relaxed), 2, "a no is asked again next time");
+        let (allowed, asker) = agent(Some(0));
+        assert!(may_load_big(&allowed, "big-b", 1).await);
+        assert!(may_load_big(&allowed, "big-b", 1).await);
+        assert_eq!(asker.unwrap().1.load(Ordering::Relaxed), 1, "a yes is kept");
+        let (alone, _) = agent(None);
+        assert!(!may_load_big(&alone, "big-c", 1).await);
+    }
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ pub async fn choices() -> Vec<ModelChoice> {
 
 /// Where a GGUF model would run, from Po's own launch plan: all its layers on one card, spread
 /// over several, part in the PC's memory, or not at all.
-fn plan_fit(plan: &po_local::LaunchPlan) -> &'static str {
+pub(crate) fn plan_fit(plan: &po_local::LaunchPlan) -> &'static str {
     if !plan.viable {
         "too_big"
     } else if plan.block_count > 0 && plan.n_gpu_layers < plan.block_count {

@@ -34,6 +34,9 @@ struct Waiting {
     queue: VecDeque<String>,
     deferred: Vec<String>,
     paused: bool,
+    /// The message could not go (its model not loaded, the user's choice): what waits stays
+    /// until the user does something, rather than being tried again at once.
+    held: bool,
 }
 
 /// What the phone's status shows, read from the agent itself.
@@ -245,6 +248,7 @@ pub async fn run(
         }
         // A paused turn keeps what waits: it goes in when the turn goes on.
         if !(agent.is_paused() && waiting.paused)
+            && !waiting.held
             && let Some(next) = waiting.queue.pop_front()
         {
             last_activity = Instant::now();
@@ -264,15 +268,19 @@ pub async fn run(
                     // cancel command) stops the load, a message sent meanwhile goes to the queue.
                     // The status published meanwhile is a snapshot: `before_turn` holds the agent.
                     let base = status(agent, &waiting, true);
+                    // A question asked meanwhile (load a model that spills into the PC's memory?).
+                    let mut asked: Option<QuestionRequest> = None;
                     let prepared = {
                         let work = host.before_turn(agent);
                         tokio::pin!(work);
                         loop {
                             tokio::select! {
                                 output = &mut work => break output,
+                                Some(request) = questions.recv(), if asked.is_none() => asked = Some(request),
                                 Some(request) = requests.recv() => {
                                     last_activity = Instant::now();
                                     let reply = match request.action {
+                                        Action::Input(input @ po_wire::Input::Answer { .. }) => answer(&input, &mut None, &mut asked, &mut waiting),
                                         Action::Input(po_wire::Input::Interrupt) => {
                                             po_tui::request_load_cancel();
                                             (po_i18n::t!("setup.load_cancelled").to_owned(), false)
@@ -304,8 +312,10 @@ pub async fn run(
                         mirror.push(po_wire::Event::CommandOutput { command: po_i18n::t!("tui.model.preparing_title").to_owned(), lines: control::wire_lines(&output.lines) });
                         if output.quit {
                             // Cancelled (or no model to answer with): the message is put back,
-                            // the phone can send it again once a model serves.
+                            // and waits for the user (a model chosen, loaded, the message sent
+                            // again) - tried again at once, it asked the same question forever.
                             waiting.queue.push_front(next);
+                            waiting.held = true;
                             publish(agent, &waiting, false);
                             continue;
                         }
@@ -320,6 +330,7 @@ pub async fn run(
             request = requests.recv() => {
                 let Some(request) = request else { break };
                 last_activity = Instant::now();
+                waiting.held = false;
                 let reply = match request.action {
                     Action::Prompt(text) => {
                         // A paused turn takes the message where it stopped, and goes on.

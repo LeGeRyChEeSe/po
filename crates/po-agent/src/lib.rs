@@ -1833,6 +1833,11 @@ impl Agent {
         self.asker = Some(asker);
     }
 
+    /// Who answers questions (the terminal, the phone): none when nobody can (`po -p`).
+    pub fn asker(&self) -> Option<Arc<dyn question::Asker>> {
+        self.asker.clone()
+    }
+
     pub fn profiles(&self) -> &[Profile] {
         &self.profiles
     }

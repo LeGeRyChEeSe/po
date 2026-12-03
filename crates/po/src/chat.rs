@@ -2113,11 +2113,11 @@ impl po_tui::Host for PoHost {
         }
         let mut reply = commands::Reply::default();
         let ready = crate::setup::start_default(agent, &mut self.local, true, &mut reply).await;
-        if !ready {
+        if ready == crate::setup::Ready::No {
             crate::friction::note(po_agent::awareness::FrictionKind::ModelLoadFailed, "default_model", "the default model did not start", &name, agent.session_key.clone());
         }
         let mut out = output(reply);
-        out.quit = !ready;
+        out.quit = ready != crate::setup::Ready::Yes;
         Some(out)
     }
 

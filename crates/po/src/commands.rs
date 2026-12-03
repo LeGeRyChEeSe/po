@@ -560,7 +560,12 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 reply.dim(t!("cmd.model.auto"));
             }
             // Brings back into memory the model unloaded (or the one named): one tap on the phone.
-            Some("charger" | "load" | "recharger" | "reload") => match rest.first().map(|n| (*n).to_owned()).or_else(|| crate::unload::last_model(agent)) {
+            Some("charger" | "load" | "recharger" | "reload") => match rest
+                .first()
+                .map(|n| (*n).to_owned())
+                .or_else(|| crate::unload::last_model(agent))
+                .or_else(|| po_local::prefs::LocalPrefs::load().default_model)
+            {
                 Some(name) => choose_model(agent, local, &name, &mut reply).await,
                 None => reply.warn(t!("cmd.model.reload.none")),
             },

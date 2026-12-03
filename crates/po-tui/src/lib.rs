@@ -3863,6 +3863,7 @@ pub fn cancel_load_wanted(line: &str) -> bool {
 
 /// The session's needs before a message (its default model started), the screen kept alive
 /// meanwhile; false when the message cannot go now.
+#[allow(clippy::too_many_arguments)]
 async fn prepare_turn(
     app: &mut App,
     agent: &mut Agent,
@@ -3871,6 +3872,7 @@ async fn prepare_turn(
     terminal: &Terminal,
     events: &mut EventStream,
     control_rx: &mut mpsc::UnboundedReceiver<control::Request>,
+    questions: &mut mpsc::UnboundedReceiver<question::QuestionRequest>,
 ) -> std::io::Result<bool> {
     app.status.busy = true;
     // The phone learns at once that the message is being prepared: a model can take minutes to
@@ -3890,10 +3892,30 @@ async fn prepare_turn(
                     }
                     backend.draw(app, terminal)?;
                 }
+                // A question asked while preparing (load a model that spills into the PC's
+                // memory?): shown as during a turn, answered from the keyboard or the phone.
+                Some(request) = questions.recv(), if app.pending_question.is_none() => {
+                    if !request.is_closed() {
+                        app.pending_question = Some(question::Pending::new(request));
+                    }
+                    app.transcript.scroll_to_bottom();
+                    backend.draw(app, terminal)?;
+                }
                 // A model can take minutes to load: the keyboard stays live meanwhile. Escape
                 // cancels the load (the message goes back to the input), typing keeps working.
                 event = events.next() => {
                     let Some(Ok(event)) = event else { return Ok(true) };
+                    if let Event::Key(key) = event
+                        && let Some(pending) = app.pending_question.as_mut()
+                    {
+                        if let Some(answer) = pending.key(key)
+                            && let Some(done) = app.pending_question.take()
+                        {
+                            done.request.answer(answer);
+                        }
+                        backend.draw(app, terminal)?;
+                        continue;
+                    }
                     if let Event::Key(key) = event {
                         match map_key(key, &mut app.input, false, true) {
                             KeyAction::Escape | KeyAction::Interrupt
@@ -3926,6 +3948,7 @@ async fn prepare_turn(
                             request_load_cancel();
                             (po_i18n::t!("setup.load_cancelled").to_owned(), false)
                         }
+                        control::Action::Input(input @ po_wire::Input::Answer { .. }) => remote_answer(app, &input),
                         control::Action::Command(line) => {
                             app.queued.push_back(line);
                             (po_i18n::t!("tui.control.queued_command").to_owned(), false)
@@ -5340,7 +5363,7 @@ async fn event_loop(
             // A message sets the Po Labs proposal aside, until the notebook changes.
             app.labs_dismissed = app.labs_book.revision;
             // Its model first: started if it is not serving (the message waits meanwhile).
-            if !agent.is_paused() && !prepare_turn(&mut app, agent, host, &mut backend, terminal, &mut events, &mut control_rx).await? {
+            if !agent.is_paused() && !prepare_turn(&mut app, agent, host, &mut backend, terminal, &mut events, &mut control_rx, &mut questions).await? {
                 app.input.insert_str(&text);
                 backend.draw(&app, terminal)?;
                 continue;
