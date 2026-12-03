@@ -940,6 +940,22 @@ pub struct SecondaryModelRec {
     pub temperature: f32,
 }
 
+/// The cockpit of a PC at one moment (see `po_wire::CockpitInfo`): give its stamp back to wait
+/// for the next change.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CockpitRec {
+    pub stamp: String,
+    pub sessions: Vec<SessionRec>,
+    pub labs: LabsOverviewRec,
+    pub usage: UsageRec,
+}
+
+impl From<po_wire::CockpitInfo> for CockpitRec {
+    fn from(c: po_wire::CockpitInfo) -> Self {
+        Self { labs: LabsOverviewRec::from(&c.labs), stamp: c.stamp, sessions: c.sessions.into_iter().map(SessionRec::from).collect(), usage: c.usage.into() }
+    }
+}
+
 /// What the PC is using now.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct UsageRec {

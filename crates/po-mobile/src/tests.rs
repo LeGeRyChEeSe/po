@@ -38,6 +38,14 @@ impl po_link::Backend for Session {
                 Reply::Done { text: "ok".into() }
             }
             Request::NewSession { .. } => Reply::Session { key: "live:1".into() },
+            // The cockpit: the stamp moves with what the phone was told (here: whether it knew one).
+            Request::Cockpit { since } => Reply::Cockpit {
+                cockpit: Box::new(po_wire::CockpitInfo {
+                    stamp: if since.is_some() { "s2".into() } else { "s1".into() },
+                    sessions: vec![po_wire::SessionInfo { key: "live:1".into(), title: "t".into(), busy: true, ..Default::default() }],
+                    ..Default::default()
+                }),
+            },
             _ => Reply::Error { message: "no".into() },
         }
     }
@@ -180,6 +188,10 @@ fn the_app_signs_in_finds_the_pc_follows_a_session_and_acts() {
     core.connect(pc_id.clone()).unwrap();
     assert!(heard.links.lock().unwrap().iter().any(|l| matches!(l, LinkState::Up { name, .. } if name == "Desk")));
     assert_eq!(core.projects(pc_id.clone()).unwrap()[0].name, "p");
+    // The cockpit in one call, followed by its stamp.
+    let cockpit = core.cockpit(pc_id.clone(), None).unwrap();
+    assert_eq!((cockpit.stamp.as_str(), cockpit.sessions[0].busy), ("s1", true));
+    assert_eq!(core.cockpit(pc_id.clone(), Some(cockpit.stamp)).unwrap().stamp, "s2");
     core.open(pc_id.clone(), "live:1".into());
     wait_for("the snapshot", || rows(&heard.updates.lock().unwrap()).first().is_some_and(|r| r.text == "hello"));
     session.push(Event::TurnStarted);

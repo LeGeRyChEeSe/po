@@ -857,6 +857,31 @@ class AppState(private val app: PoApp) : Listener {
     private var cockpitAsked = false
 
     /** Reads the PC's sessions and its use again, quietly (the cockpit asks every few seconds). */
+    /**
+     * Follows the PC's cockpit while the screen shows it: the PC answers as soon as a session,
+     * Po Labs or a model's load changes (the gauges every few seconds) - one request instead of
+     * three every three seconds. A PC without it (an older Po) is asked as before.
+     */
+    suspend fun followCockpit(pc: String) {
+        var stamp: String? = null
+        while (true) {
+            val since = stamp
+            val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.core.cockpit(pc, since) } }
+            got.onSuccess { c ->
+                stamp = c.stamp
+                allSessions = c.sessions.filter { !isLabsFolder(it.project) }
+                usage = c.usage
+                labsOverview = c.labs
+            }.onFailure {
+                stamp = null
+                refreshCockpit(pc)
+                refreshLabs(pc, quiet = true)
+                val load = usage?.load
+                kotlinx.coroutines.delay(if (load != null && !load.done && load.error == null) 1000 else 3000)
+            }
+        }
+    }
+
     fun refreshCockpit(pc: String) {
         if (cockpitAsked) return
         cockpitAsked = true

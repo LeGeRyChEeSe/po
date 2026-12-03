@@ -82,12 +82,7 @@ fun CockpitScreen(state: AppState) {
         val id = pc?.id ?: return@LaunchedEffect
         // A PC with no model yet: the first start opens, once.
         state.offerWelcome(id)
-        while (true) {
-            state.refreshCockpit(id)
-            state.refreshLabs(id, quiet = true)
-            val load = state.usage?.load
-            delay(if (load != null && !load.done && load.error == null) 1000 else 3000)
-        }
+        state.followCockpit(id)
     }
     BackHandler(enabled = menu) { menu = false }
 

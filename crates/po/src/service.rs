@@ -709,6 +709,50 @@ impl Service {
     }
 
     /// Po Labs on this PC: as the session holding it publishes it, else from its notebook.
+    /// What the PC is using now: processor, memory, cards, disks, the models loaded.
+    async fn usage(&self) -> po_wire::MachineUsage {
+        let measured = tokio::task::spawn_blocking(po_local::usage::measure).await.unwrap_or_default();
+        let extra: Vec<String> = self
+            .live()
+            .await
+            .iter()
+            .flat_map(|(_, info)| info["endpoints"].as_array().cloned().unwrap_or_default())
+            .filter_map(|e| e.as_str().map(str::to_owned))
+            .collect();
+        let models = crate::running::loaded_with(&extra).await;
+        let model = models.first().map(|m| m.id.clone());
+        po_wire::MachineUsage {
+            cpu_percent: measured.cpu_percent,
+            ram_used_mib: measured.ram_used_mib,
+            ram_total_mib: measured.ram_total_mib,
+            gpus: measured
+                .gpus
+                .into_iter()
+                .map(|g| po_wire::GpuUsage { name: g.name, percent: g.percent, vram_used_mib: g.vram_used_mib, vram_total_mib: g.vram_total_mib, temperature_c: g.temperature_c })
+                .collect(),
+            disks: measured.disks.into_iter().map(|d| po_wire::DiskUsage { name: d.name, free_gib: d.free_gib, total_gib: d.total_gib }).collect(),
+            model,
+            models,
+            load: crate::model_catalog::progress(),
+        }
+    }
+
+    /// The cockpit in one answer. Given the stamp of the last one, it waits for the sessions,
+    /// Po Labs or a model's load to change - looked at twice a second - and answers at the latest
+    /// after [`COCKPIT_GAUGES`], when the gauges are due.
+    async fn cockpit(&self, since: Option<String>) -> po_wire::CockpitInfo {
+        let started = std::time::Instant::now();
+        loop {
+            let sessions = self.sessions(None).await;
+            let labs = self.labs_overview().await;
+            let stamp = cockpit_stamp(&sessions, &labs, crate::model_catalog::progress().as_ref());
+            if since.as_deref() != Some(stamp.as_str()) || started.elapsed() >= COCKPIT_GAUGES {
+                return po_wire::CockpitInfo { stamp, sessions, labs, usage: self.usage().await };
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
     async fn labs_overview(&self) -> po_wire::LabsOverview {
         let mut overview = po_wire::LabsOverview { enabled: crate::labs::enabled(), ..Default::default() };
         for (live, info) in self.live().await {
@@ -1451,34 +1495,8 @@ impl Backend for Service {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },
-            Request::Usage => {
-                let measured = tokio::task::spawn_blocking(po_local::usage::measure).await.unwrap_or_default();
-                let extra: Vec<String> = self
-                    .live()
-                    .await
-                    .iter()
-                    .flat_map(|(_, info)| info["endpoints"].as_array().cloned().unwrap_or_default())
-                    .filter_map(|e| e.as_str().map(str::to_owned))
-                    .collect();
-                let models = crate::running::loaded_with(&extra).await;
-                let model = models.first().map(|m| m.id.clone());
-                Reply::Usage {
-                    usage: po_wire::MachineUsage {
-                        cpu_percent: measured.cpu_percent,
-                        ram_used_mib: measured.ram_used_mib,
-                        ram_total_mib: measured.ram_total_mib,
-                        gpus: measured
-                            .gpus
-                            .into_iter()
-                            .map(|g| po_wire::GpuUsage { name: g.name, percent: g.percent, vram_used_mib: g.vram_used_mib, vram_total_mib: g.vram_total_mib, temperature_c: g.temperature_c })
-                            .collect(),
-                        disks: measured.disks.into_iter().map(|d| po_wire::DiskUsage { name: d.name, free_gib: d.free_gib, total_gib: d.total_gib }).collect(),
-                        model,
-                        models,
-                        load: crate::model_catalog::progress(),
-                    },
-                }
-            }
+            Request::Usage => Reply::Usage { usage: self.usage().await },
+            Request::Cockpit { since } => Reply::Cockpit { cockpit: Box::new(self.cockpit(since).await) },
             Request::Forget { saved } if self.live().await.iter().any(|(_, info)| info["session"].as_str() == Some(saved.as_str())) => {
                 Reply::Error { message: t!("service.forget_open").to_owned() }
             }
@@ -1561,9 +1579,32 @@ impl Backend for Service {
     }
 }
 
+
+/// The longest a cockpit waits for a change: its gauges (processor, cards) are due by then.
+const COCKPIT_GAUGES: Duration = Duration::from_secs(3);
+
+/// What the cockpit's sessions, Po Labs and model load are, in a few characters: equal when
+/// nothing the phone shows of them changed.
+fn cockpit_stamp(sessions: &[SessionInfo], labs: &po_wire::LabsOverview, load: Option<&po_wire::LoadProgress>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&(sessions, labs, load)).unwrap_or_default().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cockpit's stamp holds while nothing shown changes, and moves when a session does.
+    #[test]
+    fn a_cockpit_stamp_follows_what_is_shown() {
+        let labs = po_wire::LabsOverview::default();
+        let mut session = SessionInfo { title: "a".into(), ..Default::default() };
+        let first = super::cockpit_stamp(std::slice::from_ref(&session), &labs, None);
+        assert_eq!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None));
+        session.busy = true;
+        assert_ne!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None));
+    }
 
     #[test]
     fn a_held_port_is_seen_and_new_ones_stay_under_the_dynamic_range() {

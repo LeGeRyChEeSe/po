@@ -798,6 +798,14 @@ pub enum Request {
     Forget { saved: String },
     /// What the PC is using now: processor, memory, cards, disks.
     Usage,
+    /// The cockpit in one call: the sessions, Po Labs, the PC's use ([`CockpitInfo`]). With
+    /// `since` (the stamp of the last answer), the PC answers once the sessions, Po Labs or a
+    /// model's load change - or a few seconds later, for the gauges: the cockpit follows the PC
+    /// without three requests every three seconds.
+    Cockpit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
     /// Frees a local model without going through a session. With a port, the model loaded
     /// there (one of several, see [`MachineUsage::models`]); without, everything, as
     /// `po unload` does.
@@ -977,11 +985,24 @@ pub enum Reply {
     Menu { menu: Option<Menu> },
     Commands { commands: Vec<CommandInfo> },
     Usage { usage: MachineUsage },
+    Cockpit { cockpit: Box<CockpitInfo> },
     /// The session opened (or found): its key, to follow it.
     Session { key: String },
     Labs { labs: Box<LabsOverview> },
     Error { message: String },
     Pong { t: u64 },
+}
+
+/// The cockpit of a PC at one moment ([`Request::Cockpit`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CockpitInfo {
+    /// What the sessions, Po Labs and the model's load were: given back as `since`, the PC
+    /// answers when it is no longer so.
+    pub stamp: String,
+    pub sessions: Vec<SessionInfo>,
+    pub labs: LabsOverview,
+    pub usage: MachineUsage,
 }
 
 /// Po Labs on a PC, for its own screen on the phone.

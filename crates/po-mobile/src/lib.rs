@@ -1008,6 +1008,16 @@ impl PoCore {
     }
 
     /// What the PC is using now: processor, memory, cards, disks.
+    /// The cockpit in one call (sessions, Po Labs, the PC's use). With the stamp of the last
+    /// answer, the PC answers once something changes, or after a few seconds for the gauges.
+    pub fn cockpit(&self, pc: String, since: Option<String>) -> Result<CockpitRec, CoreError> {
+        match self.call(&pc, Request::Cockpit { since }, 20)? {
+            Reply::Cockpit { cockpit } => Ok(CockpitRec::from(*cockpit)),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     pub fn usage(&self, pc: String) -> Result<UsageRec, CoreError> {
         match self.call(&pc, Request::Usage, 15)? {
             Reply::Usage { usage } => Ok(usage.into()),
