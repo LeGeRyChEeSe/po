@@ -464,6 +464,9 @@
     <string name="md_loaded">loaded</string>
     <string name="md_default">default</string>
     <string name="md_too_big">Probably too big for this PC (estimate)</string>
+    <string name="md_fit_vram">≈ fits on one card (estimate)</string>
+    <string name="md_fit_split">≈ fits on your cards together (estimate)</string>
+    <string name="md_fit_ram">≈ partly in the PC\'s memory, slower (estimate)</string>
     <string name="md_working">working</string>
     <string name="md_ready">ready</string>
     <string name="md_port">port %d</string>

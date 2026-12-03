@@ -822,6 +822,9 @@ pub struct ModelChoice {
     pub size_mib: u64,
     /// Po's estimate of whether it fits this PC now.
     pub fits: Option<bool>,
+    /// Where it would run, estimated: "vram" (one card), "vram_split" (several cards), "vram_ram"
+    /// (part in the PC's memory, slower), "too_big".
+    pub fit: Option<String>,
     pub file: Option<String>,
     pub loaded: bool,
     /// The user's default model (the one the cockpit starts).

@@ -121,7 +121,14 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onClick: () -> Unit) {
             else if (m.default) Text(stringResource(R.string.md_default), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
         ModelFacts(m.engine, m.quant, m.origin, m.params, m.context, m.sizeMib, m.variant)
-        if (m.fits == false) Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+        // Where it would run: a discreet mark, always said to be an estimate.
+        when (m.fit) {
+            "vram" -> Text(stringResource(R.string.md_fit_vram), fontSize = 12.sp, color = LocalPo.current.ok)
+            "vram_split" -> Text(stringResource(R.string.md_fit_split), fontSize = 12.sp, color = LocalPo.current.ok)
+            "vram_ram" -> Text(stringResource(R.string.md_fit_ram), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            "too_big" -> Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+            else -> if (m.fits == false) Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+        }
     }
 }
 

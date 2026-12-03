@@ -42,8 +42,40 @@ pub async fn choices() -> Vec<ModelChoice> {
     out
 }
 
+/// Where a GGUF model would run, from Po's own launch plan: all its layers on one card, spread
+/// over several, part in the PC's memory, or not at all.
+fn plan_fit(plan: &po_local::LaunchPlan) -> &'static str {
+    if !plan.viable {
+        "too_big"
+    } else if plan.block_count > 0 && plan.n_gpu_layers < plan.block_count {
+        "vram_ram"
+    } else if plan.split.len() >= 2 {
+        "vram_split"
+    } else {
+        "vram"
+    }
+}
+
+/// Where a model of `size_mib` would run on these cards: its weights and some room for the
+/// context (a fifth more) on the freest card, on all of them, or with the PC's memory.
+fn size_fit(size_mib: u64, cards: &[u64]) -> &'static str {
+    let needed = size_mib + size_mib / 5;
+    if cards.iter().any(|free| *free >= needed) {
+        "vram"
+    } else if cards.len() >= 2 && cards.iter().sum::<u64>() >= needed {
+        "vram_split"
+    } else if size_mib > 0 {
+        "vram_ram"
+    } else {
+        "vram"
+    }
+}
+
 async fn found() -> Vec<ModelChoice> {
     let mut local = LocalManager::detect();
+    // The cards' whole memory: a model is judged as if it ran alone (the one loaded now is
+    // unloaded to start another).
+    let cards: Vec<u64> = po_local::hardware::Hardware::detect().gpus.iter().map(|g| g.vram_total_mib).collect();
     let mut engines = Engines::default();
     crate::engines_ui::detect(&mut local, &mut engines).await;
     let mut out = Vec::new();
@@ -64,6 +96,7 @@ async fn found() -> Vec<ModelChoice> {
                     context: entry.info.context_length,
                     size_mib: entry.info.file_size_bytes >> 20,
                     fits: Some(entry.plan.viable),
+                    fit: Some(plan_fit(&entry.plan).to_owned()),
                     file: Some(entry.path.display().to_string()),
                     ..Default::default()
                 }
@@ -81,6 +114,7 @@ async fn found() -> Vec<ModelChoice> {
                     context: strata_context(&config.path),
                     size_mib: config.size_bytes >> 20,
                     fits: Some(config.missing.is_empty()),
+                    fit: Some(size_fit(config.size_bytes >> 20, &cards).to_owned()),
                     file: config.model_files.first().map(|f| f.display().to_string()),
                     ..Default::default()
                 }
@@ -256,5 +290,19 @@ mod on_this_pc {
             println!("{} | {:?} | {:?} | {:?} | {:?} | {} | ctx {} | {} MiB | fits {:?} | loaded {} default {} | id {}", m.label, m.variant, m.quant, m.origin, m.params, m.engine, m.context, m.size_mib, m.fits, m.loaded, m.default, m.id);
         }
         println!("{} ms", t.elapsed().as_millis());
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    /// A model's place by its size: one card, two, or the PC's memory too.
+    #[test]
+    fn a_model_is_placed_by_its_size() {
+        let cards = [8_192, 12_288];
+        assert_eq!(super::size_fit(6_000, &cards), "vram");
+        assert_eq!(super::size_fit(14_000, &cards), "vram_split");
+        assert_eq!(super::size_fit(30_000, &cards), "vram_ram");
+        assert_eq!(super::size_fit(10_000, &[12_288]), "vram");
+        assert_eq!(super::size_fit(11_000, &[12_288]), "vram_ram", "a fifth more for the context");
     }
 }

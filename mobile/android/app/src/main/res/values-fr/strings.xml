@@ -465,6 +465,9 @@
     <string name="md_loaded">chargé</string>
     <string name="md_default">par défaut</string>
     <string name="md_too_big">Probablement trop gros pour ce PC (estimation)</string>
+    <string name="md_fit_vram">≈ tient sur une carte (estimation)</string>
+    <string name="md_fit_split">≈ tient sur vos cartes réunies (estimation)</string>
+    <string name="md_fit_ram">≈ en partie dans la mémoire du PC, plus lent (estimation)</string>
     <string name="md_working">travaille</string>
     <string name="md_ready">prêt</string>
     <string name="md_port">port %d</string>

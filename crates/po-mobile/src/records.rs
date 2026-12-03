@@ -976,6 +976,8 @@ pub struct ModelChoiceRec {
     pub context: u32,
     pub size_mib: u64,
     pub fits: Option<bool>,
+    /// Where it would run, estimated: "vram", "vram_split", "vram_ram", "too_big".
+    pub fit: Option<String>,
     pub file: Option<String>,
     pub loaded: bool,
     pub default: bool,
@@ -994,6 +996,7 @@ impl From<po_wire::ModelChoice> for ModelChoiceRec {
             context: m.context,
             size_mib: m.size_mib,
             fits: m.fits,
+            fit: m.fit,
             file: m.file,
             loaded: m.loaded,
             default: m.default,
