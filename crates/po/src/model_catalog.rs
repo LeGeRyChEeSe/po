@@ -306,3 +306,15 @@ mod fit_tests {
         assert_eq!(super::size_fit(11_000, &[12_288]), "vram_ram", "a fifth more for the context");
     }
 }
+
+#[cfg(test)]
+mod real_fit {
+    /// On this PC: where each model would run.
+    #[tokio::test]
+    #[ignore]
+    async fn every_model_and_where_it_would_run() {
+        for m in super::choices().await {
+            eprintln!("  {:<10} {:>7} MiB  {:<11} {}", m.engine, m.size_mib, m.fit.unwrap_or_default(), m.label);
+        }
+    }
+}
