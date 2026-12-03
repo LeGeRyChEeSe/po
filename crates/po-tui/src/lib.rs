@@ -2297,22 +2297,32 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
 /// commands end (the user used to have to write for Po to notice). Not for a job the user
 /// stopped, nor during a pause of the engine, nor when something already waits to be sent.
 fn wake_for_job(app: &mut App, job: &po_tools::jobs::Job, state: po_tools::jobs::State) {
-    if job.owner != Some(std::process::id())
-        || state == po_tools::jobs::State::Stopped
-        || app.status.busy
-        || !po_i18n::prefs::get_bool("wake_on_jobs").unwrap_or(true)
-    {
+    if app.status.busy {
         return;
     }
-    let tail = po_tools::jobs::output(&job.id, 15).unwrap_or_default();
-    let tail = if tail.trim().is_empty() { po_i18n::t!("tui.jobs.no_output").to_owned() } else { tail };
-    let wake = po_i18n::t!("tui.jobs.wake", label = job.label, id = job.id, state = job_state_label(state), tail = tail).to_owned();
+    let Some(wake) = job_wake(job, state) else { return };
     // The engine paused, or a message already on its way: kept for when Po can think again.
     if app.model_hold.is_some() || app.pending_submit.is_some() {
         app.wake_later.push(wake);
     } else {
         app.pending_submit = Some(wake);
     }
+}
+
+/// What wakes Po when a job of this process ended (how it ended, the end of its output), unless
+/// the user stopped it or does not want Po woken.
+pub fn job_wake(job: &po_tools::jobs::Job, state: po_tools::jobs::State) -> Option<String> {
+    if job.owner != Some(std::process::id()) || state == po_tools::jobs::State::Stopped || !po_i18n::prefs::get_bool("wake_on_jobs").unwrap_or(true) {
+        return None;
+    }
+    let tail = po_tools::jobs::output(&job.id, 15).unwrap_or_default();
+    let tail = if tail.trim().is_empty() { po_i18n::t!("tui.jobs.no_output").to_owned() } else { tail };
+    Some(po_i18n::t!("tui.jobs.wake", label = job.label, id = job.id, state = job_state_label(state), tail = tail).to_owned())
+}
+
+/// A job's end, for a notification.
+pub fn job_ended_heads(job: &po_tools::jobs::Job, state: po_tools::jobs::State) -> String {
+    po_i18n::t!("tui.jobs.ended_heads", label = job.label, state = job_state_label(state)).to_owned()
 }
 
 /// What the guardian's model answered (see `Host::guardian_answer`).
@@ -4221,7 +4231,7 @@ pub fn publish_status(app: &App) {
 
 /// The jobs as the phone lists them: those running, then those that ended lately, each with
 /// the end of its output.
-fn jobs_state() -> Vec<po_wire::JobRec> {
+pub fn jobs_state() -> Vec<po_wire::JobRec> {
     // Read at most every two seconds: a turn publishes its status at every beat, and the jobs
     // are files.
     static SEEN: std::sync::Mutex<Option<(std::time::Instant, Vec<po_wire::JobRec>)>> = std::sync::Mutex::new(None);

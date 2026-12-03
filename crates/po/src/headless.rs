@@ -120,7 +120,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         model_loaded: None,
         goals: Vec::new(),
         labs_state: LABS_HOST.load(Ordering::Relaxed).then(|| host_labs_state(busy)),
-        jobs: Vec::new(),
+        jobs: po_tui::jobs_state(),
         hold: None,
     }
 }
@@ -224,7 +224,20 @@ pub async fn run(
     let mut last_activity = Instant::now();
     let mut closing = false;
     let mut resume = false;
+    // The jobs as last seen (id, running): one of this Po's that ends wakes it, as in the
+    // terminal - a generation used to end with no one told, and Po waited for the user.
+    let mut jobs_known: Option<Vec<(String, bool)>> = None;
     while !closing {
+        if let Some(wakes) = jobs_ended(&mut jobs_known) {
+            for (heads, wake) in wakes {
+                mirror.push(po_wire::Event::Heads { title: agent.title.clone().unwrap_or_else(|| "Po".into()), text: heads, log: true });
+                if let Some(wake) = wake {
+                    waiting.queue.push_back(wake);
+                }
+            }
+            last_activity = Instant::now();
+            publish(agent, &waiting, false);
+        }
         if std::mem::take(&mut resume) && agent.is_paused() {
             waiting.paused = false;
             closing = turn(agent, host, None, &mut requests, &mut approvals, &mut questions, &mut monitor, &mut waiting, &commands).await;
@@ -344,7 +357,12 @@ pub async fn run(
                 publish(agent, &waiting, false);
             }
             Some(update) = monitor.recv() => mirror.subagent(&update),
-            _ = tokio::time::sleep(Duration::from_secs(60)) => {
+            // Often enough to see a job end; the session closes when idle long, never while
+            // one of its jobs runs.
+            _ = tokio::time::sleep(Duration::from_secs(3)) => {
+                if jobs_known.as_ref().is_some_and(|known| known.iter().any(|(_, running)| *running)) {
+                    last_activity = Instant::now();
+                }
                 if last_activity.elapsed() >= IDLE_LIMIT {
                     break;
                 }
@@ -355,6 +373,22 @@ pub async fn run(
     // Followers get the end before the server goes.
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
+}
+
+/// The jobs that ended since last seen: what tells it, and what wakes Po (its own jobs). `None`
+/// when nothing changed.
+fn jobs_ended(known: &mut Option<Vec<(String, bool)>>) -> Option<Vec<(String, Option<String>)>> {
+    let jobs = po_tools::jobs::list();
+    let now: Vec<(String, bool)> = jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect();
+    let before = known.replace(now.clone())?;
+    let mut ended = Vec::new();
+    for (job, state) in &jobs {
+        if !state.running() && before.iter().any(|(id, running)| *id == job.id && *running) {
+            ended.push((po_tui::job_ended_heads(job, *state), po_tui::job_wake(job, *state)));
+        }
+    }
+    let changed = !ended.is_empty() || before.iter().filter(|(_, r)| *r).count() != now.iter().filter(|(_, r)| *r).count();
+    changed.then_some(ended)
 }
 
 /// What the phone asked for, answered between turns while a model loads.

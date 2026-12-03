@@ -417,7 +417,7 @@ pub fn import_workflow(name: &str, text: &str) -> Result<String, String> {
 /// not offered in the Studio until it is kept).
 pub fn save_workflow(name: &str, text: &str, draft: bool) -> Result<String, String> {
     let config = load_config().ok_or("no Studio set up")?;
-    let workflow: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a JSON file: {e}"))?;
+    let workflow: serde_json::Value = serde_json::from_str(text).map_err(|e| json_error(text, &e))?;
     let has_nodes = workflow.get("nodes").and_then(|n| n.as_array()).is_some_and(|n| !n.is_empty())
         || workflow.as_object().is_some_and(|o| o.values().any(|n| n.get("class_type").is_some()));
     if !has_nodes {
@@ -431,6 +431,16 @@ pub fn save_workflow(name: &str, text: &str, draft: bool) -> Result<String, Stri
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(format!("{clean}.json")), text).map_err(|e| e.to_string())?;
     Ok(if draft { format!("{}/{clean}", crate::video::DRAFTS) } else { clean })
+}
+
+/// Where a JSON text is wrong, with its line quoted: enough to fix that line alone.
+fn json_error(text: &str, e: &serde_json::Error) -> String {
+    let line = text.lines().nth(e.line().saturating_sub(1)).unwrap_or("").trim_end();
+    let caret = " ".repeat(e.column().saturating_sub(1).min(line.len()));
+    format!("not a JSON file: {e}
+{line}
+{caret}^
+(fix this line and send the workflow again)")
 }
 
 /// A draft that works joins the Studio, under its own name.
@@ -471,6 +481,17 @@ mod tests {
     use super::*;
 
     /// A draft is not in the Studio's list, `generate` finds it by its name, and once kept it is.
+    #[test]
+    fn a_wrong_json_says_its_line() {
+        let text = "{
+  \"a\": {\"link\": 9],
+  \"b\": 1
+}";
+        let e = serde_json::from_str::<serde_json::Value>(text).unwrap_err();
+        let said = json_error(text, &e);
+        assert!(said.contains("\"a\": {\"link\": 9],"), "{said}");
+    }
+
     #[test]
     fn a_draft_is_tried_then_kept() {
         let _guard = crate::video::TEST_CONFIG.lock().unwrap_or_else(|e| e.into_inner());

@@ -177,7 +177,7 @@ pub fn present(config: &VideoConfig) -> Vec<String> {
 
 /// What a workflow lacks, with where each file would come from and its size.
 pub async fn missing(config: &VideoConfig, workflow: &str) -> Result<Vec<po_wire::StudioSourceInfo>, String> {
-    let path = Path::new(&config.workflows_dir).join(format!("{workflow}.json"));
+    let path = crate::video::workflow_file(config, workflow);
     let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?).map_err(|e| e.to_string())?;
     let present = present(config);
     let mut out = Vec::new();
@@ -236,7 +236,7 @@ pub fn start_fetch(workflow: String, given: Option<(String, String)>) -> Result<
 
 /// One file from the address the user gave: checked when it is on Hugging Face.
 async fn fetch_given(config: &VideoConfig, workflow: &str, file: &str, url: &str) -> Result<(), String> {
-    let path = Path::new(&config.workflows_dir).join(format!("{workflow}.json"));
+    let path = crate::video::workflow_file(config, workflow);
     let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?).map_err(|e| e.to_string())?;
     let needed = needed(&value).into_iter().find(|n| n.file.eq_ignore_ascii_case(file)).ok_or_else(|| format!("{workflow} does not use {file}"))?;
     let folder = folder_for(config, needed.kind);

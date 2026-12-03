@@ -75,6 +75,18 @@ pub fn load_config() -> Option<VideoConfig> {
 /// Where a workflow being made waits, tried with `generate` before it joins the Studio.
 pub const DRAFTS: &str = "drafts";
 
+/// A workflow's file by its name: the Studio's, else the draft of that name (`drafts/` or not).
+pub fn workflow_file(config: &VideoConfig, name: &str) -> PathBuf {
+    let dir = Path::new(&config.workflows_dir);
+    let name = name.replace('\\', "/");
+    let own = dir.join(format!("{name}.json"));
+    if own.is_file() {
+        return own;
+    }
+    let draft = dir.join(DRAFTS).join(format!("{}.json", name.trim_start_matches(&format!("{DRAFTS}/"))));
+    if draft.is_file() { draft } else { own }
+}
+
 /// The workflows being made: `drafts/<name>`, and whether each needs an image.
 pub fn drafts(config: &VideoConfig) -> Vec<(String, bool)> {
     let dir = Path::new(&config.workflows_dir).join(DRAFTS);
@@ -162,6 +174,76 @@ fn match_model_names(api: &mut serde_json::Map<String, Value>) {
             }
         }
     }
+}
+
+/// Where the nodes ComfyUI had at its last start are kept: a workflow is checked against them
+/// before a generation pauses the engine and starts ComfyUI for nothing.
+fn known_nodes_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PO_COMFY_NODES") {
+        return Some(PathBuf::from(path));
+    }
+    dirs::config_dir().map(|d| d.join("po").join("comfy-nodes.json"))
+}
+
+fn remember_nodes(config: &VideoConfig, mut nodes: Vec<String>) {
+    nodes.sort();
+    if let Some(path) = known_nodes_path() {
+        let _ = std::fs::write(path, json!({"comfy_dir": config.comfy_dir, "nodes": nodes}).to_string());
+    }
+}
+
+/// The nodes of `workflow` ComfyUI does not have (by what it had at its last start), each with
+/// the names it has that come closest - what a mistyped or invented name was meant to be. Nodes
+/// Po adds itself (their pack is known) are not counted. Empty when unknown.
+pub fn unknown_nodes(config: &VideoConfig, workflow: &Value) -> Vec<(String, Vec<String>)> {
+    let Some(known) = known_nodes_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Vec::new() };
+    if known.get("comfy_dir").and_then(Value::as_str) != Some(config.comfy_dir.as_str()) {
+        return Vec::new();
+    }
+    let names: Vec<String> = known.get("nodes").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let words = |name: &str| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut word = String::new();
+        for c in name.chars() {
+            if ((c.is_uppercase() && !word.chars().last().is_some_and(char::is_uppercase)) || !c.is_alphanumeric()) && !word.is_empty() {
+                out.push(std::mem::take(&mut word).to_lowercase());
+            }
+            if c.is_alphanumeric() {
+                word.push(c);
+            }
+        }
+        if !word.is_empty() {
+            out.push(word.to_lowercase());
+        }
+        out
+    };
+    let mut missing: Vec<(String, Vec<String>)> = Vec::new();
+    for (_, kind, _) in nodes(workflow) {
+        if matches!(kind.as_str(), "Note" | "MarkdownNote" | "Reroute" | "PrimitiveNode") || names.contains(&kind) || NODE_PACKS.iter().any(|(prefix, _, _)| kind.contains(prefix)) || missing.iter().any(|(k, _)| *k == kind) {
+            continue;
+        }
+        let wanted = words(&kind);
+        let mut scored: Vec<(usize, &String)> = names
+            .iter()
+            .map(|n| (words(n).iter().filter(|w| wanted.contains(w)).count(), n))
+            .filter(|(score, _)| *score >= 2 || (*score == 1 && wanted.len() == 1))
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
+        missing.push((kind, scored.into_iter().take(4).map(|(_, n)| n.clone()).collect()));
+    }
+    missing
+}
+
+/// The nodes a workflow uses that ComfyUI does not have, and the names that come close.
+fn unknown_said(workflow: &str, unknown: &[(String, Vec<String>)]) -> String {
+    let said: Vec<String> = unknown
+        .iter()
+        .map(|(kind, close)| if close.is_empty() { format!("{kind} (no node of a close name)") } else { format!("{kind} (close: {})", close.join(", ")) })
+        .collect();
+    format!("{workflow} uses nodes ComfyUI does not have: {} - use ComfyUI's own names (and their inputs), then try again", said.join("; "))
 }
 
 /// Learns the widgets of every node from ComfyUI's `/object_info`.
@@ -729,7 +811,7 @@ const NODE_PACKS: &[(&str, &str, &str)] = &[
 async fn ensure_nodes(config: &VideoConfig, spec: &Spec) -> Result<(), String> {
     let mut kinds: Vec<String> = Vec::new();
     if spec.sound_only.is_none() {
-        let file = Path::new(&config.workflows_dir).join(format!("{}.json", spec.workflow));
+        let file = workflow_file(config, &spec.workflow);
         let workflow: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         kinds = nodes(&workflow).into_iter().map(|(_, k, _)| k).collect();
     }
@@ -800,7 +882,7 @@ fn stop_comfy(child: Option<std::process::Child>) {
 }
 
 async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> {
-    let file = Path::new(&config.workflows_dir).join(format!("{}.json", spec.workflow));
+    let file = workflow_file(config, &spec.workflow);
     let workflow: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?).map_err(|e| e.to_string())?;
     // The image goes into ComfyUI's input folder, which `LoadImage` reads.
     let image = match &spec.image {
@@ -820,6 +902,13 @@ async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, S
         && let Ok(info) = response.json::<Value>().await
     {
         learn_widgets(&info);
+        if let Some(classes) = info.as_object() {
+            remember_nodes(config, classes.keys().cloned().collect());
+        }
+    }
+    let unknown = unknown_nodes(config, &workflow);
+    if !unknown.is_empty() {
+        return Err(unknown_said(&spec.workflow, &unknown));
     }
     let size = spec.width.zip(spec.height);
     let prompt = api_prompt_with(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed, size, spec.seconds, &spec.tuning)?;
@@ -1167,6 +1256,11 @@ impl po_tools::Tool for GenerateTool {
         if from_image && image.is_none() {
             return ToolOutcome::error(id, format!("{workflow} starts from an image: ask the user for one (they can attach it), then call again with `image`"));
         }
+        // A node ComfyUI does not have: said now, not after pausing the engine for minutes.
+        let unknown = std::fs::read_to_string(workflow_file(&config, &workflow)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|w| unknown_nodes(&config, &w)).unwrap_or_default();
+        if !unknown.is_empty() {
+            return ToolOutcome::error(id, unknown_said(&workflow, &unknown));
+        }
         let number = |k: &str| input.get(k).and_then(Value::as_f64);
         let spec = Spec {
             prompt: prompt.to_owned(),
@@ -1252,6 +1346,33 @@ mod tests {
 
 #[cfg(test)]
 mod learned {
+    use super::*;
+
+    /// A node ComfyUI does not have is found before a generation, with the names that come close;
+    /// the nodes Po adds itself are not counted, and nothing is said with no list to compare.
+    #[test]
+    fn an_unknown_node_is_said_with_the_close_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("nodes.json");
+        // SAFETY: only this test reads PO_COMFY_NODES.
+        unsafe { std::env::set_var("PO_COMFY_NODES", &list) };
+        let config = VideoConfig { comfy_dir: "C:/comfy".into(), ..Default::default() };
+        let workflow = json!({"nodes": [
+            {"id": 1, "type": "CLIPTextEncodeQwenImageEditPlus", "widgets_values": []},
+            {"id": 2, "type": "KSampler", "widgets_values": []},
+            {"id": 3, "type": "UnetLoaderGGUF", "widgets_values": []},
+            {"id": 4, "type": "Note", "widgets_values": []}
+        ]});
+        assert!(unknown_nodes(&config, &workflow).is_empty());
+        remember_nodes(&config, vec!["KSampler".into(), "TextEncodeQwenImageEditPlus".into(), "TextEncodeQwenImageEdit".into(), "CLIPTextEncode".into(), "VAEDecode".into()]);
+        let missing = unknown_nodes(&config, &workflow);
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].0, "CLIPTextEncodeQwenImageEditPlus");
+        assert_eq!(missing[0].1.first().map(String::as_str), Some("TextEncodeQwenImageEditPlus"));
+        let other = VideoConfig { comfy_dir: "D:/other".into(), ..Default::default() };
+        assert!(unknown_nodes(&other, &workflow).is_empty(), "another ComfyUI's list says nothing");
+    }
+
     /// With the `/object_info` of a real ComfyUI (`PO_TEST_OBJECT_INFO`), the widgets Po learns for
     /// the common nodes begin with the ones it knows by heart, the seed's extra slot included.
     #[test]
