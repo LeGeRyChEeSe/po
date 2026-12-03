@@ -680,13 +680,31 @@ async fn others_busy(http: &reqwest::Client) -> bool {
     false
 }
 
+/// A server with several slots that has one free: Po Labs can work beside the sessions there.
+async fn free_parallel_slot(http: &reqwest::Client, slots: &[(String, usize)]) -> bool {
+    for (endpoint, count) in slots.iter().filter(|(_, count)| *count >= 2) {
+        let root = endpoint.trim_end_matches('/').trim_end_matches("/v1");
+        let Ok(response) = http.get(format!("{root}/slots")).timeout(Duration::from_millis(1200)).send().await else { continue };
+        let busy = response.json::<serde_json::Value>().await.ok().and_then(|v| v.as_array().map(|a| a.iter().filter(|s| s["is_processing"].as_bool() == Some(true)).count()));
+        if busy.is_some_and(|busy| busy < *count) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether Po Labs may start (or go on with) a request now: not paused, the engine not held by a
-/// script, no other session at work, and the PC idle long enough - unless the user launched it.
-async fn may_start(http: &reqwest::Client, quiet_since: &mut Instant) -> bool {
+/// script, enough memory left, no other session at work (unless its server has a slot free for
+/// Labs beside it), and the PC idle long enough - unless the user launched it.
+async fn may_start(http: &reqwest::Client, quiet_since: &mut Instant, slots: &[(String, usize)]) -> bool {
     if LABS_PAUSED.load(Ordering::Relaxed) || !crate::labs::enabled() || po_local::hold::active().is_some() {
         return false;
     }
-    if others_busy(http).await {
+    // A build of Po takes gigabytes: not started when the PC is short of memory.
+    if po_local::hardware::memory().1 < crate::guardian::RAM_FLOOR_MIB {
+        return false;
+    }
+    if others_busy(http).await && !free_parallel_slot(http, slots).await {
         *quiet_since = Instant::now();
         return false;
     }
@@ -849,7 +867,8 @@ pub async fn run_labs(
         let adjusting = book.trial.as_ref().is_some_and(|t| !t.revisions.is_empty());
         let has_work = adjusting || (book.trial.is_none() && book.current().is_some());
         let cooling = cooldown.is_some_and(|until| Instant::now() < until);
-        if has_work && !cooling && may_start(&http, &mut quiet_since).await {
+        let slots: Vec<(String, usize)> = main.server_slot_counts().map(|(e, c)| (e.to_owned(), c)).collect();
+        if has_work && !cooling && may_start(&http, &mut quiet_since, &slots).await {
             // A new request (or none open yet): a fresh session tied to it.
             if labs.as_ref().is_none_or(|a| book.session.is_none() || a.session_key != book.session) {
                 labs = host.labs_agent(main);
@@ -918,4 +937,35 @@ pub async fn run_labs(
     mirror.push(po_wire::Event::Closed);
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod parallel_slots {
+    /// A server answering `/slots` with `body`, once per connection.
+    async fn serve(body: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{address}/v1")
+    }
+
+    /// Labs works beside the sessions only on a server with several slots and one of them free.
+    #[tokio::test]
+    async fn labs_goes_beside_a_session_only_where_a_slot_is_free() {
+        let http = reqwest::Client::new();
+        let one_free = serve(r#"[{"id":0,"is_processing":true},{"id":1,"is_processing":false}]"#).await;
+        let all_busy = serve(r#"[{"id":0,"is_processing":true},{"id":1,"is_processing":true}]"#).await;
+        assert!(super::free_parallel_slot(&http, &[(one_free.clone(), 2)]).await);
+        assert!(!super::free_parallel_slot(&http, &[(all_busy, 2)]).await);
+        assert!(!super::free_parallel_slot(&http, &[(one_free, 1)]).await, "a single slot is never shared");
+        assert!(!super::free_parallel_slot(&http, &[]).await);
+    }
 }

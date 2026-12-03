@@ -1846,6 +1846,11 @@ impl Agent {
     }
 
     /// Records the number of simultaneous sessions of a local server (`/props`).
+    /// The servers whose slots are known, and how many each has.
+    pub fn server_slot_counts(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.server_slots.iter().map(|(endpoint, count)| (endpoint.as_str(), *count))
+    }
+
     pub fn set_server_slots(&mut self, endpoint: impl Into<String>, slots: usize) {
         self.server_slots.insert(endpoint.into(), slots.max(1));
     }
