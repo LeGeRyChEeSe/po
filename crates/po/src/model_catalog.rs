@@ -324,8 +324,10 @@ mod real_fit {
     #[tokio::test]
     #[ignore]
     async fn every_model_and_where_it_would_run() {
+        po_agent::experience::set_machine(crate::machine_signature());
+        eprintln!("  machine: {}", crate::machine_signature());
         for m in super::choices().await {
-            eprintln!("  {:<10} {:>7} MiB  {:<11} {}", m.engine, m.size_mib, m.fit.unwrap_or_default(), m.label);
+            eprintln!("  {:<10} {:>7} MiB  {:<11} {} [{}] {:?}", m.engine, m.size_mib, m.fit.clone().unwrap_or_default(), m.label, m.id, m.measured_writing);
         }
     }
 }
