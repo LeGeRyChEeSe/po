@@ -1040,6 +1040,11 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
             reply.warn(t!("engines.strata.outside_busy", model = other.model, port = other.port));
             return;
         }
+        // Another session (or Po Labs) is writing with it: never cut off mid-answer.
+        if server_writing(other.port).await {
+            reply.warn(t!("engines.switch.writing", model = other.model));
+            return;
+        }
         reply.dim(t!("engines.strata.switching", model = other.model));
         unregister_strata(agent, engines);
         crate::background::stop_server_on(other.port);
@@ -1160,6 +1165,10 @@ async fn ensure_strata_profile(agent: &mut Agent, engines: &mut Engines, model: 
         None if !crate::roles::touches_start(&profile) => return true,
         _ => {}
     }
+    if server_writing(live.port).await {
+        reply.warn(t!("engines.switch.writing", model = model));
+        return false;
+    }
     reply.accent(match &named {
         Some(name) => t!("engines.profile.restarting", name = name, model = model),
         None => t!("engines.profile.restarting_own", model = model),
@@ -1264,6 +1273,19 @@ pub(crate) async fn clean(kind: Kind, engines: &mut Engines, reply: &mut Reply) 
             reply.dim(t!("chat.localui.no_managed_server"));
         }
     }
+}
+
+/// Whether the server on `port` is writing an answer now (`/slots`, llama.cpp and Strata): a
+/// switch then waits, rather than cutting another session or Po Labs off mid-answer.
+pub(crate) async fn server_writing(port: u16) -> bool {
+    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_millis(1500)).build() else { return false };
+    let Ok(response) = client.get(format!("http://127.0.0.1:{port}/slots")).send().await else { return false };
+    response
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|v| v.as_array().map(|slots| slots.iter().any(|s| s["is_processing"].as_bool() == Some(true))))
+        .unwrap_or(false)
 }
 
 pub(crate) async fn stop(kind: Kind, agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines, reply: &mut Reply) {

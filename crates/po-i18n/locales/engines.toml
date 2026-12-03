@@ -188,6 +188,10 @@ en = "Strata is not found on this machine: set its folder."
 fr = "{model} est déjà servi par Strata (port {port}) : il est utilisable dans la session."
 en = "{model} is already served by Strata (port {port}): it is usable in the session."
 
+[engines.switch.writing]
+fr = "{model} est en train d'écrire une réponse (une autre session ou Po Labs) : Po ne l'interrompt pas. Réessayez quand elle est finie."
+en = "{model} is writing an answer (another session or Po Labs): Po does not cut it off. Try again once it is done."
+
 [engines.strata.outside_busy]
 fr = "Strata sert déjà {model} sur le port {port}, lancé hors de Po. Po ne l'arrête jamais : arrêtez-le là où il a été lancé, puis réessayez."
 en = "Strata already serves {model} on port {port}, started outside Po. Po never stops it: stop it where it was started, then try again."
