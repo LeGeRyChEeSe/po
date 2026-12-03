@@ -235,7 +235,8 @@ internal fun EnginePage(state: AppState, kind: String) {
                                         Text(c.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                         // A path reads as one, in the mono font, cut anywhere rather than at its first ":".
                                         val path = c.detail.length > 3 && c.detail[1] == ':' && (c.detail[2] == '\\' || c.detail[2] == '/')
-                                        Text(c.detail, fontSize = if (path) 11.sp else 12.sp, fontFamily = if (path) FontFamily.Monospace else null, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        // A break allowed after each separator: the line fills, instead of "C:" alone.
+                                        Text(if (path) c.detail.replace("\\", "\\​") else c.detail, fontSize = if (path) 11.sp else 12.sp, fontFamily = if (path) FontFamily.Monospace else null, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
