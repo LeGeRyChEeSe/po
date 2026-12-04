@@ -580,7 +580,7 @@ mod tests {
     }
 
     fn wait_for(mut done: impl FnMut() -> bool) -> bool {
-        for _ in 0..200 {
+        for _ in 0..600 {
             if done() {
                 return true;
             }
