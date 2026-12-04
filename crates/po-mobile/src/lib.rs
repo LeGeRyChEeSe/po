@@ -1028,6 +1028,30 @@ impl PoCore {
         }
     }
 
+    /// Starts an optimization of a model's settings on the PC (`context` to keep, `full`: every
+    /// kind of setting).
+    pub fn optimize_start(&self, pc: String, model: String, context: u32, full: bool) -> Result<String, CoreError> {
+        self.done(&pc, Request::Optimize { model, context, full }, 20)
+    }
+
+    /// Where the optimization stands (none run yet: none).
+    pub fn optimize_state(&self, pc: String) -> Result<Option<OptimizeRec>, CoreError> {
+        match self.call(&pc, Request::OptimizeState, 20)? {
+            Reply::Optimize { state } => Ok(state.map(|s| OptimizeRec::from(*s))),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Keeps the best setting found as the model's own.
+    pub fn optimize_apply(&self, pc: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::OptimizeApply, 20)
+    }
+
+    pub fn optimize_cancel(&self, pc: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::OptimizeCancel, 20)
+    }
+
     /// The models measured on the PC (Po's benchmarks), and the measure running.
     pub fn benches(&self, pc: String) -> Result<BenchesRec, CoreError> {
         match self.call(&pc, Request::Benches, 20)? {

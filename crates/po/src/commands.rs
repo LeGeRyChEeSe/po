@@ -460,6 +460,34 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             }
             reply.dim(po_i18n::t!("bench.usage"));
         }
+        // `/optimize` where it stands, `/optimize <model> [64k] [full]` starts it (in the
+        // background), `/optimize apply` keeps the best, `/optimize stop`.
+        "/optimize" | "/optimiser" => match argument {
+            None => match crate::optimize::state() {
+                Some(s) => {
+                    for line in crate::optimize::describe(&s) {
+                        reply.dim(line);
+                    }
+                }
+                None => reply.dim(po_i18n::t!("optimize.usage")),
+            },
+            Some("apply" | "appliquer") => match crate::optimize::apply() {
+                Ok(text) => reply.accent(text),
+                Err(e) => reply.warn(e),
+            },
+            Some("stop" | "arreter" | "arrêter") => {
+                crate::optimize::cancel();
+                reply.dim(po_i18n::t!("optimize.stopping"));
+            }
+            Some(model) => {
+                let context = rest.iter().find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024)).unwrap_or(32_768);
+                let full = rest.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
+                match crate::optimize::start(crate::optimize::Ask { model: model.to_owned(), context, full }) {
+                    Ok(()) => reply.accent(po_i18n::t!("optimize.starting", model = model)),
+                    Err(e) => reply.warn(e),
+                }
+            }
+        },
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/rewind" | "/retour" if argument == Some("to") => rewind_to(agent, &rest, &mut reply),
@@ -2450,7 +2478,7 @@ mod tests {
         let commands = [
             "/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills",
             "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/exit", "/voice", "/criteria", "/server",
-            "/engines", "/studio", "/bench",
+            "/engines", "/studio", "/bench", "/optimize",
         ];
         let names = |lang| po_tui::complete::commands_from_help(po_i18n::text_in("cmd.help.text", lang).unwrap());
         let (fr, en) = (names(Lang::Fr), names(Lang::En));

@@ -1,0 +1,172 @@
+package dev.po.remote.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.po.remote.AppState
+import dev.po.remote.R
+import dev.po.remote.Screen
+import kotlinx.coroutines.delay
+import uniffi.po_mobile.OptimizeStepRec
+
+/**
+ * Optimizing a model's settings on the PC: first what to keep (its context, a quick or a full
+ * search), said to be long for a big model; then, live, the setting being measured, those already
+ * measured as bars, the best so far, the time left; at the end, the best kept in one touch.
+ */
+@Composable
+fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
+    val pc = screen.pc
+    val o = state.optimize
+    // The run shown is this model's (another model's finished run is not this page's).
+    val mine = o?.takeIf { it.model.equals(screen.model, ignoreCase = true) || it.running }
+    LaunchedEffect(pc) { state.loadOptimize(pc) }
+    LaunchedEffect(mine?.running == true, pc) {
+        while (state.optimize?.running == true) {
+            delay(1500)
+            state.loadOptimize(pc)
+        }
+    }
+    BackHandler { state.back() }
+    Ground {
+        Box(Modifier.fillMaxSize()) {
+            DotSky()
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                PageTop(stringResource(R.string.op_title), onBack = { state.back() })
+                LazyColumn(
+                    Modifier.fillMaxSize().navigationBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Text(if (mine != null && mine.model.isNotBlank()) mine.model else screen.label, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (mine == null || (!mine.running && mine.steps.isEmpty())) {
+                        item { Setup(state, screen, mine?.error) }
+                    } else {
+                        item { Progress(state, pc, mine) }
+                        val fastest = mine.steps.mapNotNull { it.writeTps }.maxOrNull() ?: 1.0
+                        items(mine.steps.reversed(), key = { it.label }) { step -> StepCard(step, fastest) }
+                        if (!mine.running) item {
+                            ActionPill(stringResource(R.string.op_again)) { state.optimize = null }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Setup(state: AppState, screen: Screen.Optimize, error: String?) {
+    var context by remember { mutableStateOf(65536u) }
+    var full by remember { mutableStateOf(false) }
+    val po = LocalPo.current
+    CutCard(MaterialTheme.colorScheme.primary) {
+        Text(stringResource(R.string.op_what), fontSize = 14.sp)
+        Overline(stringResource(R.string.op_context), modifier = Modifier.padding(top = 6.dp))
+        Segments(listOf(32768u, 65536u, 131072u).map { c -> Triple("${c / 1024u}k", context == c) { context = c } })
+        Overline(stringResource(R.string.op_depth), modifier = Modifier.padding(top = 6.dp))
+        Segments(
+            listOf(
+                Triple(stringResource(R.string.op_quick), !full) { full = false },
+                Triple(stringResource(R.string.op_full), full) { full = true },
+            ),
+        )
+        Text(stringResource(if (full) R.string.op_full_hint else R.string.op_quick_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.op_long_warning), fontSize = 12.sp, color = po.warn, modifier = Modifier.padding(top = 4.dp))
+        if (error != null) Text(error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        ActionPill(stringResource(R.string.op_start), on = true) { state.optimizeStart(screen.pc, screen.model, context, full) }
+    }
+}
+
+@Composable
+private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRec) {
+    val po = LocalPo.current
+    val fraction by animateFloatAsState(if (o.total == 0u) 0f else o.done.toFloat() / o.total.toFloat(), label = "progress")
+    CutCard(if (o.running) MaterialTheme.colorScheme.primary else po.ok) {
+        Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (o.running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                val title = when {
+                    o.running -> stringResource(R.string.op_running, o.done.toInt(), o.total.toInt())
+                    o.cancelled -> stringResource(R.string.op_cancelled)
+                    else -> stringResource(R.string.op_finished, o.done.toInt())
+                }
+                Text((if (o.running) "  " else "") + title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            o.current?.let { Text(stringResource(R.string.op_current, it), fontSize = 13.sp) }
+            val time = buildString {
+                append(stringResource(R.string.op_elapsed, minutes(o.elapsedSecs)))
+                if (o.running && o.etaSecs > 0u) append(" · " + stringResource(R.string.op_eta, minutes(o.etaSecs)))
+            }
+            Text(time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            o.bestLabel?.let { Text(stringResource(R.string.op_best, it), fontSize = 14.sp, color = po.ok, fontWeight = FontWeight.Bold) }
+            if (o.error != null) Text(o.error!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+            when {
+                o.running -> ActionPill(stringResource(R.string.op_cancel)) { state.optimizeCancel(pc) }
+                o.applied -> Text(stringResource(R.string.op_applied), fontSize = 13.sp, color = po.ok)
+                o.bestLabel != null -> {
+                    ActionPill(stringResource(R.string.op_apply), on = true) { state.optimizeApply(pc) }
+                    Text(stringResource(R.string.op_apply_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** A setting measured: its writing speed as a bar against the fastest, its reading, or why it failed. */
+@Composable
+private fun StepCard(step: OptimizeStepRec, fastest: Double) {
+    val po = LocalPo.current
+    CutCard(if (step.best) po.ok else if (step.error != null) po.warn else MaterialTheme.colorScheme.outline) {
+        Text(step.label, fontSize = 15.sp, fontWeight = if (step.best) FontWeight.Bold else FontWeight.Normal)
+        val w = step.writeTps
+        if (w != null) {
+            val share by animateFloatAsState((w / fastest).toFloat().coerceIn(0.02f, 1f), label = "bar")
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                Box(Modifier.fillMaxWidth(share).fillMaxHeight().background(if (step.best) po.ok else MaterialTheme.colorScheme.primary))
+            }
+            Text(stringResource(R.string.op_speeds, w.toInt(), (step.readTps ?: 0.0).toInt()), fontSize = 13.sp)
+        }
+        step.error?.let { Text(it.take(160), fontSize = 12.sp, color = po.warn) }
+        if (step.settings.isNotBlank()) Text(step.settings, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private fun minutes(secs: ULong): String = if (secs < 90u) "${secs} s" else "${(secs + 30u) / 60u} min"

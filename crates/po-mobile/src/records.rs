@@ -955,6 +955,55 @@ pub struct SecondaryModelRec {
     pub temperature: f32,
 }
 
+/// An optimization of a model's settings, as it goes (see `po_wire::OptimizeInfo`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OptimizeRec {
+    pub model: String,
+    pub running: bool,
+    pub cancelled: bool,
+    pub done: u32,
+    pub total: u32,
+    pub current: Option<String>,
+    pub steps: Vec<OptimizeStepRec>,
+    pub elapsed_secs: u64,
+    pub eta_secs: u64,
+    pub context: u32,
+    pub best_label: Option<String>,
+    pub applied: bool,
+    pub error: Option<String>,
+}
+
+/// One setting tried.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OptimizeStepRec {
+    pub label: String,
+    pub settings: String,
+    pub write_tps: Option<f64>,
+    pub read_tps: Option<f64>,
+    pub error: Option<String>,
+    pub best: bool,
+}
+
+impl From<po_wire::OptimizeInfo> for OptimizeRec {
+    fn from(o: po_wire::OptimizeInfo) -> Self {
+        Self {
+            model: o.model,
+            running: o.running,
+            cancelled: o.cancelled,
+            done: o.done,
+            total: o.total,
+            current: o.current,
+            steps: o.steps.into_iter().map(|s| OptimizeStepRec { label: s.label, settings: s.settings, write_tps: s.write_tps, read_tps: s.read_tps, error: s.error, best: s.best }).collect(),
+            elapsed_secs: o.elapsed_secs,
+            eta_secs: o.eta_secs,
+            context: o.context,
+            best_label: o.best_label,
+            applied: o.applied,
+            error: o.error,
+        }
+    }
+}
+
 /// A model measured on the PC (see `po_wire::BenchInfo`).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct BenchRec {

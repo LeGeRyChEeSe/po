@@ -221,3 +221,87 @@ en = "your install"
 [installs.strata.installed]
 fr = "Strata {folder} installé à part, dans le dossier de Po ({path}) ; votre Strata n'est pas touché. Le moteur pour votre carte se télécharge au premier modèle lancé."
 en = "Strata {folder} installed on its own, in Po's folder ({path}); your Strata is left as it is. The engine for your card is downloaded when a model is first started."
+
+[optimize.c.auto]
+fr = "plan de Po"
+en = "Po's plan"
+
+[optimize.c.all_cards]
+fr = "tout sur les cartes"
+en = "all on the cards"
+
+[optimize.c.experts_cpu]
+fr = "tout sur les cartes, experts de {n} couche(s) sur le processeur"
+en = "all on the cards, {n} layer(s)' experts on the processor"
+
+[optimize.c.one_card]
+fr = "tout sur la {card}"
+en = "all on the {card}"
+
+[optimize.too_big]
+fr = "ne tient pas en mémoire"
+en = "does not fit in memory"
+
+[optimize.no_llama]
+fr = "Aucun llama.cpp sur ce PC : installez-en un d'abord."
+en = "No llama.cpp on this PC: install one first."
+
+[optimize.no_model]
+fr = "{model} : pas trouvé parmi les modèles GGUF de ce PC."
+en = "{model}: not found among this PC's GGUF models."
+
+[optimize.unload_first]
+fr = "Un modèle est chargé : déchargez-le d'abord, chaque réglage essayé a besoin des cartes libres."
+en = "A model is loaded: unload it first, every setting tried needs the cards free."
+
+[optimize.still_running]
+fr = "Une optimisation est en cours."
+en = "An optimization is running."
+
+[optimize.nothing]
+fr = "Aucune optimisation terminée à appliquer."
+en = "No finished optimization to apply."
+
+[optimize.applied]
+fr = "Réglage « {label} » gardé pour {model} : il sert à ses prochains chargements."
+en = "Setting \"{label}\" kept for {model}: it is used at its next loads."
+
+[optimize.bench_label]
+fr = "optimisé : {label}"
+en = "optimized: {label}"
+
+[optimize.starting]
+fr = "Optimisation de {model} : chaque réglage est un vrai chargement du modèle, puis une courte mesure. Cela peut prendre longtemps selon sa taille."
+en = "Optimizing {model}: each setting is a real load of the model, then a short measure. It can take long, depending on its size."
+
+[optimize.best]
+fr = "Le meilleur : {label}"
+en = "The best: {label}"
+
+[optimize.cards_taken]
+fr = "Un autre programme utilise maintenant les cartes (un jeu ?) : l'optimisation s'arrête, ses mesures seraient faussées. Relancez-la quand elles seront libres."
+en = "Another program now uses the cards (a game?): the optimization stops, its measures would be false. Start it again when they are free."
+
+[optimize.cards_busy]
+fr = "Les cartes ne sont pas libres (mode jeu, ou un autre programme y occupe plus de 2 Go) : l'optimisation a besoin de toute leur mémoire et de mesures justes."
+en = "The cards are not free (game mode, or another program takes over 2 GB on one): the optimization needs all their memory and true measures."
+
+[optimize.stopping]
+fr = "L'optimisation s'arrête après l'essai en cours."
+en = "The optimization stops after the try in progress."
+
+[optimize.state_running]
+fr = "Optimisation de {model} : essai {done} sur {total}, reste environ {eta} min."
+en = "Optimizing {model}: try {done} of {total}, about {eta} min left."
+
+[optimize.state_done]
+fr = "Optimisation de {model} terminée : {done} réglages essayés."
+en = "Optimization of {model} done: {done} settings tried."
+
+[optimize.apply_hint]
+fr = "/optimize apply garde le meilleur pour ce modèle."
+en = "/optimize apply keeps the best for this model."
+
+[optimize.usage]
+fr = "po optimize <modèle> [contexte, ex. 64k] [complet]"
+en = "po optimize <model> [context, e.g. 64k] [full]"

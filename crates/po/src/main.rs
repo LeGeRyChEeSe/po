@@ -5,6 +5,7 @@
 
 mod background;
 mod bench;
+mod optimize;
 
 /// Held by every test that points `PO_LOCAL_PREFS` at a temporary file: the variable is global
 /// to the process, and a test clearing it while another writes sent that write to the user's
@@ -207,6 +208,7 @@ async fn run(args: &[String]) -> Result<(), String> {
         },
         Some("update" | "mettre-a-jour") => update::command(extra.as_deref()).await,
         Some("bench" | "bancs") => crate::bench::command(extra.as_deref()).await,
+        Some("optimize" | "optimiser") => crate::optimize::command(extra.as_deref()).await,
         // Development tool, absent from the help: a session against a built-in fake server
         // (fake sub-agents, no real model) to try out the interface.
         Some("dev") => {

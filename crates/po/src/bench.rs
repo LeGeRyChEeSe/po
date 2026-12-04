@@ -220,6 +220,19 @@ pub async fn measure(port: u16, model: &str, engine: &str, context: u32, label: 
     Ok(info)
 }
 
+/// A short measure of the model served on `port`, for the optimization: writing (median of two
+/// answers of 200 tokens) and reading (a 6k prompt).
+pub async fn quick_measure(port: u16) -> Result<(f64, f64), String> {
+    let client = reqwest::Client::new();
+    let mut writes = Vec::new();
+    for i in 0..2 {
+        let m = ask(&client, port, &format!("{}\n\nExplique ce que fait ce code, en détail.", slice(800, 20_000 * i)), 200).await?;
+        writes.push(m.write_tps);
+    }
+    let read = ask(&client, port, &format!("{}\n\nRésume ce code en une phrase.", slice(6_000, 0)), 32).await?;
+    Ok((median(writes).unwrap_or(0.0), (read.read_tps * 10.0).round() / 10.0))
+}
+
 /// The local model loaded now (the first one), for a measure.
 pub async fn loaded() -> Option<po_wire::LoadedModel> {
     crate::running::loaded_with(&[]).await.into_iter().next()

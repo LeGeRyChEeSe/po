@@ -1,0 +1,385 @@
+//! Optimizing a model's settings on this PC: Po tries how to place it (on every card, on one,
+//! shared between them, with some experts on the processor) and the engine's settings (its batch,
+//! its cache), measures each, keeps the best, and offers it as the model's own settings.
+//!
+//! Each setting is a real start of the model, then a short measure (writing and reading): a
+//! setting that does not fit fails and is set aside, a heavier one of the same kind is not tried.
+//! The state is kept for the screens (`po optimize`, the app's page), which follow it live.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use po_i18n::t;
+use po_local::placement::Placement;
+use po_local::plan::{LaunchPlan, PlanRequest};
+use po_wire::{OptimizeInfo, OptimizeStep};
+
+/// What a run is asked for.
+#[derive(Debug, Clone)]
+pub struct Ask {
+    pub model: String,
+    /// The context to keep, in tokens.
+    pub context: u32,
+    /// Every kind of setting, not only the likely ones.
+    pub full: bool,
+}
+
+static STATE: Mutex<Option<OptimizeInfo>> = Mutex::new(None);
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn state() -> Option<OptimizeInfo> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn update(f: impl FnOnce(&mut OptimizeInfo)) {
+    if let Some(s) = STATE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        f(s);
+    }
+}
+
+pub fn cancel() {
+    CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// One setting to try: what it is, the plan and the flags it starts with.
+struct Candidate {
+    label: String,
+    plan: LaunchPlan,
+    flags: Vec<(String, Option<String>)>,
+    /// What is kept in the model's settings when it wins.
+    placement: Option<String>,
+    cache: Option<String>,
+    tuned: String,
+}
+
+fn flags_text(flags: &[(String, Option<String>)]) -> String {
+    flags.iter().map(|(f, v)| v.as_ref().map_or_else(|| f.clone(), |v| format!("{f} {v}"))).collect::<Vec<_>>().join(" ")
+}
+
+/// The settings worth trying for this model on this PC, the likely ones first.
+fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, ask: &Ask) -> Vec<Candidate> {
+    let request = PlanRequest { desired_context: ask.context, ..Default::default() };
+    let mut out = Vec::new();
+    let base = po_local::plan::plan(info, hardware, &request);
+    let cards: Vec<&po_local::Gpu> = hardware.gpus.iter().filter(|g| g.index.is_some()).collect();
+    // 1. Po's own plan: where every other is compared from.
+    out.push(Candidate { label: t!("optimize.c.auto").to_owned(), plan: base.clone(), flags: Vec::new(), placement: None, cache: None, tuned: String::new() });
+    // 2. Everything on the cards together, nothing on the processor (when the model has experts:
+    //    with the experts of a few layers on the processor, then).
+    if cards.len() >= 2 {
+        let all = cards.iter().map(|g| g.index.unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");
+        if let Some(placement) = Placement::parse(&all) {
+            let mut plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
+            plan.n_gpu_layers = info.block_count;
+            plan.n_cpu_moe = 0;
+            out.push(Candidate { label: t!("optimize.c.all_cards").to_owned(), plan: plan.clone(), flags: Vec::new(), placement: Some(all.clone()), cache: None, tuned: String::new() });
+            if info.expert_count > 0 {
+                for k in [1u32, 2, 4] {
+                    let mut moe = plan.clone();
+                    moe.n_cpu_moe = k;
+                    out.push(Candidate {
+                        label: t!("optimize.c.experts_cpu", n = k).to_owned(),
+                        plan: moe,
+                        flags: Vec::new(),
+                        placement: Some(all.clone()),
+                        cache: None,
+                        tuned: format!("--n-cpu-moe {k}"),
+                    });
+                }
+            }
+        }
+    }
+    // 3. On one card alone, each (the roomiest first).
+    let mut single: Vec<&&po_local::Gpu> = cards.iter().collect();
+    single.sort_by_key(|g| std::cmp::Reverse(g.vram_free_mib));
+    for card in single.iter().take(if ask.full { 4 } else { 1 }) {
+        let index = card.index.unwrap_or(0).to_string();
+        if let Some(placement) = Placement::parse(&index) {
+            let plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
+            let name = card.name.replace("NVIDIA ", "").replace("GeForce ", "");
+            out.push(Candidate { label: t!("optimize.c.one_card", card = name).to_owned(), plan, flags: Vec::new(), placement: Some(index), cache: None, tuned: String::new() });
+        }
+    }
+    out
+}
+
+/// The engine's own settings tried on the best placement: its batch, its cache.
+fn refinements(best: &Candidate, full: bool) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let sizes: &[&str] = if full { &["256", "1024", "2048"] } else { &["1024"] };
+    for ub in sizes {
+        let mut flags = best.flags.clone();
+        flags.push(("-ub".into(), Some((*ub).into())));
+        if *ub == "2048" {
+            flags.push(("-b".into(), Some("2048".into())));
+        }
+        let tuned = [best.tuned.clone(), flags_text(&flags[best.flags.len()..])].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+        out.push(Candidate { label: format!("{} · -ub {ub}", best.label), plan: best.plan.clone(), flags, placement: best.placement.clone(), cache: best.cache.clone(), tuned });
+    }
+    // A full-precision cache: better answers on long contexts, when it fits.
+    let mut f16 = best.plan.clone();
+    f16.cache_type = po_local::plan::CacheType::F16;
+    out.push(Candidate { label: format!("{} · cache f16", best.label), plan: f16, flags: best.flags.clone(), placement: best.placement.clone(), cache: Some("f16".into()), tuned: best.tuned.clone() });
+    out
+}
+
+/// The log of the llama-server started last (its port is not known when it failed).
+fn newest_llama_log() -> Option<std::path::PathBuf> {
+    std::fs::read_dir(std::env::temp_dir())
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("po-llama-"))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .map(|e| e.path())
+}
+
+/// Starts a candidate and measures it: writing (two answers), reading (a 6k prompt).
+async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &po_local::Hardware, c: &Candidate) -> Result<(f64, f64), String> {
+    let mut supervisor = po_local::Supervisor::with_binary(binary.to_path_buf());
+    supervisor.set_env(c.plan.device_env(hardware));
+    // The plan carries the placement (cards, layers, experts on the processor); the flags, the rest.
+    let options = po_local::supervisor::LaunchOptions { overrides: c.flags.clone(), ..Default::default() };
+    let started = supervisor.start_with(model, &c.plan, &options).await;
+    let port = match started {
+        Ok(port) => port,
+        Err(e) => {
+            let tail = newest_llama_log().map(|log| po_local::supervisor::log_tail(&log, 4).join(" | ")).unwrap_or_default();
+            supervisor.stop().await;
+            let lower = tail.to_lowercase();
+            let too_big = ["out of memory", "failed to allocate", "failed to create context", "unable to allocate"].iter().any(|w| lower.contains(w));
+            return Err(if too_big { t!("optimize.too_big").to_owned() } else { e.to_string() });
+        }
+    };
+    let result = crate::bench::quick_measure(port).await;
+    supervisor.stop().await;
+    result
+}
+
+/// Runs an optimization (in the background of the service, or in the terminal).
+pub async fn run(ask: Ask) -> Result<(), String> {
+    CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
+    let prefs = po_local::prefs::LocalPrefs::load();
+    let located = po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs))
+        .located
+        .ok_or_else(|| t!("optimize.no_llama").to_owned())?;
+    let hardware = po_local::Hardware::detect();
+    let catalog = po_local::catalog::scan(&hardware, &PlanRequest::default());
+    // The model as a screen names it: its label, its file's name, or a part of it.
+    let wanted = ask.model.to_lowercase();
+    let stem = |e: &&po_local::catalog::CatalogEntry| e.path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let entry = catalog
+        .iter()
+        .find(|e| e.label().to_lowercase() == wanted || stem(e) == wanted)
+        .or_else(|| catalog.iter().find(|e| stem(e).contains(&wanted) || e.label().to_lowercase().contains(&wanted)))
+        .ok_or_else(|| t!("optimize.no_model", model = ask.model.clone()).to_owned())?;
+    if !crate::running::loaded_with(&[]).await.is_empty() {
+        return Err(t!("optimize.unload_first").to_owned());
+    }
+    let at_start = cards_used();
+    // A game (game mode on) or another program already on a card: nothing is tried.
+    if prefs.game_mode || at_start.iter().any(|used| *used > 2048) {
+        return Err(t!("optimize.cards_busy").to_owned());
+    }
+    let mut todo = candidates(&entry.info, &hardware, &ask);
+    let started = Instant::now();
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo {
+        model: ask.model.clone(),
+        running: true,
+        total: todo.len() as u32 + if ask.full { 4 } else { 2 },
+        context: ask.context,
+        ..Default::default()
+    });
+    let mut done: Vec<(Candidate, Option<(f64, f64)>)> = Vec::new();
+    let mut refined = false;
+    while let Some(c) = (!todo.is_empty()).then(|| todo.remove(0)) {
+        if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        if cards_taken(&at_start) {
+            update(|s| s.error = Some(t!("optimize.cards_taken").to_owned()));
+            CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+            break;
+        }
+        // A heavier setting of a kind already too big is not tried.
+        update(|s| {
+            s.current = Some(c.label.clone());
+            s.elapsed_secs = started.elapsed().as_secs();
+        });
+        let outcome = measure(&located.path, &entry.path, &hardware, &c).await;
+        let (write, read, error) = match &outcome {
+            Ok((w, r)) => (Some(*w), Some(*r), None),
+            Err(e) => (None, None, Some(e.clone())),
+        };
+        let settings = [c.placement.clone().map(|p| format!("cartes {p}")), Some(format!("-ngl {}", c.plan.n_gpu_layers)), (c.plan.n_cpu_moe > 0).then(|| format!("--n-cpu-moe {}", c.plan.n_cpu_moe)), Some(format!("cache {}", c.plan.cache_type.flag_value())), (!c.flags.is_empty()).then(|| flags_text(&c.flags))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        done.push((c, outcome.ok()));
+        let best = done.iter().enumerate().filter_map(|(i, (_, m))| m.map(|m| (i, m))).max_by(|a, b| score(a.1).total_cmp(&score(b.1))).map(|(i, _)| i);
+        update(|s| {
+            s.steps.push(OptimizeStep { label: done.last().map(|(c, _)| c.label.clone()).unwrap_or_default(), settings, write_tps: write, read_tps: read, error, best: false });
+            for (i, step) in s.steps.iter_mut().enumerate() {
+                step.best = Some(i) == best;
+            }
+            s.done = s.steps.len() as u32;
+            s.current = None;
+            let per = started.elapsed().as_secs() / u64::from(s.done.max(1));
+            s.elapsed_secs = started.elapsed().as_secs();
+            s.eta_secs = per * u64::from(s.total.saturating_sub(s.done));
+        });
+        // The placements measured: the engine's own settings, tried on the best of them.
+        if todo.is_empty() && !refined {
+            refined = true;
+            if let Some(i) = best {
+                todo = refinements(&done[i].0, ask.full);
+                update(|s| s.total = s.done + todo.len() as u32);
+            }
+        }
+    }
+    let best = done.iter().filter_map(|(c, m)| m.map(|m| (c, m))).max_by(|a, b| score(a.1).total_cmp(&score(b.1)));
+    let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
+    update(|s| {
+        s.running = false;
+        s.current = None;
+        s.cancelled = cancelled;
+        s.elapsed_secs = started.elapsed().as_secs();
+        s.eta_secs = 0;
+        if let Some((c, _)) = best {
+            s.best_placement = c.placement.clone();
+            s.best_cache = c.cache.clone();
+            s.best_tuned = c.tuned.clone();
+            s.best_label = Some(c.label.clone());
+        }
+    });
+    if let Some((c, (w, r))) = best {
+        // Kept with the other measures: the Bancs page shows it.
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let _ = crate::bench::add(po_wire::BenchInfo {
+            id: format!("{}|optimise|{now}", ask.model),
+            model: ask.model.clone(),
+            label: t!("optimize.bench_label", label = c.label.clone()).to_owned(),
+            engine: "llama.cpp".into(),
+            settings: flags_text(&c.flags),
+            machine: crate::machine_signature(),
+            date: now,
+            write_tps: Some(w),
+            read_tps: Some(r),
+            source: "po".into(),
+            ..Default::default()
+        });
+    }
+    Ok(())
+}
+
+/// The memory used on each card now (no model of Po's on them between two tries).
+fn cards_used() -> Vec<u64> {
+    po_local::Hardware::detect().gpus.iter().map(|g| g.vram_total_mib.saturating_sub(g.vram_free_mib)).collect()
+}
+
+/// Another program took a card (a game, a render) since the start: its measures would be false,
+/// and the tries would take its memory. Some leeway for the desktop.
+fn cards_taken(at_start: &[u64]) -> bool {
+    cards_used().iter().zip(at_start).any(|(now, start)| now.saturating_sub(*start) > 1024)
+}
+
+/// Writing counts most (an answer comes word by word), reading a third: a long prompt read twice
+/// as fast is worth less than answers written a third faster.
+fn score((write, read): (f64, f64)) -> f64 {
+    write + read / 100.0
+}
+
+/// Where an optimization stands, in a few lines (a session's `/optimize`).
+pub fn describe(s: &OptimizeInfo) -> Vec<String> {
+    let mut out = vec![if s.running {
+        t!("optimize.state_running", model = s.model.clone(), done = s.done, total = s.total, eta = s.eta_secs / 60).to_owned()
+    } else {
+        t!("optimize.state_done", model = s.model.clone(), done = s.done).to_owned()
+    }];
+    for step in &s.steps {
+        out.push(match (step.write_tps, &step.error) {
+            (Some(w), _) => format!("  {}{:<40} {w:>5.0} t/s · {:>5.0} t/s", if step.best { "★ " } else { "  " }, step.label, step.read_tps.unwrap_or(0.0)),
+            (_, Some(e)) => format!("    {:<40} {e}", step.label),
+            _ => continue,
+        });
+    }
+    if let Some(e) = &s.error {
+        out.push(e.clone());
+    }
+    if !s.running && s.best_label.is_some() && !s.applied {
+        out.push(t!("optimize.apply_hint").to_owned());
+    }
+    out
+}
+
+/// Keeps the best setting found in the model's settings: its cards, its cache, its flags.
+pub fn apply() -> Result<String, String> {
+    let s = state().ok_or_else(|| t!("optimize.nothing").to_owned())?;
+    if s.running {
+        return Err(t!("optimize.still_running").to_owned());
+    }
+    let label = s.best_label.clone().ok_or_else(|| t!("optimize.nothing").to_owned())?;
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    let profile = prefs.model_mut(&s.model);
+    profile.placement = s.best_placement.as_deref().and_then(Placement::parse);
+    if let Some(cache) = &s.best_cache {
+        profile.cache = Some(cache.clone());
+    }
+    profile.context = Some(s.context);
+    profile.tuned = (!s.best_tuned.is_empty()).then(|| s.best_tuned.clone());
+    prefs.save().map_err(|e| e.to_string())?;
+    update(|st| st.applied = true);
+    Ok(t!("optimize.applied", label = label, model = s.model).to_owned())
+}
+
+/// Starts an optimization in the background (the service, for the phone).
+pub fn start(ask: Ask) -> Result<(), String> {
+    if state().is_some_and(|s| s.running) {
+        return Err(t!("optimize.still_running").to_owned());
+    }
+    tokio::spawn(async move {
+        if let Err(e) = run(ask.clone()).await {
+            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { model: ask.model, error: Some(e), ..Default::default() });
+        }
+    });
+    Ok(())
+}
+
+/// `po optimize <model> [contexte] [complet]`: the same, in the terminal, its steps printed.
+pub async fn command(argument: Option<&str>) -> Result<(), String> {
+    let words: Vec<&str> = argument.unwrap_or("").split_whitespace().collect();
+    let Some(model) = words.first().map(|w| (*w).to_owned()) else {
+        return Err(t!("optimize.usage").to_owned());
+    };
+    let context = words.iter().skip(1).find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024)).unwrap_or(32_768);
+    let full = words.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
+    println!("{}", t!("optimize.starting", model = model.clone()));
+    let ask = Ask { model, context, full };
+    let printer = tokio::spawn(async {
+        let mut seen = 0usize;
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let Some(s) = state() else { continue };
+            for step in s.steps.iter().skip(seen) {
+                match (step.write_tps, &step.error) {
+                    (Some(w), _) => println!("  {:<40} {w:>5.0} t/s · lecture {:>5.0} t/s", step.label, step.read_tps.unwrap_or(0.0)),
+                    (_, Some(e)) => println!("  {:<40} {e}", step.label),
+                    _ => {}
+                }
+            }
+            seen = s.steps.len();
+            if !s.running {
+                break;
+            }
+        }
+    });
+    run(ask).await?;
+    let _ = printer.await;
+    if let Some(s) = state()
+        && let Some(label) = s.best_label
+    {
+        println!("{}", t!("optimize.best", label = label));
+        println!("{}", apply()?);
+    }
+    Ok(())
+}

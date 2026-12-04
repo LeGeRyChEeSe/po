@@ -298,6 +298,46 @@ pub struct BenchInfo {
     pub source: String,
 }
 
+/// An optimization of a model's settings, as it goes: every setting tried, the best so far.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptimizeInfo {
+    pub model: String,
+    pub running: bool,
+    pub cancelled: bool,
+    /// Settings measured, and to measure in all.
+    pub done: u32,
+    pub total: u32,
+    /// The one being measured.
+    pub current: Option<String>,
+    pub steps: Vec<OptimizeStep>,
+    pub elapsed_secs: u64,
+    /// Time left, about.
+    pub eta_secs: u64,
+    /// The context kept, in tokens.
+    pub context: u32,
+    pub best_label: Option<String>,
+    pub best_placement: Option<String>,
+    pub best_cache: Option<String>,
+    pub best_tuned: String,
+    /// The best setting is now the model's own.
+    pub applied: bool,
+    pub error: Option<String>,
+}
+
+/// One setting tried.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptimizeStep {
+    pub label: String,
+    pub settings: String,
+    pub write_tps: Option<f64>,
+    pub read_tps: Option<f64>,
+    /// It did not start (too big, ...).
+    pub error: Option<String>,
+    pub best: bool,
+}
+
 /// One long prompt of a benchmark.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -867,6 +907,13 @@ pub enum Request {
     Usage,
     /// The models measured on this PC, and the measure running if one is.
     Benches,
+    /// Optimizes a model's settings on this PC (in the background: follow it with
+    /// [`Request::OptimizeState`]); `context` the one to keep, `full` every kind of setting.
+    Optimize { model: String, context: u32, full: bool },
+    OptimizeState,
+    /// Keeps the best setting found as the model's own.
+    OptimizeApply,
+    OptimizeCancel,
     /// Measures the speed of the local model loaded now (in the background: follow it with
     /// [`Request::Benches`]).
     BenchRun {
@@ -1060,6 +1107,7 @@ pub enum Reply {
     Menu { menu: Option<Menu> },
     Commands { commands: Vec<CommandInfo> },
     Usage { usage: MachineUsage },
+    Optimize { state: Option<Box<OptimizeInfo>> },
     /// The models measured, the latest first; `running`: what a measure in progress is doing.
     Benches {
         benches: Vec<BenchInfo>,

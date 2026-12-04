@@ -239,6 +239,16 @@ pub fn profile_overrides(profile: &crate::prefs::ModelProfile, game: bool, cpu_t
         put("-t", (cpu_threads / 4).max(2).to_string());
         put("--prio", "-1".to_owned());
     }
+    // What an optimization found best (`--n-cpu-moe 2 -ub 1024`): a flag, its value if any.
+    if let Some(tuned) = &profile.tuned {
+        let words: Vec<&str> = tuned.split_whitespace().collect();
+        let mut i = 0;
+        while i < words.len() {
+            let value = words.get(i + 1).filter(|w| !w.starts_with('-')).map(|w| (*w).to_owned());
+            out.push((words[i].to_owned(), value.clone()));
+            i += if value.is_some() { 2 } else { 1 };
+        }
+    }
     out
 }
 
@@ -1387,6 +1397,12 @@ mod tests {
         let off = crate::prefs::ModelProfile { reasoning: Some("off".into()), ..Default::default() };
         assert_eq!(profile_overrides(&off, false, 8), [("--reasoning".to_owned(), Some("off".to_owned()))]);
         assert!(profile_overrides(&Default::default(), true, 4).contains(&("-t".to_owned(), Some("2".to_owned()))), "never fewer than two threads");
+        // What an optimization found best: its flags, after the profile's, replace the plan's.
+        let tuned = crate::prefs::ModelProfile { tuned: Some("--n-cpu-moe 2 -ub 1024 --no-mmap".into()), ..Default::default() };
+        assert_eq!(
+            profile_overrides(&tuned, false, 8),
+            [("--n-cpu-moe".to_owned(), Some("2".to_owned())), ("-ub".to_owned(), Some("1024".to_owned())), ("--no-mmap".to_owned(), None)]
+        );
     }
 
     #[test]

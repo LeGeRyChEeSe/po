@@ -57,6 +57,8 @@ sealed class Screen {
     data object Settings : Screen()
     data object Studio : Screen()
     data object Benches : Screen()
+    /** Optimizing a model's settings on the PC: what to keep, then its progress, live. */
+    data class Optimize(val pc: String, val model: String, val label: String) : Screen()
     data object Labs : Screen()
     data object Pc : Screen()
     data class Engine(val kind: String) : Screen()
@@ -958,6 +960,28 @@ class AppState(private val app: PoApp) : Listener {
     /** Measures the local model loaded on the PC; the page follows it. */
     fun benchRun(pc: String) {
         work(null, { app.core.benchRun(pc, null) }) { loadBenches(pc) }
+    }
+
+    /** Where the optimization of a model's settings stands on the PC; null: none run yet. */
+    var optimize by mutableStateOf<uniffi.po_mobile.OptimizeRec?>(null)
+
+    fun loadOptimize(pc: String) {
+        app.io.execute {
+            val result = runCatching { app.core.optimizeState(pc) }
+            ui { result.onSuccess { optimize = it } }
+        }
+    }
+
+    fun optimizeStart(pc: String, model: String, context: UInt, full: Boolean) {
+        work(null, { app.core.optimizeStart(pc, model, context, full) }) { loadOptimize(pc) }
+    }
+
+    fun optimizeApply(pc: String) {
+        work(null, { app.core.optimizeApply(pc) }) { toast = it; loadOptimize(pc) }
+    }
+
+    fun optimizeCancel(pc: String) {
+        work(null, { app.core.optimizeCancel(pc) }) { loadOptimize(pc) }
     }
     var labsPc by mutableStateOf<String?>(null)
     var labsLoading by mutableStateOf(false)

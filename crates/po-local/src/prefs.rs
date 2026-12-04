@@ -113,6 +113,10 @@ pub struct ModelProfile {
     /// file); none: the model's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    /// The engine's flags an optimization found best on this PC (`--n-cpu-moe 2 -ub 1024`):
+    /// they replace the plan's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuned: Option<String>,
 }
 
 impl ModelProfile {
@@ -237,6 +241,19 @@ impl ModelProfile {
                 _ if value.to_ascii_lowercase().ends_with(".jinja") => self.template = Some(value.to_owned()),
                 _ => return false,
             },
+            // The engine's flags an optimization kept (`--n-cpu-moe 2 -ub 1024`): flags and their
+            // plain values only.
+            "tuned" | "optimise" | "optimisé" | "optimized" => {
+                if clear {
+                    self.tuned = None;
+                    return true;
+                }
+                let plain = value.split_whitespace().all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ',' | '=')));
+                if !plain || !value.trim_start().starts_with('-') {
+                    return false;
+                }
+                self.tuned = Some(value.to_owned());
+            }
             // Free text: everything after the key.
             "systeme" | "système" | "system" | "prompt" | "consigne" => {
                 self.system = (!clear).then(|| value.to_owned());

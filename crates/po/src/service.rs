@@ -1528,6 +1528,19 @@ impl Backend for Service {
             },
             Request::Usage => Reply::Usage { usage: self.usage().await },
             // The model named as people read it; its file stays in the id.
+            Request::Optimize { model, context, full } => match crate::optimize::start(crate::optimize::Ask { model, context, full }) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::OptimizeState => Reply::Optimize { state: crate::optimize::state().map(Box::new) },
+            Request::OptimizeApply => match crate::optimize::apply() {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
+            Request::OptimizeCancel => {
+                crate::optimize::cancel();
+                Reply::Done { text: String::new() }
+            }
             Request::Benches => Reply::Benches {
                 benches: crate::bench::all().into_iter().map(|mut b| { b.model = po_tui::model_label(&b.model); b }).collect(),
                 running: crate::bench::running(),
