@@ -608,6 +608,18 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
 
 /// Chooses a model by name: pinned if the router knows it, else started from the installed ones.
 /// A local model whose server is up but empty (unloaded) is loaded again, so a tap is enough.
+/// The router's own name for a model asked by its file's name: a llama.cpp server started
+/// without an alias names its model by its path. Asked by name, Qwen4 already served by `po load`
+/// was started a second time, on one layer of the card (2026-12-04).
+fn router_id(agent: &Agent, id: &str) -> Option<String> {
+    let key = |s: &str| {
+        let name = s.rsplit(['/', '\\']).next().unwrap_or(s);
+        name.strip_suffix(".gguf").or_else(|| name.strip_suffix(".GGUF")).unwrap_or(name).to_lowercase()
+    };
+    let models = agent.router().models();
+    models.iter().find(|m| m.id == id).or_else(|| models.iter().find(|m| key(&m.id) == key(id))).map(|m| m.id.clone())
+}
+
 async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, reply: &mut Reply) {
     use po_i18n::t;
     // A start of the default model under way in the background gives way to the choice: asked to
@@ -627,15 +639,15 @@ async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, rep
     po_tui::clear_load_cancel();
     po_tui::control::mirror().loading(None);
     po_tui::set_progress(None);
-    if agent.router().get(id).is_some() {
-        agent.router_mut().pin(Some(id.to_owned()));
+    if let Some(served) = router_id(agent, id) {
+        agent.router_mut().pin(Some(served.clone()));
         let mut prefs = po_local::prefs::LocalPrefs::load();
         prefs.default_model = Some(id.to_owned());
         prefs.setup_seen = true;
         let _ = prefs.save();
         reply.accent(t!("cmd.model.pinned", id = id));
         // A server up with its model out of memory: loaded again, not only pinned.
-        crate::unload::ensure_loaded(agent, id, reply).await;
+        crate::unload::ensure_loaded(agent, &served, reply).await;
     } else if let Ok(index) = id.parse::<usize>() {
         match local.activate(index, agent).await {
             Ok(message) => {
