@@ -86,6 +86,11 @@ impl po_tools::Tool for StudioTool {
         )
     }
 
+    /// Installing ComfyUI, downloading models: asked even in bypass (nothing installed unasked).
+    fn always_ask(&self, input: &Value) -> bool {
+        matches!(text(input, "action"), Some("install_comfy" | "fetch_models"))
+    }
+
     fn permission(&self, input: &Value) -> Permission {
         match text(input, "action") {
             Some(action) if STUDIO_READS.contains(&action) => Permission::Allow,
@@ -320,6 +325,11 @@ impl po_tools::Tool for EnginesTool {
         )
     }
 
+    /// Installing an engine, downloading a model: asked even in bypass.
+    fn always_ask(&self, input: &Value) -> bool {
+        matches!(text(input, "action"), Some("install" | "model_download"))
+    }
+
     fn permission(&self, input: &Value) -> Permission {
         match text(input, "action") {
             Some(action) if ENGINE_READS.contains(&action) => Permission::Allow,
@@ -495,6 +505,10 @@ mod tests {
     fn only_looking_runs_without_asking() {
         assert_eq!(StudioTool.permission(&json!({"action": "workflows"})), Permission::Allow);
         assert_eq!(StudioTool.permission(&json!({"action": "install_comfy"})), Permission::Ask);
+        // Installing is asked even in bypass; reading is not.
+        assert!(StudioTool.always_ask(&json!({"action": "install_comfy"})));
+        assert!(!StudioTool.always_ask(&json!({"action": "status"})));
+        assert!(EnginesTool.always_ask(&json!({"action": "install"})) && EnginesTool.always_ask(&json!({"action": "model_download"})));
         assert_eq!(StudioTool.permission(&json!({"action": "remove_workflow", "name": "x"})), Permission::Ask);
         assert_eq!(EnginesTool.permission(&json!({"action": "list"})), Permission::Allow);
         assert_eq!(EnginesTool.permission(&json!({"action": "support_draft"})), Permission::Allow);

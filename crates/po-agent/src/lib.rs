@@ -1034,7 +1034,8 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
                 }
                 Some(Permission::Ask) => {
                     let label = po_i18n::t!("agent.display.subagent_tool", name = name, agent = agent);
-                    let granted = work_mode.get().gate() == Gate::Allow || {
+                    let always = registry.get(&name).is_some_and(|tool| tool.always_ask(&input));
+                    let granted = (work_mode.get().gate() == Gate::Allow && !always) || {
                         let _turn = approvals.lock().await;
                         approver.approve(&label, &input).await
                     };
@@ -3653,7 +3654,7 @@ impl Agent {
                 }
                 Permission::Ask => {
                     let approvals = self.approvals.clone();
-                    let granted = self.work_mode.get().gate() == Gate::Allow || {
+                    let granted = (self.work_mode.get().gate() == Gate::Allow && !tool.always_ask(&input)) || {
                         let _turn = approvals.lock().await;
                         self.approver.approve(&name, &input).await
                     };
@@ -5374,6 +5375,51 @@ mod tests {
             self.0.lock().unwrap().push((tool.to_owned(), input.clone()));
             self.1
         }
+    }
+
+    /// Installs: asked even in bypass, where every other call goes through unasked.
+    struct Installer;
+
+    #[async_trait]
+    impl po_tools::Tool for Installer {
+        fn name(&self) -> &str {
+            "installer"
+        }
+        fn spec(&self) -> po_core::tool::ToolSpec {
+            po_core::tool::ToolSpec { name: "installer".into(), description: "installs".into(), input_schema: json!({"type": "object"}) }
+        }
+        fn permission(&self, _input: &Value) -> Permission {
+            Permission::Ask
+        }
+        fn always_ask(&self, input: &Value) -> bool {
+            input.get("install").and_then(Value::as_bool) == Some(true)
+        }
+        async fn run(&self, id: &str, _input: Value, _ctx: &ToolContext) -> ToolOutcome {
+            ToolOutcome::ok(id, "ran")
+        }
+    }
+
+    #[tokio::test]
+    async fn an_install_is_asked_even_in_bypass() {
+        let dir = tempfile::tempdir().unwrap();
+        let approver = Arc::new(Recording(Default::default(), false));
+        let router = Router::new(vec![test_model("opus", Tier::Frontier, false)], BudgetMode::MaxQuality);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ToolContext::new(Workspace::new(dir.path())), "system", approver.clone());
+        agent.registry_mut().register(Arc::new(Installer));
+        agent.work_mode().set(WorkMode::Bypass);
+        let (cloud, _) = ScriptedProvider::new(
+            "cloud",
+            vec![
+                tool_call_reply("a", "installer", json!({"install": false})),
+                tool_call_reply("b", "installer", json!({"install": true})),
+                text_reply("done"),
+            ],
+        );
+        agent.attach("opus", cloud);
+        agent.turn("go", &mut |_| {}).await.unwrap();
+        let asked = approver.0.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "only the install is asked in bypass: {asked:?}");
+        assert_eq!(asked[0].1["install"], json!(true));
     }
 
     #[tokio::test]

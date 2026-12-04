@@ -85,6 +85,12 @@ pub trait Tool: Send + Sync {
     /// Permission decision for *this* call, arguments included.
     fn permission(&self, input: &Value) -> Permission;
 
+    /// A call the user decides even when every action is allowed (bypass): installing software
+    /// or downloading gigabytes on the PC is never done without their word.
+    fn always_ask(&self, _input: &Value) -> bool {
+        false
+    }
+
     /// Runs the call. A business error must be returned as an error `ToolOutcome`, not as an
     /// `Err`: the model must be able to read it and correct itself.
     async fn run(&self, id: &str, input: Value, ctx: &ToolContext) -> ToolOutcome;
