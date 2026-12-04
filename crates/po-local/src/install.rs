@@ -499,20 +499,69 @@ pub fn run_strata(program: &Path, args: &[&str]) -> Result<String, String> {
 /// The port of the Strata Po installed: its own, never the user's (8080).
 pub const PO_STRATA_PORT: u16 = 18090;
 
-/// Starts a model with the Strata Po installed: the user's model files used where they are
-/// (`model_dir`, read only), everything Strata writes - the drafter, its checks, its settings -
-/// in Po's folder (`--data-dir`: without it, Strata took the model folder's parent for its own
-/// and rewrote a cache there, 2026-12-04). Returns once it serves (the first start downloads the
-/// engine for the card and the drafter, signed). Blocking.
+/// Starts a model with the Strata Po installed: the user's model files used where they are, read
+/// only, everything Strata prepares or writes (its pack of the model, the draft layer, their checks)
+/// in Po's folder. Strata finds those beside the model (`<data>/models/<tag>` → `<data>`) before
+/// `--data-dir`: given the user's own folder, it used the user's draft layer and rewrote its check
+/// stamps (2026-12-04). So it is given the model through Po's folder ([`strata_model_link`]).
+/// Returns once it serves (the first start fetches the engine for the card, the pack and the draft
+/// layer, signed). Blocking.
 pub fn launch_strata(program: &Path, model_dir: &Path, size: &str, context_k: u32, port: u16) -> Result<String, String> {
     let data = strata_data_dir();
+    let linked = strata_model_link(model_dir)?;
     let context = format!("{context_k}k");
     let port = port.to_string();
-    let (model_dir, data) = (model_dir.display().to_string(), data.display().to_string());
+    let (model_dir, data) = (linked.display().to_string(), data.display().to_string());
     run_strata(program, &[
         "launch", "--model-path", &model_dir, "--model", size, "--data-dir", &data, "--context", &context, "--vision", "off",
         "--tune", "skip", "--access", "local", "--port", &port, "--no-tui", "--yes",
     ])
+}
+
+/// The user's model folder seen from Po's Strata data (`<po data>/models/<tag>`): a junction on
+/// Windows (no rights needed, across disks), a symbolic link elsewhere. The files stay where they
+/// are; only the folder Strata believes they sit in is Po's.
+pub fn strata_model_link(model_dir: &Path) -> Result<PathBuf, String> {
+    let tag = model_dir.file_name().ok_or("no model folder")?;
+    let models = strata_data_dir().join("models");
+    std::fs::create_dir_all(&models).map_err(|e| e.to_string())?;
+    let link = models.join(tag);
+    // Already there and pointing at this folder: kept; pointing elsewhere: replaced.
+    if let Ok(target) = std::fs::read_link(&link) {
+        if same_dir(&target, model_dir) {
+            return Ok(link);
+        }
+        remove_link(&link)?;
+    } else if link.exists() {
+        return Err(format!("{} exists and is not a link", link.display()));
+    }
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(model_dir)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+        }
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(model_dir, &link).map_err(|e| e.to_string())?;
+    Ok(link)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let clean = |p: &Path| p.display().to_string().trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']).to_lowercase();
+    clean(a) == clean(b)
+}
+
+/// Removes a link to a folder, never what it points at.
+fn remove_link(link: &Path) -> Result<(), String> {
+    // A junction or a directory link goes with remove_dir (which never empties its target);
+    // a file-like symbolic link with remove_file.
+    std::fs::remove_dir(link).or_else(|_| std::fs::remove_file(link)).map_err(|e| e.to_string())
 }
 
 /// Stops the model the Strata Po installed serves on `port`.
