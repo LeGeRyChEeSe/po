@@ -924,6 +924,10 @@ en = "The default model {model} is no longer on this PC: /setup to choose anothe
 fr = "Pas assez de mémoire libre pour charger {model} maintenant (cartes graphiques ou RAM occupées)."
 en = "Not enough free memory to load {model} now (graphics cards or RAM in use)."
 
+[setup.no_room_why]
+fr = "Pas assez de mémoire libre pour charger {model} maintenant. {why}. Le message attend : libérez de la mémoire, ou choisissez un modèle plus léger."
+en = "Not enough free memory to load {model} now. {why}. The message waits: free some memory, or choose a lighter model."
+
 [setup.big_ask]
 fr = "Charger {model} ? Il fait {size} Go et ne tient pas dans les cartes graphiques : il prendra aussi la mémoire du PC, qui sera plus lent (un jeu, ComfyUI)."
 en = "Load {model}? It is {size} GB and does not fit in the graphics cards: it will take the PC's memory too, and the PC will be slower (a game, ComfyUI)."

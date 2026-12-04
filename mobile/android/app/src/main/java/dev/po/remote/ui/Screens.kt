@@ -291,7 +291,7 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = if (backdrop != null) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
-            Column {
+            Column(Modifier.statusBarsPadding()) {
                 PageTop(screen.name, onBack = { state.back() }) {
                     IconButton(onClick = { state.openHardware(screen.pc) }) { Icon(PoIcons.Hardware, stringResource(R.string.hardware_title)) }
                     IconButton(onClick = { state.loadSessions(screen.pc, screen.path) }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh)) }
@@ -309,7 +309,14 @@ private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: Sna
             }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { state.newSession(screen.pc, screen.path) }, icon = { Icon(Icons.Default.Add, null) }, text = { Text(stringResource(R.string.new_session)) })
+            // The cockpit's button: the same colour, the same place.
+            ExtendedFloatingActionButton(
+                onClick = { state.newSession(screen.pc, screen.path) },
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text(stringResource(R.string.new_session), fontWeight = FontWeight.SemiBold) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            )
         },
     ) { padding ->
         val all = state.sessions.filter { it.project.replace('\\', '/').equals(screen.path.replace('\\', '/'), ignoreCase = true) }

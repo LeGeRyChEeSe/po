@@ -175,12 +175,12 @@ fr = "chargement du modèle annulé"
 en = "model loading cancelled"
 
 [local.strata.err.no_ram]
-fr = "RAM libre insuffisante : {free} Go libres, au moins {needed} Go requis ({model} Go modèle + 4 Go réserve système)"
-en = "Insufficient free RAM: {free} GB free, at least {needed} GB required ({model} GB model + 4 GB system reserve)"
+fr = "{free} Go de RAM libres, il en faut {needed} ({model} pour le modèle, 4 de réserve pour le système)"
+en = "{free} GB of RAM free, {needed} needed ({model} for the model, 4 kept for the system)"
 
 [local.strata.err.no_vram]
-fr = "VRAM libre insuffisante sur {card} : {free} Go libres, au moins {needed} Go requis"
-en = "Insufficient free VRAM on {card}: {free} GB free, at least {needed} GB required"
+fr = "{free} Go libres sur {card}, il en faut {needed}"
+en = "{free} GB free on {card}, {needed} needed"
 
 [local.strata.err.already_running]
 fr = "un moteur Strata est déjà en cours d'exécution sur cette machine"

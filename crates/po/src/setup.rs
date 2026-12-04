@@ -619,7 +619,7 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
         && local.catalog.get(*index).is_some_and(|e| !e.plan.viable)
     {
         local.engines = engines;
-        reply.warn(t!("setup.no_room", model = name));
+        reply.warn(t!("setup.no_room", model = po_tui::model_label(&name)));
         return go_on(agent);
     }
     // Its size when it spills out of the cards into the PC's memory.
@@ -637,7 +637,7 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
         let hardware = Hardware::detect();
         if let Err(why) = config.check_resources(&hardware) {
             local.engines = engines;
-            reply.warn(format!("{}: {}", t!("setup.no_room", model = name), why));
+            reply.warn(t!("setup.no_room_why", model = po_tui::model_label(&name), why = why));
             return go_on(agent);
         }
         if strata_spills(config.size_bytes, &hardware) {
