@@ -18,13 +18,15 @@ fr = """  po engines                     les versions de llama.cpp installées p
   po engines use <version>       utilise une version installée
   po engines back                revient à la version utilisée avant
   po engines remove <version>    supprime une version (pas celle utilisée)
-  po engines outside             revient au llama.cpp trouvé sur ce PC"""
+  po engines outside             revient au llama.cpp trouvé sur ce PC
+  po engines auto on|off [comfyui]  suivre ou non la version recommandée par Po (activé par défaut)"""
 en = """  po engines                     the llama.cpp versions Po installed
   po engines install [latest]    installs the version checked with Po (or the latest stable)
   po engines use <version>       uses an installed version
   po engines back                goes back to the version used before
   po engines remove <version>    removes a version (not the one in use)
-  po engines outside             goes back to the llama.cpp found on this PC"""
+  po engines outside             goes back to the llama.cpp found on this PC
+  po engines auto on|off [comfyui]  follow Po's recommended version or not (on by default)"""
 
 [installs.planned]
 fr = "Installation de {folder} ({size} Mo à télécharger, sommes de contrôle vérifiées)…"
@@ -109,3 +111,19 @@ en = "putting it in use"
 [installs.stage.done]
 fr = "terminé"
 en = "done"
+
+[installs.auto.on]
+fr = "La version de Po suivra la version recommandée : installée à côté dès qu'une nouvelle est recommandée, la précédente gardée."
+en = "Po's version will follow the recommended one: installed beside it as soon as a new one is recommended, the one before kept."
+
+[installs.auto.off]
+fr = "La version de Po reste telle quelle : plus de mise à jour automatique."
+en = "Po's version stays as it is: no more automatic updates."
+
+[installs.auto.unknown]
+fr = "{kind} : Po ne l'installe pas lui-même."
+en = "{kind}: Po does not install it itself."
+
+[installs.auto.started]
+fr = "Mise à jour automatique vers la version recommandée : {what}"
+en = "Automatic update to the recommended version: {what}"

@@ -237,6 +237,8 @@ pub struct EngineInfo {
     pub uses_po: bool,
     /// Po can install this engine itself.
     pub installable: bool,
+    /// Po's own install follows the version Po recommends (installed beside it when it changes).
+    pub auto_update: bool,
 }
 
 /// One of a model's settings: its key, and the user's value (none: Po decides).
@@ -578,6 +580,8 @@ pub enum Request {
     },
     /// Where the install of an engine stands ([`Reply::EngineTask`]).
     EngineTask { kind: String },
+    /// Po's own install of an engine follows Po's recommended version (`on`) or stays as it is.
+    EngineAutoUpdate { kind: String, on: bool },
     /// Uses a version Po installed (`folder`), or the engine found on the PC again (none).
     EngineUse {
         kind: String,

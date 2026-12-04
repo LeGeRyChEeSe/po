@@ -178,6 +178,8 @@ pub struct EngineRec {
     pub uses_po: bool,
     /// Po can install this engine itself.
     pub installable: bool,
+    /// Po's own install follows Po's recommended version.
+    pub auto_update: bool,
 }
 
 /// A version of an engine Po installed itself.
@@ -490,6 +492,7 @@ impl From<po_wire::EngineInfo> for EngineRec {
                 .collect(),
             uses_po: e.uses_po,
             installable: e.installable,
+            auto_update: e.auto_update,
         }
     }
 }

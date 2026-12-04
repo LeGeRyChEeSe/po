@@ -588,6 +588,11 @@ impl PoCore {
         self.done(&pc, Request::EngineLocate { kind, path }, 30)
     }
 
+    /// Po's own install of `kind` follows Po's recommended version, or stays as it is.
+    pub fn engine_auto_update(&self, pc: String, kind: String, on: bool) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineAutoUpdate { kind, on }, 20)
+    }
+
     pub fn engine_use(&self, pc: String, kind: String, folder: Option<String>) -> Result<String, CoreError> {
         self.done(&pc, Request::EngineUse { kind, folder }, 20)
     }

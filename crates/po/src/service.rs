@@ -470,6 +470,18 @@ pub async fn run() -> Result<(), String> {
     crate::update::spawn_service_checks();
     // Po Labs runs on its own, next to the service, whatever session is open.
     tokio::spawn(labs_host_watchdog());
+    // Po's own engine installs follow its recommended versions (unless the user turned it off):
+    // looked at a little after the start (Po may just have been updated), then every 6 hours.
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        loop {
+            let started = crate::engine_installs::keep_recommended();
+            if !started.is_empty() {
+                eprintln!("{}", t!("installs.auto.started", what = started.join(", ")));
+            }
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
     let mut failures = 0u32;
     loop {
         let Some(token) = token() else {
@@ -1379,6 +1391,10 @@ impl Backend for Service {
             Request::ModelOffers => Reply::ModelOffers { offers: tokio::task::spawn_blocking(crate::engine_installs::offers).await.unwrap_or_default() },
             Request::ModelDownload { id, quant } => match crate::engine_installs::start_download(id, quant) {
                 Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::EngineAutoUpdate { kind, on } => match crate::engine_installs::set_auto_update(&kind, on) {
+                Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },
             Request::EngineUse { kind, folder } if kind == "comfyui" => {

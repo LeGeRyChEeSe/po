@@ -174,6 +174,10 @@ internal fun EnginePage(state: AppState, kind: String) {
                             Overline(stringResource(R.string.eg_checked_title))
                             Text(checked, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Text(stringResource(R.string.eg_checked_text), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // What installing it does, said before it is done: nothing is installed unasked.
+                            if (e.installable && e.installs.none { it.release == checked }) {
+                                Text(stringResource(R.string.eg_install_isolated), fontSize = 13.sp)
+                            }
                             if (e.installable && !supported && e.installs.none { it.release == checked } && !following) {
                                 ActionPill(stringResource(R.string.eg_install_checked, checked), on = true, color = po.ok) { state.engineInstall(pc, kind, latest = false) { following = true } }
                             }
@@ -227,6 +231,14 @@ internal fun EnginePage(state: AppState, kind: String) {
                                 }
                             }
                             if (e.usesPo) ActionPill(stringResource(R.string.eg_use_yours)) { state.engineUse(pc, kind, null) }
+                            // Po's version follows the one Po recommends, unless the user keeps it as it is.
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.eg_auto_update), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(stringResource(R.string.eg_auto_update_text), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                androidx.compose.material3.Switch(checked = e.autoUpdate, onCheckedChange = { state.engineAutoUpdate(pc, kind, it) })
+                            }
                         }
                     }
                     // Its health, checked on demand: what is right, what is not, and why.

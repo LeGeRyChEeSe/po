@@ -816,4 +816,7 @@
     <string name="allow_hold">Maintenir pour autoriser</string>
     <string name="mt_clear_title">Effacer vos réglages de ce modèle ?</string>
     <string name="mt_clear">Effacer</string>
+    <string name="eg_install_isolated">Version recommandée par Po. Elle s\'installe à part, dans le dossier de Po : votre installation actuelle n\'est pas touchée. Elle se met à jour d\'elle-même quand Po en recommande une nouvelle (vous pouvez l\'arrêter).</string>
+    <string name="eg_auto_update">Suivre la version recommandée</string>
+    <string name="eg_auto_update_text">Quand Po recommande une nouvelle version, elle s\'installe à côté et la précédente reste, pour revenir en arrière.</string>
 </resources>

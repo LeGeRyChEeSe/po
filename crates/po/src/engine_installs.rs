@@ -33,10 +33,18 @@ pub async fn plan(which: Which) -> Result<install::Plan, String> {
 
 /// Installs and makes it the one Po uses: `source = po` in the engine's settings.
 pub async fn install_llama(which: Which, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<install::Install, String> {
+    install_llama_as(which, progress, true).await
+}
+
+/// Installs; `take_over`: Po's version is then used before the one found on the PC (an update
+/// of Po's own version leaves that choice as the user made it).
+async fn install_llama_as(which: Which, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync), take_over: bool) -> Result<install::Install, String> {
     install::adopt_existing();
     let plan = plan(which).await?;
     let installed = install::install_llama(&plan, progress).await?;
-    prefer_po(true);
+    if take_over {
+        prefer_po(true);
+    }
     Ok(installed)
 }
 
@@ -128,6 +136,10 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             println!("{}", t!("installs.used_outside"));
             Ok(())
         }
+        ["auto", state, rest @ ..] if matches!(*state, "on" | "off") => {
+            println!("{}", set_auto_update(rest.first().copied().unwrap_or("llama.cpp"), *state == "on")?);
+            Ok(())
+        }
         _ => Err(t!("installs.usage").to_owned()),
     }
 }
@@ -155,6 +167,11 @@ pub fn task() -> Option<po_wire::EngineTaskInfo> {
 
 /// Starts an install in the background of the service; it goes on if the phone leaves.
 pub fn start(which: Which) -> Result<(), String> {
+    start_as(which, true)
+}
+
+/// [`start`], Po's version taking over the one found on the PC or not (`take_over`).
+fn start_as(which: Which, take_over: bool) -> Result<(), String> {
     {
         let mut task = TASK.lock().unwrap_or_else(|e| e.into_inner());
         if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
@@ -169,13 +186,13 @@ pub fn start(which: Which) -> Result<(), String> {
                 t.folder = plan.folder();
                 t.total_bytes = plan.bytes();
             }
-            install_llama(which, &|stage, done, total| {
+            install_llama_as(which, &|stage, done, total| {
                 if let Some(t) = TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     t.stage = stage_key(stage).into();
                     t.done_bytes = done;
                     t.total_bytes = total;
                 }
-            })
+            }, take_over)
             .await
         }
         .await;
@@ -434,6 +451,11 @@ pub fn start_comfy_install() -> Result<(), String> {
 
 /// Installs ComfyUI's `release` (its tag), or the latest stable one.
 pub fn start_comfy_release(release: Option<String>) -> Result<(), String> {
+    start_comfy_as(release, true)
+}
+
+/// [`start_comfy_release`]; `take_over`: the Studio then uses it (else it keeps the ComfyUI it uses).
+fn start_comfy_as(release: Option<String>, take_over: bool) -> Result<(), String> {
     {
         let mut task = COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner());
         if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
@@ -457,7 +479,7 @@ pub fn start_comfy_release(release: Option<String>) -> Result<(), String> {
                 }
             })
             .await?;
-            if let Some(paths) = install::comfy_paths(&installed.path) {
+            if take_over && let Some(paths) = install::comfy_paths(&installed.path) {
                 crate::video::use_comfy(Some(paths))?;
             }
             Ok::<_, String>(installed)
@@ -477,6 +499,90 @@ pub fn start_comfy_release(release: Option<String>) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Turns the following of Po's recommended version on or off for an engine (`llama.cpp`,
+/// `comfyui`); what is said back.
+pub fn set_auto_update(kind: &str, on: bool) -> Result<String, String> {
+    let key = prefs_key(kind).ok_or_else(|| t!("installs.auto.unknown", kind = kind).to_owned())?;
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    prefs.engine_mut(key).auto_update = if on { None } else { Some(false) };
+    prefs.save().map_err(|e| e.to_string())?;
+    Ok(if on { t!("installs.auto.on").to_owned() } else { t!("installs.auto.off").to_owned() })
+}
+
+/// The settings key of an engine Po installs.
+fn prefs_key(kind: &str) -> Option<&'static str> {
+    match kind.to_lowercase().as_str() {
+        "llama.cpp" | "llama" | "llama-cpp" => Some(po_local::prefs::LLAMA_CPP),
+        "comfyui" | "comfy" => Some(install::COMFY),
+        _ => None,
+    }
+}
+
+/// Whether Po's install of `kind` follows Po's recommended version.
+pub fn auto_update(kind: &str) -> bool {
+    prefs_key(kind).is_some_and(|key| po_local::prefs::LocalPrefs::load().engine(key).auto_update())
+}
+
+/// What to install so that Po's own install of an engine is at the recommended version: its
+/// release, when Po installed that engine, follows its recommendation, and is not at it. An
+/// engine Po never installed gets nothing - nothing is installed that the user did not choose.
+fn behind(engine: &str, certified: &str, follows: bool) -> Option<String> {
+    let active = install::installs(engine).into_iter().find(|i| i.active)?;
+    (follows && active.receipt.release != certified).then(|| certified.to_owned())
+}
+
+/// Brings Po's own installs to the versions this Po recommends (see [`behind`]), in the
+/// background; the version before stays, one step back. What was started.
+pub fn keep_recommended() -> Vec<String> {
+    let prefs = po_local::prefs::LocalPrefs::load();
+    let mut started = Vec::new();
+    if let Some(certified) = crate::engines_survey::certified_release("llama-cpp")
+        && let Some(release) = behind(LLAMA, &certified.release, prefs.engine(po_local::prefs::LLAMA_CPP).auto_update())
+        && start_as(Which::Checked, false).is_ok()
+    {
+        started.push(format!("llama.cpp {release}"));
+    }
+    if let Some(certified) = crate::engines_survey::certified_release("comfyui")
+        && let Some(release) = behind(install::COMFY, &certified.release, prefs.engine(install::COMFY).auto_update())
+    {
+        // The Studio goes on with the ComfyUI it uses: Po's, updated, or the user's own.
+        let uses_po = crate::video::load_config().is_some_and(|c| std::path::Path::new(&c.comfy_dir).starts_with(install::root()));
+        if start_comfy_as(Some(release.clone()), uses_po).is_ok() {
+            started.push(format!("ComfyUI {release}"));
+        }
+    }
+    started
+}
+
+#[cfg(test)]
+mod auto_update_tests {
+    /// Only what Po installed follows its recommendation, and only when the user lets it.
+    #[test]
+    fn only_pos_own_install_follows_the_recommended_version() {
+        let _guard = crate::PREFS_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests that touch PO_ENGINES_DIR / PO_LOCAL_PREFS hold PREFS_ENV.
+        unsafe {
+            std::env::set_var("PO_ENGINES_DIR", dir.path());
+            std::env::set_var("PO_LOCAL_PREFS", dir.path().join("local.json"));
+        }
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", true), None, "never installed by Po: nothing");
+        let version = dir.path().join("llama.cpp").join("v1.0.0-b1-cpu");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(version.join("receipt.json"), r#"{"release":"v1.0.0","build":"b1","backend":"cpu","assets":[],"installed_at":"","po":""}"#).unwrap();
+        std::fs::write(dir.path().join("llama.cpp").join("state.json"), r#"{"active":"v1.0.0-b1-cpu"}"#).unwrap();
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", true), Some("v1.1.0".into()));
+        assert_eq!(super::behind("llama.cpp", "v1.0.0", true), None, "already at it");
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", false), None, "turned off");
+        assert!(super::auto_update("llama.cpp"), "on by default");
+        super::set_auto_update("llama.cpp", false).unwrap();
+        assert!(!super::auto_update("llama.cpp"));
+        super::set_auto_update("llama.cpp", true).unwrap();
+        assert!(super::auto_update("llama.cpp"));
+        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+    }
 }
 
 #[cfg(test)]

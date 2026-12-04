@@ -815,4 +815,7 @@
     <string name="allow_hold">Hold to allow</string>
     <string name="mt_clear_title">Clear your settings of this model?</string>
     <string name="mt_clear">Clear</string>
+    <string name="eg_install_isolated">The version Po recommends. It installs on its own, in Po\'s folder: your current install is left as it is. It updates itself when Po recommends a new one (you can turn that off).</string>
+    <string name="eg_auto_update">Follow the recommended version</string>
+    <string name="eg_auto_update_text">When Po recommends a new version, it installs beside this one and the one before stays, to go back.</string>
 </resources>

@@ -59,6 +59,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                     .collect(),
                 uses_po: matches!(scanned.llama.located.as_ref().map(|l| l.origin), Some(po_local::llama::Origin::Po)),
                 installable: cfg!(windows),
+                auto_update: crate::engine_installs::auto_update("llama.cpp"),
                 ..Default::default()
             });
         }
@@ -119,6 +120,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             path: dir,
             recommended: true,
             installable: cfg!(windows),
+            auto_update: crate::engine_installs::auto_update("comfyui"),
             installs: comfy_installs
                 .into_iter()
                 .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
