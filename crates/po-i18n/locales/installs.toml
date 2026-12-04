@@ -213,3 +213,7 @@ en = "installed by Po"
 [installs.select.by_you]
 fr = "votre installation"
 en = "your install"
+
+[installs.strata.installed]
+fr = "Strata {folder} installé à part, dans le dossier de Po ({path}) ; votre Strata n'est pas touché. Le moteur pour votre carte se télécharge au premier modèle lancé."
+en = "Strata {folder} installed on its own, in Po's folder ({path}); your Strata is left as it is. The engine for your card is downloaded when a model is first started."

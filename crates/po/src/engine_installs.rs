@@ -140,6 +140,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             println!("{}", t!("installs.used_outside"));
             Ok(())
         }
+        ["strata", "install" | "installer", rest @ ..] => install_strata_now(rest.first().copied()).await,
         ["versions"] => {
             for (i, v) in llama_versions().iter().enumerate() {
                 let mark = if v.active { "●" } else { " " };
@@ -457,6 +458,80 @@ pub fn model_task() -> Option<po_wire::EngineTaskInfo> {
 // ---- ComfyUI, installed from the phone ----
 
 static COMFY_TASK: std::sync::Mutex<Option<po_wire::EngineTaskInfo>> = std::sync::Mutex::new(None);
+
+/// The Strata install the service runs, for the phone to follow.
+static STRATA_TASK: std::sync::Mutex<Option<po_wire::EngineTaskInfo>> = std::sync::Mutex::new(None);
+
+pub fn strata_task() -> Option<po_wire::EngineTaskInfo> {
+    STRATA_TASK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Installs Strata in Po's folder, in the background: the version Po recommends (`release` none)
+/// or the one named. The user's own Strata is left as it is.
+pub fn start_strata_install(release: Option<String>) -> Result<(), String> {
+    let certified = crate::engines_survey::certified_release("strata").ok_or("no Strata release checked in this Po")?;
+    let release = release.unwrap_or(certified.release);
+    {
+        let mut task = STRATA_TASK.lock().unwrap_or_else(|e| e.into_inner());
+        if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
+            return Err(t!("installs.busy").to_owned());
+        }
+        *task = Some(po_wire::EngineTaskInfo { kind: "strata".into(), stage: "downloading".into(), folder: format!("Strata {release}"), ..Default::default() });
+    }
+    let repo = certified.repo;
+    tokio::spawn(async move {
+        let outcome = async {
+            let plan = install::plan_strata(&repo, &release).await?;
+            if let Some(t) = STRATA_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.total_bytes = plan.bytes();
+            }
+            install::install_strata(&repo, &plan, &|stage, done, total| {
+                if let Some(t) = STRATA_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.stage = stage_key(stage).into();
+                    t.done_bytes = done;
+                    t.total_bytes = total;
+                }
+            })
+            .await
+        }
+        .await;
+        if let Some(t) = STRATA_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            match outcome {
+                Ok(installed) => {
+                    t.stage = "done".into();
+                    t.folder = installed.folder;
+                }
+                Err(error) => {
+                    t.stage = "failed".into();
+                    t.error = Some(error);
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+/// `po engines strata install [version]`: installs Strata in Po's folder, in the foreground.
+async fn install_strata_now(release: Option<&str>) -> Result<(), String> {
+    let certified = crate::engines_survey::certified_release("strata").ok_or("no Strata release checked in this Po")?;
+    let release = release.map(str::to_owned).unwrap_or(certified.release);
+    let plan = install::plan_strata(&certified.repo, &release).await?;
+    println!("{}", t!("installs.planned", folder = format!("Strata {release} ({})", plan.build), size = mib(plan.bytes())));
+    let last = std::sync::Mutex::new(None::<Stage>);
+    let installed = install::install_strata(&certified.repo, &plan, &|stage, done, total| {
+        let mut seen = last.lock().unwrap_or_else(|e| e.into_inner());
+        if stage == Stage::Downloading {
+            print!("\r  {} {} / {} Mo   ", stage_name(stage), mib(done), mib(total));
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        } else if *seen != Some(stage) {
+            println!("\n  {}", stage_name(stage));
+        }
+        *seen = Some(stage);
+    })
+    .await?;
+    println!("{}", t!("installs.strata.installed", folder = installed.folder, path = installed.path.display()));
+    Ok(())
+}
 
 pub fn comfy_task() -> Option<po_wire::EngineTaskInfo> {
     COMFY_TASK.lock().unwrap_or_else(|e| e.into_inner()).clone()

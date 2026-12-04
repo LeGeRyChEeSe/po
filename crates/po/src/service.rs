@@ -1275,6 +1275,11 @@ impl Backend for Service {
                     Err(message) => Reply::Error { message },
                 }
             }
+            // Strata: the release checked with Po, in Po's folder; the user's own is left as it is.
+            Request::EngineInstall { kind, .. } if kind == "strata" => match crate::engine_installs::start_strata_install(None) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineInstall { .. } => Reply::Error { message: t!("installs.not_this").to_owned() },
             Request::ModelSettings { model } => Reply::ModelSettings { values: crate::engines_ops::model_settings(&model) },
             Request::ModelSettingSet { model, key, value } => match crate::engines_ops::set_model_setting(&model, &key, &value) {
@@ -1307,6 +1312,7 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             Request::EngineTask { kind } if kind == "comfyui" => Reply::EngineTask { task: crate::engine_installs::comfy_task() },
+            Request::EngineTask { kind } if kind == "strata" => Reply::EngineTask { task: crate::engine_installs::strata_task() },
             Request::StudioInstallComfy => match crate::engine_installs::start_comfy_install() {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },

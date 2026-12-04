@@ -415,6 +415,186 @@ fn try_server(exe: &Path, args: &[&str]) -> Result<String, String> {
     Ok(format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
 }
 
+// ---- Strata ----
+
+/// Strata's folder under [`root`].
+pub const STRATA: &str = "strata";
+
+/// Where a Strata Po installed keeps its engine, its drafter and its settings (`STRATA_DATA_DIR`):
+/// its own, never the user's `%LOCALAPPDATA%\Strata` nor their own install.
+pub fn strata_data_dir() -> PathBuf {
+    engine_dir(STRATA).join("data")
+}
+
+/// The environment of a Strata Po installed: every folder it would take in the user's profile
+/// (its data, its components and their update state, its profiles and logs) inside Po's folder
+/// instead. Without it, Strata read the user's own update state: a newer release accepted by
+/// their Strata app made it refuse the version Po installs (2026-12-04).
+pub fn strata_env() -> Vec<(&'static str, PathBuf)> {
+    let home = engine_dir(STRATA).join("home");
+    vec![
+        ("STRATA_DATA_DIR", strata_data_dir()),
+        ("STRATA_COMPONENTS_DIR", engine_dir(STRATA).join("components")),
+        ("LOCALAPPDATA", home.join("Local")),
+        ("APPDATA", home.join("Roaming")),
+    ]
+}
+
+/// The release folder of a Strata version: its files, and its signed feed.
+pub fn strata_feed(repo: &str, release: &str) -> String {
+    format!("https://github.com/{repo}/releases/download/v{}", release.trim_start_matches('v'))
+}
+
+/// This system's name in Strata's install manifest.
+fn strata_platform() -> &'static str {
+    if cfg!(windows) {
+        "windows-x86_64"
+    } else if cfg!(target_os = "macos") {
+        "macos-arm64"
+    } else if cfg!(target_arch = "aarch64") {
+        "linux-aarch64"
+    } else {
+        "linux-x86_64"
+    }
+}
+
+/// The program of a Strata Terminal unpacked in `dir`.
+pub fn strata_program(dir: &Path) -> PathBuf {
+    dir.join("bin").join(if cfg!(windows) { "strata.cmd" } else { "strata" })
+}
+
+/// The program of the Strata Po installed and uses, if any.
+pub fn active_strata() -> Option<PathBuf> {
+    let active = state(STRATA).active?;
+    let program = strata_program(&engine_dir(STRATA).join(active));
+    program.is_file().then_some(program)
+}
+
+/// Runs a Strata Terminal Po installed, with its own data folder, and gives what it said; an
+/// error when it fails.
+pub fn run_strata(program: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.arg("/C").arg(program).args(args);
+        c
+    } else {
+        let mut c = std::process::Command::new(program);
+        c.args(args);
+        c
+    };
+    for (key, dir) in strata_env() {
+        let _ = std::fs::create_dir_all(&dir);
+        command.env(key, dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().map_err(|e| format!("{}: {e}", program.display()))?;
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    if output.status.success() { Ok(text) } else { Err(text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim().to_owned()) }
+}
+
+/// Plans a Strata install: its control package for this system, as the release's manifest names
+/// it, with the SHA-256 the manifest gives.
+pub async fn plan_strata(repo: &str, release: &str) -> Result<Plan, String> {
+    let feed = strata_feed(repo, release);
+    let manifest = client()
+        .get(format!("{feed}/install-manifest.txt"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Strata {release}: {e}"))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let platform = strata_platform();
+    let line = manifest.lines().find(|l| l.split_whitespace().next() == Some(platform)).ok_or_else(|| format!("Strata {release}: nothing for {platform}"))?;
+    let f: Vec<&str> = line.split_whitespace().collect();
+    if f.len() < 5 || f[3].len() != 64 {
+        return Err(format!("Strata {release}: unreadable manifest line"));
+    }
+    Ok(Plan {
+        release: release.trim_start_matches('v').to_owned(),
+        build: f[1].to_owned(),
+        backend: "control".into(),
+        assets: vec![Asset { name: f[2].to_owned(), url: format!("{feed}/{}", f[2]), size: f[4].parse().unwrap_or(0), sha256: f[3].to_lowercase() }],
+    })
+}
+
+/// Installs a planned Strata in Po's folder: its package downloaded and checked, unpacked, and
+/// the release's signed feed verified by the package itself before it is put in place and used.
+/// The engine for the card and the model are fetched by Strata when a model is first started.
+pub async fn install_strata(repo: &str, plan: &Plan, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<Install, String> {
+    let _lock = Lock::take(STRATA)?;
+    let base = engine_dir(STRATA);
+    let folder = format!("{}-control-{}", plan.release, plan.build);
+    let target = base.join(&folder);
+    if target.join("receipt.json").is_file() {
+        use_version(STRATA, &folder)?;
+        return installs(STRATA).into_iter().find(|i| i.folder == folder).ok_or_else(|| "installed".into());
+    }
+    let staging = base.join(".staging").join(&folder);
+    let _ = std::fs::remove_dir_all(&staging);
+    let downloads = base.join(".staging").join(format!("{folder}-dl"));
+    let _ = std::fs::remove_dir_all(&downloads);
+    std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
+    let total = plan.bytes();
+    let mut done = 0;
+    let mut archives = Vec::new();
+    for asset in &plan.assets {
+        archives.push(download(asset, &downloads, &mut done, total, progress).await?);
+    }
+    progress(Stage::Extracting, done, total);
+    let unpacked = base.join(".staging").join(format!("{folder}-unpacked"));
+    let _ = std::fs::remove_dir_all(&unpacked);
+    for archive in &archives {
+        let (archive, into) = (archive.clone(), unpacked.clone());
+        tokio::task::spawn_blocking(move || unzip(&archive, &into)).await.map_err(|e| e.to_string())??;
+    }
+    // The package at the archive's root, or in one folder of it.
+    let root = if strata_program(&unpacked).is_file() {
+        unpacked.clone()
+    } else {
+        std::fs::read_dir(&unpacked)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| strata_program(p).is_file())
+            .ok_or_else(|| format!("Strata {}: the archive is not a Strata Terminal", plan.release))?
+    };
+    std::fs::rename(&root, &staging).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&unpacked);
+    let _ = std::fs::remove_dir_all(&downloads);
+    progress(Stage::Testing, done, total);
+    std::fs::create_dir_all(strata_data_dir()).map_err(|e| e.to_string())?;
+    let program = strata_program(&staging);
+    let feed = strata_feed(repo, &plan.release);
+    let checked = {
+        let program = program.clone();
+        tokio::task::spawn_blocking(move || run_strata(&program, &["update", "--check", "--no-engine", "--feed", &feed])).await.map_err(|e| e.to_string())?
+    };
+    if let Err(why) = checked {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("Strata {}: the release's signed feed could not be verified ({why}); nothing was installed", plan.release));
+    }
+    progress(Stage::Activating, done, total);
+    let receipt = Receipt {
+        release: plan.release.clone(),
+        build: plan.build.clone(),
+        backend: plan.backend.clone(),
+        assets: plan.assets.iter().map(|a| (a.name.clone(), a.sha256.clone())).collect(),
+        installed_at: chrono_now(),
+        po: env!("CARGO_PKG_VERSION").into(),
+    };
+    std::fs::write(staging.join("receipt.json"), serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&staging, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    use_version(STRATA, &folder)?;
+    progress(Stage::Done, done, total);
+    installs(STRATA).into_iter().find(|i| i.folder == folder).ok_or_else(|| "installed, but not found again".into())
+}
+
 /// Installs a planned version of llama.cpp and makes it the one used (the previous one kept to go
 /// back). `progress` gets the stage and the bytes so far.
 pub async fn install_llama(plan: &Plan, progress: &(dyn Fn(Stage, u64, u64) + Send + Sync)) -> Result<Install, String> {

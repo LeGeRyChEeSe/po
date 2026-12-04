@@ -76,6 +76,11 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 live.push(label);
             }
         }
+        // The Strata versions Po installed itself, in its own folder.
+        let strata_installs: Vec<po_wire::EngineInstallInfo> = po_local::install::installs(po_local::install::STRATA)
+            .into_iter()
+            .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
+            .collect();
         if let Some(install) = &scanned.strata.install {
             let mut models: Vec<String> = install.configs.iter().filter(|c| c.missing.is_empty()).map(|c| c.model_name.clone()).collect();
             models.dedup();
@@ -89,10 +94,22 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 models,
                 recommended: true,
                 suggested: strata_suggested(&install.dir),
+                installs: strata_installs,
+                installable: cfg!(any(windows, target_os = "linux")),
                 ..Default::default()
             });
-        } else if !ports.is_empty() {
-            engines.push(EngineInfo { kind: "strata".into(), name: "Strata".into(), ports, loaded: live, recommended: true, ..Default::default() });
+        } else if !ports.is_empty() || !strata_installs.is_empty() || cfg!(windows) {
+            // Not installed by the user: still shown, Po can install it in its own folder.
+            engines.push(EngineInfo {
+                kind: "strata".into(),
+                name: "Strata".into(),
+                ports,
+                loaded: live,
+                recommended: true,
+                installs: strata_installs,
+                installable: cfg!(any(windows, target_os = "linux")),
+                ..Default::default()
+            });
         }
     }
 
