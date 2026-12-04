@@ -25,6 +25,9 @@ fn endpoints(extra: &[String]) -> Vec<Endpoint> {
         .map(|(engine, base, port)| Endpoint { engine: (*engine).to_owned(), base: (*base).to_owned(), port: *port })
         .collect();
     list.push(Endpoint { engine: "llama.cpp".into(), base: format!("http://127.0.0.1:{PO_LLAMA_PORT}/v1"), port: PO_LLAMA_PORT });
+    // The Strata Po installed, on its own port.
+    let po_strata = po_local::install::PO_STRATA_PORT;
+    list.push(Endpoint { engine: "Strata".into(), base: format!("http://127.0.0.1:{po_strata}/v1"), port: po_strata });
     if let Some(bg) = po_local::BackgroundServerInfo::load() {
         list.push(Endpoint { engine: bg.engine, base: bg.endpoint, port: bg.port });
     }

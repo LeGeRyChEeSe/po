@@ -160,7 +160,13 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
     if let Some(info) = BackgroundServerInfo::load() {
         any = true;
         let alive = info.is_alive().await;
-        if alive && info.engine == "strata" {
+        // The Strata Po installed is stopped by itself: its server and engine together.
+        if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT
+            && let Some(program) = po_local::install::active_strata()
+        {
+            let port = info.port;
+            let _ = tokio::task::spawn_blocking(move || po_local::install::stop_strata(&program, port)).await;
+        } else if alive && info.engine == "strata" {
             // Asked to unload first, then stopped: only the tree Po started, never every
             // strata.exe of the machine (the user may run their own).
             let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok();
@@ -480,6 +486,34 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
             };
             let prefs = po_local::prefs::LocalPrefs::load();
             let profile = prefs.model(name);
+            // The Strata Po installed, chosen by the user: the same files, started by it on its port.
+            if crate::engine_installs::uses_po_strata()
+                && let Some(program) = po_local::install::active_strata()
+            {
+                let model_dir = config.model_files.first().and_then(|f| f.parent()).map(std::path::Path::to_path_buf).ok_or_else(|| po_i18n::t!("engines.strata.missing").to_owned())?;
+                let size = config.quant.clone().unwrap_or_else(|| name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
+                let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
+                let port = po_local::install::PO_STRATA_PORT;
+                println!("{}", po_i18n::t!("engines.strata.po_starting", model = name, port = port));
+                tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|why| po_i18n::t!("engines.strata.po_failed", why = why).to_owned())?;
+                let info = BackgroundServerInfo {
+                    pid: None,
+                    port,
+                    engine: "strata".to_string(),
+                    model: name.clone(),
+                    endpoint: format!("http://127.0.0.1:{port}/v1"),
+                    started_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
+                };
+                let _ = info.save();
+                po_local::hold::clear();
+                let secs = format!("{:.1}", start_time.elapsed().as_secs_f64());
+                println!("{}", po_i18n::t!("chat.background.loaded", model = name, port = port, secs = secs));
+                println!("{}", po_i18n::t!("chat.background.unload_hint"));
+                return Ok(());
+            }
             let port = config.port;
             let overrides = crate::engines_ops::strata_overrides(&profile, prefs.game_mode);
             po_local::strata::preflight(config, port).await.map_err(|e| e.to_string())?;

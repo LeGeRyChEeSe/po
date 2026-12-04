@@ -280,6 +280,8 @@ async fn refresh_live(engines: &mut Engines) {
     let Some(report) = engines.report.as_mut() else { return };
     let mut ports: Vec<u16> = report.strata_configs().iter().map(|c| c.port).collect();
     ports.push(strata::DEFAULT_PORT);
+    // The Strata Po installed serves on its own port.
+    ports.push(po_local::install::PO_STRATA_PORT);
     if let Some(server) = engines.strata_server.as_mut() {
         if server.exited() {
             engines.strata_server = None;
@@ -1107,6 +1109,11 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
         reply.dim(t!("engines.strata.engine_already_running_hint"));
         return;
     }
+    // The Strata Po installed, chosen by the user: the same model files, started by it.
+    if crate::engine_installs::uses_po_strata() {
+        start_po_strata(agent, engines, &config, profile, reply).await;
+        return;
+    }
     // Check if the configured port is free: NEVER silently fall back to free_port() for large models!
     if !po_local::supervisor::port_is_free(config.port) {
         reply.warn(t!("engines.strata.port_busy", port = config.port));
@@ -1149,6 +1156,53 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
             reply.accent(t!("engines.strata.started", model = config.model_name, port = port, secs = secs));
         }
         Err(err) => reply.warn(err.to_string()),
+    }
+}
+
+/// Starts a model with the Strata Po installed (see [`po_local::install::launch_strata`]): the
+/// files of the user's config used in place, on Po's own port, then known to the session. The
+/// user's config details (a preset, a control vector) are theirs: this Strata starts the model
+/// as its makers set it.
+async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &strata::RunConfig, profile: &po_local::prefs::ModelProfile, reply: &mut Reply) {
+    let Some(program) = po_local::install::active_strata() else { return };
+    let Some(model_dir) = config.model_files.first().and_then(|f| f.parent()).map(std::path::Path::to_path_buf) else {
+        reply.warn(t!("engines.strata.missing"));
+        return;
+    };
+    // The size Strata knows it by: the config's quantization (`IQ3_XXS` → `iq3_xxs`).
+    let size = config.quant.clone().unwrap_or_else(|| config.model_name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
+    let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
+    let port = po_local::install::PO_STRATA_PORT;
+    if let Some(server) = engines.strata_server.take() {
+        reply.dim(t!("engines.strata.switching", model = server.config.model_name));
+        unregister_strata(agent, engines);
+        server.stop().await;
+    }
+    if !po_local::supervisor::port_is_free(port) {
+        let _ = tokio::task::spawn_blocking({
+            let program = program.clone();
+            move || po_local::install::stop_strata(&program, port)
+        })
+        .await;
+    }
+    reply.dim(t!("engines.strata.po_starting", model = config.model_name, port = port));
+    let started = std::time::Instant::now();
+    let result = tokio::task::spawn_blocking({
+        let program = program.clone();
+        let size = size.clone();
+        move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match result {
+        Ok(_) => {
+            // Strata names the model by its size: the session knows it by what it serves.
+            let served = strata::probe(&[port]).await.into_iter().next().map(|l| l.model).unwrap_or_else(|| config.model_name.clone());
+            register_strata(agent, engines, &served, port).await;
+            po_local::hold::clear();
+            reply.accent(t!("engines.strata.started", model = served, port = port, secs = started.elapsed().as_secs()));
+        }
+        Err(why) => reply.warn(t!("engines.strata.po_failed", why = why)),
     }
 }
 

@@ -21,7 +21,9 @@ fr = """  po engines                     les versions de llama.cpp installées p
   po engines outside             revient au llama.cpp trouvé sur ce PC
   po engines auto on|off [comfyui]  suivre ou non la version recommandée par Po (activé par défaut)
   po engines versions            tous les llama.cpp de ce PC (les vôtres et ceux de Po)
-  po engines pick <n>            utilise celui-là, sans rien changer d'autre"""
+  po engines pick <n>            utilise celui-là, sans rien changer d'autre
+  po engines strata install      installe Strata (version recommandée) à part, dans le dossier de Po
+  po engines strata use po|mine  démarre les modèles Strata avec celui de Po, ou avec le vôtre"""
 en = """  po engines                     the llama.cpp versions Po installed
   po engines install [latest]    installs the version checked with Po (or the latest stable)
   po engines use <version>       uses an installed version
@@ -30,7 +32,9 @@ en = """  po engines                     the llama.cpp versions Po installed
   po engines outside             goes back to the llama.cpp found on this PC
   po engines auto on|off [comfyui]  follow Po's recommended version or not (on by default)
   po engines versions            every llama.cpp of this PC (yours and Po's)
-  po engines pick <n>            uses that one, nothing else changed"""
+  po engines pick <n>            uses that one, nothing else changed
+  po engines strata install      installs Strata (the recommended version) on its own, in Po's folder
+  po engines strata use po|mine  starts Strata models with Po's, or with yours"""
 
 [installs.planned]
 fr = "Installation de {folder} ({size} Mo à télécharger, sommes de contrôle vérifiées)…"

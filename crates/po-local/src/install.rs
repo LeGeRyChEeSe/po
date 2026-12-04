@@ -496,6 +496,30 @@ pub fn run_strata(program: &Path, args: &[&str]) -> Result<String, String> {
     if output.status.success() { Ok(text) } else { Err(text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim().to_owned()) }
 }
 
+/// The port of the Strata Po installed: its own, never the user's (8080).
+pub const PO_STRATA_PORT: u16 = 18090;
+
+/// Starts a model with the Strata Po installed: the user's model files used where they are
+/// (`model_dir`, read only), everything Strata writes - the drafter, its checks, its settings -
+/// in Po's folder (`--data-dir`: without it, Strata took the model folder's parent for its own
+/// and rewrote a cache there, 2026-12-04). Returns once it serves (the first start downloads the
+/// engine for the card and the drafter, signed). Blocking.
+pub fn launch_strata(program: &Path, model_dir: &Path, size: &str, context_k: u32, port: u16) -> Result<String, String> {
+    let data = strata_data_dir();
+    let context = format!("{context_k}k");
+    let port = port.to_string();
+    let (model_dir, data) = (model_dir.display().to_string(), data.display().to_string());
+    run_strata(program, &[
+        "launch", "--model-path", &model_dir, "--model", size, "--data-dir", &data, "--context", &context, "--vision", "off",
+        "--tune", "skip", "--access", "local", "--port", &port, "--no-tui", "--yes",
+    ])
+}
+
+/// Stops the model the Strata Po installed serves on `port`.
+pub fn stop_strata(program: &Path, port: u16) -> Result<String, String> {
+    run_strata(program, &["launch", "--stop", "--port", &port.to_string()])
+}
+
 /// Plans a Strata install: its control package for this system, as the release's manifest names
 /// it, with the SHA-256 the manifest gives.
 pub async fn plan_strata(repo: &str, release: &str) -> Result<Plan, String> {

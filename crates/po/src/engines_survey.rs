@@ -94,6 +94,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 models,
                 recommended: true,
                 suggested: strata_suggested(&install.dir),
+                versions: crate::engine_installs::strata_versions(Some(&install.dir), install.product.clone().or(install.version.clone())),
                 installs: strata_installs,
                 installable: cfg!(any(windows, target_os = "linux")),
                 ..Default::default()
@@ -106,6 +107,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 ports,
                 loaded: live,
                 recommended: true,
+                versions: crate::engine_installs::strata_versions(None, None),
                 installs: strata_installs,
                 installable: cfg!(any(windows, target_os = "linux")),
                 ..Default::default()

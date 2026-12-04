@@ -1179,3 +1179,11 @@ en = "None (Po adds them when a workflow needs them)"
 [models.search_short]
 fr = "Tapez au moins deux lettres du modèle cherché"
 en = "Type at least two letters of the model"
+
+[engines.strata.po_starting]
+fr = "Démarrage de {model} avec le Strata installé par Po (port {port}) : vos fichiers sont utilisés sur place. Le premier démarrage télécharge le moteur pour votre carte et le brouillonneur."
+en = "Starting {model} with the Strata Po installed (port {port}): your files are used where they are. The first start downloads the engine for your card and the drafter."
+
+[engines.strata.po_failed]
+fr = "Le Strata installé par Po n'a pas démarré le modèle : {why}"
+en = "The Strata Po installed did not start the model: {why}"

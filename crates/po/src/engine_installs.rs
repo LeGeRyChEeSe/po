@@ -141,6 +141,15 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             Ok(())
         }
         ["strata", "install" | "installer", rest @ ..] => install_strata_now(rest.first().copied()).await,
+        // Which Strata Po starts: the one it installed, or the user's own.
+        ["strata", "use" | "utiliser", which] => {
+            let path = match *which {
+                "po" => install::installs(install::STRATA).into_iter().find(|i| i.active).map(|i| i.path.display().to_string()).ok_or_else(|| t!("installs.none").to_owned())?,
+                _ => String::from("mine"),
+            };
+            println!("{}", select_strata(&path)?);
+            Ok(())
+        }
         ["versions"] => {
             for (i, v) in llama_versions().iter().enumerate() {
                 let mark = if v.active { "●" } else { " " };
@@ -592,6 +601,39 @@ fn start_comfy_as(release: Option<String>, take_over: bool) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// The Strata Po installed is the one used (chosen by the user, and still there).
+pub fn uses_po_strata() -> bool {
+    po_local::prefs::LocalPrefs::load().engine("strata").source.as_deref() == Some("po") && install::active_strata().is_some()
+}
+
+/// The Stratas of this PC: the user's own (where Po found it) and the versions Po installed.
+pub fn strata_versions(user_dir: Option<&std::path::Path>, user_version: Option<String>) -> Vec<po_wire::EngineVersionInfo> {
+    let po = uses_po_strata();
+    let mut out = Vec::new();
+    if let Some(dir) = user_dir {
+        out.push(po_wire::EngineVersionInfo { path: dir.display().to_string(), version: user_version, by_po: false, active: !po });
+    }
+    for i in install::installs(install::STRATA) {
+        out.push(po_wire::EngineVersionInfo { path: i.path.display().to_string(), version: Some(i.receipt.release.clone()), by_po: true, active: po && i.active });
+    }
+    out
+}
+
+/// Uses this Strata: a version Po installed (made the one used) or the user's own.
+pub fn select_strata(path: &str) -> Result<String, String> {
+    let dir = std::path::Path::new(path);
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    if dir.starts_with(install::root()) {
+        let folder = dir.file_name().map(|f| f.to_string_lossy().into_owned()).ok_or("not one of Po's versions")?;
+        install::use_version(install::STRATA, &folder)?;
+        prefs.engine_mut("strata").source = Some("po".into());
+    } else {
+        prefs.engine_mut("strata").source = None;
+    }
+    prefs.save().map_err(|e| e.to_string())?;
+    Ok(t!("installs.select.done", path = path).to_owned())
 }
 
 /// Every llama.cpp of this PC with its version, the one used marked (`--version` asked of each,
