@@ -353,7 +353,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Tile(stringResource(R.string.st_title), PoIcons.Studio, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onClose(); state.go(Screen.Studio) }
-                Spacer(Modifier.weight(1f))
+                Tile(stringResource(R.string.bn_title), PoIcons.Bench, MaterialTheme.colorScheme.secondary, Modifier.weight(1f)) { onClose(); state.go(Screen.Benches) }
             }
             // The conversations: a list, not tiles.
             Overline(stringResource(R.string.cp_conversations), modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))

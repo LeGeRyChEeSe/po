@@ -249,6 +249,50 @@ pub struct ModelSetting {
     pub value: Option<String>,
 }
 
+/// A model measured on a PC (Po's benchmarks): how fast it reads and writes, how it holds a long
+/// context, how right it is - with the engine, its settings and the machine it ran on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BenchInfo {
+    /// Unique: the model, the settings and the date.
+    pub id: String,
+    /// The model's name (its file, or the engine's name for it).
+    pub model: String,
+    /// What the run was, in a few words ("IQ3_S, 128k, tout sur les cartes").
+    pub label: String,
+    pub engine: String,
+    pub engine_version: String,
+    /// The engine's settings that matter (placement, context, cache, draft).
+    pub settings: String,
+    pub machine: String,
+    /// When it was measured (`2026-12-04 05:40`).
+    pub date: String,
+    /// Writing speed, median over the run's answers (tokens/s).
+    pub write_tps: Option<f64>,
+    /// Prompt reading speed, median (tokens/s).
+    pub read_tps: Option<f64>,
+    /// Long prompts: how fast, and whether facts at its start, middle and end were found.
+    pub long: Vec<BenchLong>,
+    pub humaneval_ok: Option<u32>,
+    pub humaneval_total: Option<u32>,
+    pub edit_ok: Option<u32>,
+    pub edit_total: Option<u32>,
+    pub notes: String,
+    /// `po` (measured by Po) or `import` (measured elsewhere, brought in).
+    pub source: String,
+}
+
+/// One long prompt of a benchmark.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BenchLong {
+    pub tokens: u64,
+    pub read_tps: f64,
+    pub write_tps: f64,
+    /// "3/3".
+    pub needles: String,
+}
+
 /// One check of an engine's health: what was looked at, whether it is right, what was found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -802,6 +846,14 @@ pub enum Request {
     Forget { saved: String },
     /// What the PC is using now: processor, memory, cards, disks.
     Usage,
+    /// The models measured on this PC, and the measure running if one is.
+    Benches,
+    /// Measures the speed of the local model loaded now (in the background: follow it with
+    /// [`Request::Benches`]).
+    BenchRun {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
     /// The cockpit in one call: the sessions, Po Labs, the PC's use ([`CockpitInfo`]). With
     /// `since` (the stamp of the last answer), the PC answers once the sessions, Po Labs or a
     /// model's load change - or a few seconds later, for the gauges: the cockpit follows the PC
@@ -989,6 +1041,12 @@ pub enum Reply {
     Menu { menu: Option<Menu> },
     Commands { commands: Vec<CommandInfo> },
     Usage { usage: MachineUsage },
+    /// The models measured, the latest first; `running`: what a measure in progress is doing.
+    Benches {
+        benches: Vec<BenchInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        running: Option<String>,
+    },
     Cockpit { cockpit: Box<CockpitInfo> },
     /// The session opened (or found): its key, to follow it.
     Session { key: String },

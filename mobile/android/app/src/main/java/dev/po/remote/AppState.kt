@@ -56,6 +56,7 @@ sealed class Screen {
     data class Conversation(val pc: String, val key: String) : Screen()
     data object Settings : Screen()
     data object Studio : Screen()
+    data object Benches : Screen()
     data object Labs : Screen()
     data object Pc : Screen()
     data class Engine(val kind: String) : Screen()
@@ -938,6 +939,21 @@ class AppState(private val app: PoApp) : Listener {
 
     // Po Labs, as a space of its own: its notebook, what it does, the sessions to follow.
     var labsOverview by mutableStateOf<uniffi.po_mobile.LabsOverviewRec?>(null)
+
+    /** The models measured on the PC (Po's benchmarks); null until read. */
+    var benches by mutableStateOf<uniffi.po_mobile.BenchesRec?>(null)
+
+    fun loadBenches(pc: String) {
+        app.io.execute {
+            val result = runCatching { app.core.benches(pc) }
+            ui { result.onSuccess { benches = it }.onFailure { error = describe(it) } }
+        }
+    }
+
+    /** Measures the local model loaded on the PC; the page follows it. */
+    fun benchRun(pc: String) {
+        work(null, { app.core.benchRun(pc, null) }) { loadBenches(pc) }
+    }
     var labsPc by mutableStateOf<String?>(null)
     var labsLoading by mutableStateOf(false)
     private var labsAsked = false

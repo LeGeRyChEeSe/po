@@ -5,17 +5,20 @@
 use po_i18n::t;
 use po_local::install::{self, LLAMA, Stage};
 
-/// What the user may ask for: the checked release (default) or the latest stable one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the user may ask for: the checked release (default), the latest stable one, or one
+/// build by its tag (`b12973`: a model newer than the stable release, tried on purpose).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Which {
     Checked,
     Latest,
+    Build(String),
 }
 
 impl Which {
     pub fn parse(word: Option<&str>) -> Self {
         match word.map(str::to_lowercase).as_deref() {
             Some("latest" | "derniere" | "dernière" | "last") => Which::Latest,
+            Some(tag) if install::is_build_tag(tag) => Which::Build(tag.to_owned()),
             _ => Which::Checked,
         }
     }
@@ -28,6 +31,7 @@ pub async fn plan(which: Which) -> Result<install::Plan, String> {
     match which {
         Which::Checked => install::plan_llama(&certified.repo, Some(&certified.release), backend, &certified.sha256).await,
         Which::Latest => install::plan_llama(&certified.repo, None, backend, &[]).await,
+        Which::Build(tag) => install::plan_llama(&certified.repo, Some(&tag), backend, &[]).await,
     }
 }
 
@@ -93,7 +97,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         }
         ["install" | "installer", rest @ ..] => {
             let which = Which::parse(rest.first().copied());
-            let plan = plan(which).await?;
+            let plan = plan(which.clone()).await?;
             if install::installs(LLAMA).iter().any(|i| i.folder == plan.folder()) {
                 println!("{}", t!("installs.already", folder = plan.folder()));
             } else {
@@ -181,7 +185,7 @@ fn start_as(which: Which, take_over: bool) -> Result<(), String> {
     }
     tokio::spawn(async move {
         let outcome = async {
-            let plan = plan(which).await?;
+            let plan = plan(which.clone()).await?;
             if let Some(t) = TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 t.folder = plan.folder();
                 t.total_bytes = plan.bytes();

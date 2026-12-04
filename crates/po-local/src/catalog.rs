@@ -133,7 +133,7 @@ pub fn build(files: Vec<PathBuf>, hardware: &Hardware, request: &PlanRequest) ->
     for path in files {
         // GGUFs split into several volumes only open through their first chunk; listing the
         // others would offer models that cannot be loaded.
-        if is_split_continuation(&path) {
+        if is_split_continuation(&path) || is_companion(&path) {
             continue;
         }
         let Ok(info) = read_header_anywhere(&path) else { continue };
@@ -316,6 +316,14 @@ pub(crate) fn unc_path(distro: &str, linux: &str) -> PathBuf {
         r"\\wsl.localhost\{distro}{}",
         linux.replace('/', "\\")
     ))
+}
+
+/// A file that goes with a model without being one: a draft head (`mtp-…`), a vision module
+/// (`mmproj-…`), an importance matrix (`imatrix…`). The MTP head of Qwen4 was listed as a model
+/// of its own (2026-12-04).
+fn is_companion(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    name.starts_with("mtp-") || name.starts_with("mmproj") || name.starts_with("imatrix") || name.contains("-mtp-") || name.ends_with("-mtp.gguf")
 }
 
 /// A `-00002-of-00003.gguf` file is not a model in its own right.
@@ -509,6 +517,8 @@ mod tests {
         // Only the first chunk opens; offering the others would list models that cannot be
         // loaded.
         assert!(is_split_continuation(Path::new("big-00002-of-00003.gguf")));
+        assert!(is_companion(Path::new("mtp-Qwen4-35B-A3B-Q8_0.gguf")) && is_companion(Path::new("mmproj-BF16.gguf")));
+        assert!(!is_companion(Path::new("Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf")));
         assert!(is_split_continuation(Path::new("big-00003-of-00003.gguf")));
         assert!(!is_split_continuation(Path::new("big-00001-of-00003.gguf")));
         assert!(!is_split_continuation(Path::new("normal-model.gguf")));

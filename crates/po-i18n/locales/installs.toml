@@ -127,3 +127,69 @@ en = "{kind}: Po does not install it itself."
 [installs.auto.started]
 fr = "Mise à jour automatique vers la version recommandée : {what}"
 en = "Automatic update to the recommended version: {what}"
+
+[bench.step.start]
+fr = "préparation"
+en = "getting ready"
+
+[bench.step.write]
+fr = "écriture, réponse {n}/3"
+en = "writing, answer {n}/3"
+
+[bench.step.read]
+fr = "lecture d'un prompt de 16k"
+en = "reading a 16k prompt"
+
+[bench.step.long]
+fr = "contexte long : {size}k, trois faits à retrouver"
+en = "long context: {size}k, three facts to find"
+
+[bench.busy]
+fr = "Une mesure tourne déjà."
+en = "A measure is already running."
+
+[bench.none]
+fr = "Aucun modèle mesuré sur ce PC."
+en = "No model measured on this PC."
+
+[bench.no_model]
+fr = "Aucun modèle local chargé : chargez-en un, puis po bench run."
+en = "No local model loaded: load one, then po bench run."
+
+[bench.measuring]
+fr = "Mesure de {model} (port {port}) : écriture, lecture, contexte long…"
+en = "Measuring {model} (port {port}): writing, reading, long context…"
+
+[bench.imported]
+fr = "{n} mesure(s) importée(s)."
+en = "{n} measure(s) imported."
+
+[bench.removed]
+fr = "Mesure retirée."
+en = "Measure removed."
+
+[bench.not_found]
+fr = "Aucune mesure avec cet identifiant."
+en = "No measure with that id."
+
+[bench.list.write]
+fr = "écriture {tps} t/s"
+en = "writing {tps} t/s"
+
+[bench.list.read]
+fr = "lecture {tps} t/s"
+en = "reading {tps} t/s"
+
+[bench.list.edit]
+fr = "édition {ok}/{total}"
+en = "editing {ok}/{total}"
+
+[bench.usage]
+fr = """  po bench                  les modèles mesurés sur ce PC
+  po bench run [port=N] [nom]    mesure le modèle local chargé, ou celui d'un serveur (écriture, lecture, contexte long)
+  po bench import <fichier> importe des mesures faites ailleurs (liste JSON)
+  po bench remove <id>      retire une mesure"""
+en = """  po bench                  the models measured on this PC
+  po bench run [port=N] [name]   measures the loaded local model, or a server's (writing, reading, long context)
+  po bench import <file>    imports measures made elsewhere (a JSON list)
+  po bench remove <id>      removes a measure"""

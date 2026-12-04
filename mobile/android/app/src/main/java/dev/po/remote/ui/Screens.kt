@@ -118,6 +118,7 @@ fun App(state: AppState) {
             is Screen.Conversation -> ConversationScreen(state, screen, snackbar)
             Screen.Settings -> SettingsScreen(state, snackbar)
             Screen.Studio -> StudioScreen(state)
+            Screen.Benches -> BenchesScreen(state)
             Screen.Labs -> LabsPage(state)
             Screen.Pc -> PcPage(state)
             is Screen.Engine -> EnginePage(state, screen.kind)

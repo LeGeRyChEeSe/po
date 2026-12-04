@@ -82,11 +82,28 @@ pub struct GgufInfo {
     pub quantized_by: Option<String>,
     /// Its size as its makers say it (`general.size_label`: "9B").
     pub size_label: Option<String>,
+    /// A table of per-layer embeddings (Qwen4's n-gram table, Gemma 3n's): a lookup, kept on the
+    /// processor and read from the disk as needed by llama.cpp, never loaded on a card.
+    pub per_layer_input: bool,
+    /// The bytes of that table in this file (none when it is in another part of a split
+    /// model): they are not weights to place.
+    pub lazy_bytes: u64,
+    /// One layer in this many keeps a context cache (`full_attention_interval`: 4 for the
+    /// Qwen3.5/3.8/4 hybrids, whose other layers are recurrent); 1 for a plain transformer.
+    pub attention_interval: u32,
+    /// The size of one key (`attention.key_length`), when the model says it: Qwen4's is 256,
+    /// twice what its width over its heads gives.
+    pub key_length: u32,
+    /// Experts of a mixture of experts (`expert_count`), 0 for a dense model.
+    pub expert_count: u32,
 }
 
 impl GgufInfo {
     /// Dimension of one attention head.
     pub fn head_dim(&self) -> u32 {
+        if self.key_length > 0 {
+            return self.key_length;
+        }
         if self.head_count == 0 {
             return 0;
         }
@@ -114,7 +131,8 @@ impl GgufInfo {
         bytes_per_element: u64,
     ) -> u64 {
         let per_token = 2 * self.head_count_kv as u64 * self.head_dim() as u64 * bytes_per_element;
-        per_token * context as u64 * parallel.max(1) as u64
+        // An average over the layers: only one in `attention_interval` keeps a cache.
+        per_token * context as u64 * parallel.max(1) as u64 / u64::from(self.attention_interval.max(1))
     }
 
     /// Average weight of one layer, used to decide how many to offload to the GPU.
@@ -122,7 +140,12 @@ impl GgufInfo {
         if self.block_count == 0 {
             return 0;
         }
-        self.file_size_bytes / self.block_count as u64
+        self.weight_bytes() / self.block_count as u64
+    }
+
+    /// What has to be placed in memory: the file, without a table read from the disk.
+    pub fn weight_bytes(&self) -> u64 {
+        self.file_size_bytes.saturating_sub(self.lazy_bytes)
     }
 
     /// Are the fields essential to the computation present?
@@ -146,10 +169,12 @@ pub fn read_header(path: &Path) -> Result<GgufInfo, GgufError> {
 ///
 /// `path` is only used to name the model when its metadata does not.
 pub fn read_header_from(
-    mut reader: impl Read,
+    reader: impl Read,
     file_size_bytes: u64,
     path: &Path,
 ) -> Result<GgufInfo, GgufError> {
+    // Counted: where the tensors' data starts is where the header ends.
+    let mut reader = Counting { inner: reader, read: 0 };
     let mut magic = [0u8; 4];
     reader.read_exact(&mut magic)?;
     if &magic != MAGIC {
@@ -204,6 +229,18 @@ pub fn read_header_from(
         });
 
     let draft_layers = dim("nextn_predict_layers");
+    let per_layer_input = dim("embedding_length_per_layer_input") > 0;
+    let attention_interval = dim("full_attention_interval").max(1);
+    let key_length = dim("attention.key_length");
+    let expert_count = dim("expert_count");
+    // The per-layer table's own size, from the tensors' places in the file: only for the models
+    // that have one, the others' headers are read no further.
+    let lazy_bytes = if per_layer_input && tensor_count < 1_000_000 {
+        let alignment = kv.get("general.alignment").and_then(Value::as_u64).filter(|a| *a > 0).unwrap_or(32);
+        lazy_table_bytes(&mut reader, tensor_count, alignment, file_size_bytes).unwrap_or(0)
+    } else {
+        0
+    };
     let text = |key: &str| kv.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
     let quantized_by = text("general.quantized_by");
     let size_label = text("general.size_label");
@@ -220,7 +257,53 @@ pub fn read_header_from(
         tensor_count,
         draft_layers,
         name,
+        per_layer_input,
+        lazy_bytes,
+        attention_interval,
+        key_length,
+        expert_count,
     })
+}
+
+/// A reader that counts what it gave.
+struct Counting<R> {
+    inner: R,
+    read: u64,
+}
+
+impl<R: Read> Read for Counting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+
+/// The bytes of `per_layer_token_embd.weight` in this file, from the tensor list that follows
+/// the metadata: up to the next tensor's data, or to the file's end.
+fn lazy_table_bytes<R: Read>(reader: &mut Counting<R>, tensor_count: u64, alignment: u64, file_size: u64) -> Result<u64, GgufError> {
+    let mut table = None;
+    let mut offsets = Vec::with_capacity(tensor_count as usize);
+    for _ in 0..tensor_count {
+        let name = read_string(reader)?;
+        let dims = read_u32(reader)?;
+        if dims > 8 {
+            return Err(GgufError::Malformed(format!("{name}: {dims} dimensions")));
+        }
+        for _ in 0..dims {
+            read_u64(reader)?;
+        }
+        read_u32(reader)?;
+        let offset = read_u64(reader)?;
+        if name == "per_layer_token_embd.weight" {
+            table = Some(offset);
+        }
+        offsets.push(offset);
+    }
+    let Some(start) = table else { return Ok(0) };
+    let data = reader.read.div_ceil(alignment) * alignment;
+    let end = offsets.iter().copied().filter(|o| *o > start).min().unwrap_or(file_size.saturating_sub(data));
+    Ok(end.saturating_sub(start))
 }
 
 fn read_u32(reader: &mut impl Read) -> Result<u32, GgufError> {
@@ -390,6 +473,43 @@ mod tests {
             out.extend_from_slice(&self.kv);
             File::create(path).unwrap().write_all(&out).unwrap();
         }
+    }
+
+    /// A model with a per-layer table (Qwen4): its bytes are measured from the tensor list, kept
+    /// out of the weights to place, and the table is kept on the processor without a draft head.
+    #[test]
+    fn a_per_layer_table_is_measured_and_left_on_the_processor() {
+        let builder = GgufBuilder::new()
+            .string("general.architecture", "qwen4exp")
+            .u32("qwen4exp.block_count", 41)
+            .u32("qwen4exp.embedding_length", 2048)
+            .u32("qwen4exp.attention.head_count", 16)
+            .u32("qwen4exp.embedding_length_per_layer_input", 128)
+            .u32("qwen4exp.nextn_predict_layers", 1);
+        let mut out = Vec::new();
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.extend_from_slice(&2u64.to_le_bytes());
+        out.extend_from_slice(&builder.count.to_le_bytes());
+        out.extend_from_slice(&builder.kv);
+        // Two tensors: the table at 0 (6 000 bytes), then a weight at 6 016.
+        for (name, offset) in [("per_layer_token_embd.weight", 0u64), ("blk.0.ffn_up_exps.weight", 6016)] {
+            out.extend_from_slice(&(name.len() as u64).to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&1u32.to_le_bytes());
+            out.extend_from_slice(&100u64.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&offset.to_le_bytes());
+        }
+        let size = out.len() as u64 + 32 + 10_000;
+        let info = read_header_from(&out[..], size, Path::new("q.gguf")).unwrap();
+        assert!(info.per_layer_input);
+        assert_eq!(info.lazy_bytes, 6016);
+        assert_eq!(info.weight_bytes(), size - 6016);
+        let plan = crate::plan::plan(&info, &crate::Hardware::default(), &crate::PlanRequest::default());
+        assert!(!plan.mtp, "no draft head for a model with a per-layer table");
+        let args = plan.to_args().join(" ");
+        assert!(args.contains("--override-tensor per_layer_token_embd=CPU"), "{args}");
     }
 
     fn temp_path(name: &str) -> std::path::PathBuf {

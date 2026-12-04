@@ -1512,6 +1512,15 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             Request::Usage => Reply::Usage { usage: self.usage().await },
+            // The model named as people read it; its file stays in the id.
+            Request::Benches => Reply::Benches {
+                benches: crate::bench::all().into_iter().map(|mut b| { b.model = po_tui::model_label(&b.model); b }).collect(),
+                running: crate::bench::running(),
+            },
+            Request::BenchRun { label } => match crate::bench::start(label) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
             Request::Cockpit { since } => Reply::Cockpit { cockpit: Box::new(self.cockpit(since).await) },
             Request::Forget { saved } if self.live().await.iter().any(|(_, info)| info["session"].as_str() == Some(saved.as_str())) => {
                 Reply::Error { message: t!("service.forget_open").to_owned() }

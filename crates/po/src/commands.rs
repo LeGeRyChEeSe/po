@@ -454,6 +454,12 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         }
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
         "/studio" => studio(&mut reply).await,
+        "/bench" | "/bancs" => {
+            for line in crate::bench::listing() {
+                reply.dim(line);
+            }
+            reply.dim(po_i18n::t!("bench.usage"));
+        }
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/rewind" | "/retour" if argument == Some("to") => rewind_to(agent, &rest, &mut reply),
@@ -2432,7 +2438,7 @@ mod tests {
         let commands = [
             "/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills",
             "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/exit", "/voice", "/criteria", "/server",
-            "/engines", "/studio",
+            "/engines", "/studio", "/bench",
         ];
         let names = |lang| po_tui::complete::commands_from_help(po_i18n::text_in("cmd.help.text", lang).unwrap());
         let (fr, en) = (names(Lang::Fr), names(Lang::En));

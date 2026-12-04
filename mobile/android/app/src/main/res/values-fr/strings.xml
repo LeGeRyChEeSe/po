@@ -819,4 +819,14 @@
     <string name="eg_install_isolated">Version recommandée par Po. Elle s\'installe à part, dans le dossier de Po : votre installation actuelle n\'est pas touchée. Elle se met à jour d\'elle-même quand Po en recommande une nouvelle (vous pouvez l\'arrêter).</string>
     <string name="eg_auto_update">Suivre la version recommandée</string>
     <string name="eg_auto_update_text">Quand Po recommande une nouvelle version, elle s\'installe à côté et la précédente reste, pour revenir en arrière.</string>
+    <string name="bn_title">Bancs</string>
+    <string name="bn_measure">Mesurer le modèle chargé</string>
+    <string name="bn_measure_text">Écriture, lecture et contexte long du modèle local chargé, sur ce PC.</string>
+    <string name="bn_running">Mesure en cours : %1$s</string>
+    <string name="bn_none">Aucun modèle mesuré sur ce PC.</string>
+    <string name="bn_write">écriture t/s</string>
+    <string name="bn_read">lecture t/s</string>
+    <string name="bn_edit">édition</string>
+    <string name="bn_long">Contexte long</string>
+    <string name="bn_long_line">%1$dk : lecture %2$d t/s, écriture %3$d t/s, faits retrouvés %4$s</string>
 </resources>

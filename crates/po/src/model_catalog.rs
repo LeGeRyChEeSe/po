@@ -58,7 +58,7 @@ pub async fn choices() -> Vec<ModelChoice> {
 pub(crate) fn plan_fit(plan: &po_local::LaunchPlan) -> &'static str {
     if !plan.viable {
         "too_big"
-    } else if plan.block_count > 0 && plan.n_gpu_layers < plan.block_count {
+    } else if (plan.block_count > 0 && plan.n_gpu_layers < plan.block_count) || plan.n_cpu_moe > 0 {
         "vram_ram"
     } else if plan.split.len() >= 2 {
         "vram_split"

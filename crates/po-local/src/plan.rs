@@ -134,6 +134,11 @@ pub struct LaunchPlan {
     /// The draft head guesses the next tokens (`--spec-type draft-mtp`): on by default for a
     /// model that has one - measured +26 % words per second on a 9B (70 → 88 tok/s).
     pub mtp: bool,
+    /// The model's per-layer table stays on the processor, read from the disk as needed.
+    pub per_layer_cpu: bool,
+    /// A mixture of experts that does not fit whole: every layer on the cards, the experts of
+    /// this many layers on the processor (`--n-cpu-moe`).
+    pub n_cpu_moe: u32,
 }
 
 impl LaunchPlan {
@@ -182,6 +187,14 @@ impl LaunchPlan {
         if let Some(placed) = &self.placed {
             args.push("--device".into());
             args.push(placed.devices.join(","));
+        }
+        if self.n_cpu_moe > 0 {
+            args.push("--n-cpu-moe".into());
+            args.push(self.n_cpu_moe.to_string());
+        }
+        if self.per_layer_cpu {
+            args.push("--override-tensor".into());
+            args.push("per_layer_token_embd=CPU".into());
         }
         if self.mtp && self.draft_layers > 0 {
             args.push("--spec-type".into());
@@ -286,8 +299,10 @@ pub fn plan(info: &GgufInfo, hardware: &Hardware, request: &PlanRequest) -> Laun
     }
     let pooled: u64 = cards.iter().map(|(_, mib)| mib).sum();
     let mut spread = plan_on(info, hardware, request, pooled, COMPUTE_OVERHEAD_MIB * cards.len() as u64);
+    // What really runs on the cards: the layers, less those whose experts stay on the processor.
+    let on_cards = |p: &LaunchPlan| p.n_gpu_layers.saturating_sub(p.n_cpu_moe);
     let better = spread.viable
-        && (spread.n_gpu_layers > single.n_gpu_layers || (spread.n_gpu_layers == single.n_gpu_layers && spread.context > single.context));
+        && (on_cards(&spread) > on_cards(&single) || (on_cards(&spread) == on_cards(&single) && spread.context > single.context));
     if !better {
         return single;
     }
@@ -332,7 +347,10 @@ fn shareable_cards(hardware: &Hardware) -> Vec<(u32, u64)> {
         .filter_map(|g| Some((g.index?, g.vram_free_mib.saturating_sub(DISPLAY_RESERVE_MIB))))
         .filter(|(_, usable)| *usable >= MIN_SHARE_MIB)
         .collect();
-    cards.sort_by_key(|(index, _)| *index);
+    // The roomiest first: the first card is llama.cpp's main one, which also takes the compute
+    // buffers and the output layer. With the 8 GB card first, Qwen4 IQ3_S did not even start at
+    // 32k, and did at 128k with the 12 GB card first (E45, 2026-12-04).
+    cards.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     cards
 }
 
@@ -360,7 +378,9 @@ fn plan_on(info: &GgufInfo, hardware: &Hardware, request: &PlanRequest, vram_bud
             placed: None,
             block_count: info.block_count,
             draft_layers: info.draft_layers,
-            mtp: info.draft_layers > 0,
+            mtp: mtp_by_default(info),
+            per_layer_cpu: info.per_layer_input,
+            n_cpu_moe: 0,
         };
     }
 
@@ -371,7 +391,9 @@ fn plan_on(info: &GgufInfo, hardware: &Hardware, request: &PlanRequest, vram_bud
         context = info.context_length;
     }
 
-    let weights_mib = info.file_size_bytes / MIB;
+    // A draft head llama.cpp does not run is not loaded either ("unused tensor"): not placed.
+    let unused_draft = if mtp_by_default(info) { 0 } else { info.bytes_per_layer() * u64::from(info.draft_layers) };
+    let weights_mib = info.weight_bytes().saturating_sub(unused_draft) / MIB;
     let flash_attn = matches!(
         hardware.best_gpu().map(|gpu| gpu.backend),
         Some(GpuBackend::Cuda | GpuBackend::Metal)
@@ -415,7 +437,21 @@ fn plan_on(info: &GgufInfo, hardware: &Hardware, request: &PlanRequest, vram_bud
     let cost_per_layer_mib = bytes_per_layer_mib + kv_per_layer_mib;
     let layer_budget = vram_budget.saturating_sub(overhead_mib);
     let affordable_layers = (layer_budget / cost_per_layer_mib) as u32;
-    let n_gpu_layers = affordable_layers.min(info.block_count);
+    let mut n_gpu_layers = affordable_layers.min(info.block_count);
+    // The draft head llama.cpp does not load costs nothing: its layers are free to "offload".
+    let unused_draft_layers = if mtp_by_default(info) { 0 } else { info.draft_layers };
+    let mut n_cpu_moe = 0;
+    if info.expert_count > 0 && n_gpu_layers > 0 && n_gpu_layers + unused_draft_layers < info.block_count {
+        // A mixture of experts keeps every layer on the cards and leaves only the experts of a
+        // few layers on the processor: a whole layer there (attention, state) is what is slow.
+        // Qwen4 IQ3_S, two layers on the processor: 38 tokens/s; every layer on the cards, the
+        // experts of one there: 63-68 (E45, 2026-12-04). Experts are about nine tenths of a layer.
+        let missing = info.block_count - unused_draft_layers - n_gpu_layers;
+        n_cpu_moe = (missing * 10).div_ceil(9);
+        n_gpu_layers = info.block_count;
+    } else {
+        n_gpu_layers = (n_gpu_layers + unused_draft_layers).min(info.block_count);
+    }
 
     if n_gpu_layers == 0 {
         compromises.push(Compromise::CpuOnly);
@@ -458,14 +494,15 @@ fn plan_on(info: &GgufInfo, hardware: &Hardware, request: &PlanRequest, vram_bud
                 });
             }
         }
-    } else if n_gpu_layers < info.block_count {
+    } else if n_gpu_layers < info.block_count || n_cpu_moe > 0 {
         compromises.push(Compromise::PartialOffload {
-            on_gpu: n_gpu_layers,
+            on_gpu: n_gpu_layers - n_cpu_moe.min(n_gpu_layers),
             total: info.block_count,
         });
     }
 
-    let gpu_weights_mib = n_gpu_layers as u64 * bytes_per_layer_mib;
+    let gpu_weights_mib = (n_gpu_layers - unused_draft_layers.min(n_gpu_layers)) as u64 * bytes_per_layer_mib
+        - (u64::from(n_cpu_moe) * bytes_per_layer_mib * 9 / 10).min((n_gpu_layers as u64) * bytes_per_layer_mib);
     let cpu_weights_mib = weights_mib.saturating_sub(gpu_weights_mib);
     // The cache follows its layers: what stays on the CPU weighs on RAM, not on the card.
     let kv_gpu_mib = n_gpu_layers as u64 * kv_layer_mib(info, context, parallel, cache_type);
@@ -505,8 +542,17 @@ fn plan_on(info: &GgufInfo, hardware: &Hardware, request: &PlanRequest, vram_bud
         placed: None,
         block_count: info.block_count,
         draft_layers: info.draft_layers,
-        mtp: info.draft_layers > 0,
+        mtp: mtp_by_default(info),
+        per_layer_cpu: info.per_layer_input,
+        n_cpu_moe,
     }
+}
+
+/// The draft head, on by default when the model has one - except a model with a per-layer table
+/// (Qwen4): on llama.cpp b12973 its draft ran at 8 tokens/s against 60 without, and its context
+/// did not fit beside the model on 20 GB of cards (E45, 2026-12-04).
+fn mtp_by_default(info: &GgufInfo) -> bool {
+    info.draft_layers > 0 && !info.per_layer_input
 }
 
 /// KV cache of a single layer, in MiB, never zero: a layer always costs something.
@@ -539,6 +585,11 @@ mod tests {
             file_size_bytes: 16 * 1024 * MIB,
             tensor_count: 500,
             draft_layers: 0,
+            per_layer_input: false,
+            lazy_bytes: 0,
+            attention_interval: 1,
+            key_length: 0,
+            expert_count: 0,
         }
     }
 
@@ -557,6 +608,11 @@ mod tests {
             file_size_bytes: 2 * 1024 * MIB,
             tensor_count: 300,
             draft_layers: 0,
+            per_layer_input: false,
+            lazy_bytes: 0,
+            attention_interval: 1,
+            key_length: 0,
+            expert_count: 0,
         }
     }
 
@@ -594,6 +650,11 @@ mod tests {
             file_size_bytes: 8592 * MIB,
             tensor_count: 800,
             draft_layers: 0,
+            per_layer_input: false,
+            lazy_bytes: 0,
+            attention_interval: 1,
+            key_length: 0,
+            expert_count: 0,
         }
     }
 
@@ -619,11 +680,11 @@ mod tests {
         let plan = plan(&qwen27b(), &hardware, &PlanRequest { desired_context: 8192, ..Default::default() });
         assert!(plan.viable);
         assert!(plan.is_fully_offloaded(), "{:?}", plan.compromises);
-        assert_eq!(plan.split.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1], "in bus order");
+        assert_eq!(plan.split.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [1, 0], "the roomiest card first: the main one");
         let args = plan.to_args().join(" ");
         assert!(args.contains("--split-mode layer --tensor-split "), "{args}");
         let env = plan.device_env(&hardware);
-        assert!(env.contains(&("CUDA_VISIBLE_DEVICES".to_owned(), "0,1".to_owned())), "{env:?}");
+        assert!(env.contains(&("CUDA_VISIBLE_DEVICES".to_owned(), "1,0".to_owned())), "{env:?}");
         assert!(plan.summary().starts_with("GPU ×2"), "{}", plan.summary());
     }
 
@@ -1002,6 +1063,11 @@ mod tests {
             file_size_bytes: 1024 * MIB,
             tensor_count: 0,
             draft_layers: 0,
+            per_layer_input: false,
+            lazy_bytes: 0,
+            attention_interval: 1,
+            key_length: 0,
+            expert_count: 0,
         };
         let plan = plan(&unusable, &machine(11_000, 20_000), &PlanRequest::default());
         assert!(!plan.viable);

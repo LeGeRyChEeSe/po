@@ -178,8 +178,13 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// `v1.1.0-b12774-cuda-13.5`; a build installed by its own tag is named once (`b12973-cuda-13.5`).
     pub fn folder(&self) -> String {
-        format!("{}-{}-{}", self.release, self.build, self.backend)
+        if self.release == self.build {
+            format!("{}-{}", self.build, self.backend)
+        } else {
+            format!("{}-{}-{}", self.release, self.build, self.backend)
+        }
     }
 
     pub fn bytes(&self) -> u64 {
@@ -267,11 +272,26 @@ async fn build_of_stable(repo: &str, stable: &GhRelease) -> Result<String, Strin
     Ok(build)
 }
 
-/// Plans a llama.cpp install: `release` a stable release (`v1.1.0`), or `None` for the latest
-/// stable one. `pins` are SHA-256 Po checked itself, by file name: they win over GitHub's.
+/// A llama.cpp build's tag (`b12973`), as opposed to a stable release's (`v1.1.0`).
+pub fn is_build_tag(tag: &str) -> bool {
+    tag.len() > 1 && tag.starts_with('b') && tag[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+/// Plans a llama.cpp install: `release` a stable release (`v1.1.0`), a build (`b12973`: a model
+/// newer than the stable release, tried on purpose), or `None` for the latest stable one.
+/// `pins` are SHA-256 Po checked itself, by file name: they win over GitHub's.
 pub async fn plan_llama(repo: &str, release_tag: Option<&str>, backend: &str, pins: &[(String, String)]) -> Result<Plan, String> {
+    if let Some(build) = release_tag.filter(|t| is_build_tag(t)) {
+        return plan_build(repo, build, build, backend, pins).await;
+    }
     let stable = release(repo, &release_tag.map_or("latest".into(), |t| format!("tags/{t}"))).await?;
     let build = build_of_stable(repo, &stable).await?;
+    plan_build(repo, &stable.tag_name, &build, backend, pins).await
+}
+
+/// The files of `build` for `backend`, each with the checksum it is checked against.
+async fn plan_build(repo: &str, release_name: &str, build: &str, backend: &str, pins: &[(String, String)]) -> Result<Plan, String> {
+    let build = build.to_owned();
     let files = release(repo, &format!("tags/{build}")).await?;
     let mut assets = Vec::new();
     for name in asset_names(&build, backend) {
@@ -286,7 +306,7 @@ pub async fn plan_llama(repo: &str, release_tag: Option<&str>, backend: &str, pi
         let sha256 = pinned.or(published).ok_or_else(|| format!("{name}: no checksum to verify it against - refused"))?;
         assets.push(Asset { name, url: found.browser_download_url.clone(), size: found.size, sha256: sha256.to_lowercase() });
     }
-    Ok(Plan { release: stable.tag_name, build, backend: backend.to_owned(), assets })
+    Ok(Plan { release: release_name.to_owned(), build, backend: backend.to_owned(), assets })
 }
 
 // ---- Installing ----

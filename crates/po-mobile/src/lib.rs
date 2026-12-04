@@ -1023,6 +1023,20 @@ impl PoCore {
         }
     }
 
+    /// The models measured on the PC (Po's benchmarks), and the measure running.
+    pub fn benches(&self, pc: String) -> Result<BenchesRec, CoreError> {
+        match self.call(&pc, Request::Benches, 20)? {
+            Reply::Benches { benches, running } => Ok(BenchesRec { benches: benches.into_iter().map(BenchRec::from).collect(), running }),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Measures the local model loaded on the PC (in the background).
+    pub fn bench_run(&self, pc: String, label: Option<String>) -> Result<String, CoreError> {
+        self.done(&pc, Request::BenchRun { label }, 20)
+    }
+
     pub fn usage(&self, pc: String) -> Result<UsageRec, CoreError> {
         match self.call(&pc, Request::Usage, 15)? {
             Reply::Usage { usage } => Ok(usage.into()),

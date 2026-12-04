@@ -943,6 +943,68 @@ pub struct SecondaryModelRec {
     pub temperature: f32,
 }
 
+/// A model measured on the PC (see `po_wire::BenchInfo`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BenchRec {
+    pub id: String,
+    pub model: String,
+    pub label: String,
+    pub engine: String,
+    pub engine_version: String,
+    pub settings: String,
+    pub machine: String,
+    pub date: String,
+    pub write_tps: Option<f64>,
+    pub read_tps: Option<f64>,
+    pub long: Vec<BenchLongRec>,
+    pub humaneval_ok: Option<u32>,
+    pub humaneval_total: Option<u32>,
+    pub edit_ok: Option<u32>,
+    pub edit_total: Option<u32>,
+    pub notes: String,
+    pub source: String,
+}
+
+/// One long prompt of a measure.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BenchLongRec {
+    pub tokens: u64,
+    pub read_tps: f64,
+    pub write_tps: f64,
+    pub needles: String,
+}
+
+/// The measures of a PC, and the one running.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BenchesRec {
+    pub benches: Vec<BenchRec>,
+    pub running: Option<String>,
+}
+
+impl From<po_wire::BenchInfo> for BenchRec {
+    fn from(b: po_wire::BenchInfo) -> Self {
+        Self {
+            id: b.id,
+            model: b.model,
+            label: b.label,
+            engine: b.engine,
+            engine_version: b.engine_version,
+            settings: b.settings,
+            machine: b.machine,
+            date: b.date,
+            write_tps: b.write_tps,
+            read_tps: b.read_tps,
+            long: b.long.into_iter().map(|l| BenchLongRec { tokens: l.tokens, read_tps: l.read_tps, write_tps: l.write_tps, needles: l.needles }).collect(),
+            humaneval_ok: b.humaneval_ok,
+            humaneval_total: b.humaneval_total,
+            edit_ok: b.edit_ok,
+            edit_total: b.edit_total,
+            notes: b.notes,
+            source: b.source,
+        }
+    }
+}
+
 /// The cockpit of a PC at one moment (see `po_wire::CockpitInfo`): give its stamp back to wait
 /// for the next change.
 #[derive(Debug, Clone, uniffi::Record)]

@@ -1154,6 +1154,11 @@ mod tests {
             file_size_bytes: 2 * 1024 * 1024 * 1024,
             tensor_count: 100,
             draft_layers: 0,
+            per_layer_input: false,
+            lazy_bytes: 0,
+            attention_interval: 1,
+            key_length: 0,
+            expert_count: 0,
         }
     }
 
