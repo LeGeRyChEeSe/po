@@ -37,8 +37,8 @@ fr = "⬇ Installer llama.cpp {release} (vérifié avec Po)"
 en = "⬇ Install llama.cpp {release} (checked with Po)"
 
 [setup.install_llama_detail]
-fr = "dans le dossier de Po, rien d'autre ne change sur le PC · le moteur des fichiers GGUF"
-en = "in Po's folder, nothing else changes on the PC · the engine for GGUF files"
+fr = "version recommandée, à part dans le dossier de Po : votre llama.cpp actuel n'est pas touché · se met à jour avec la recommandation de Po (po engines auto off pour l'arrêter)"
+en = "the recommended version, on its own in Po's folder: your current llama.cpp is left as it is · updates with Po's recommendation (po engines auto off to stop it)"
 
 [models.unknown]
 fr = "aucun modèle recommandé ne s'appelle « {name} » (voir po models)"
