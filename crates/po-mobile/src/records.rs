@@ -180,6 +180,17 @@ pub struct EngineRec {
     pub installable: bool,
     /// Po's own install follows Po's recommended version.
     pub auto_update: bool,
+    /// Every install of the engine on the PC, the one used marked.
+    pub versions: Vec<EngineVersionRec>,
+}
+
+/// One install of an engine on the PC.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EngineVersionRec {
+    pub path: String,
+    pub version: Option<String>,
+    pub by_po: bool,
+    pub active: bool,
 }
 
 /// A version of an engine Po installed itself.
@@ -493,6 +504,7 @@ impl From<po_wire::EngineInfo> for EngineRec {
             uses_po: e.uses_po,
             installable: e.installable,
             auto_update: e.auto_update,
+            versions: e.versions.into_iter().map(|v| EngineVersionRec { path: v.path, version: v.version, by_po: v.by_po, active: v.active }).collect(),
         }
     }
 }

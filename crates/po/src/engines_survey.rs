@@ -11,11 +11,12 @@ use po_wire::EngineInfo;
 /// What was found, and how long it took (milliseconds).
 pub async fn survey() -> (Vec<EngineInfo>, u64) {
     let started = Instant::now();
-    let (ours, loaded, others, latest) = tokio::join!(
+    let (ours, loaded, others, latest, llama_versions) = tokio::join!(
         async { tokio::task::spawn_blocking(ours).await.ok() },
         crate::running::loaded(),
         async { tokio::task::spawn_blocking(installed_others).await.unwrap_or_default() },
         latest_releases(),
+        async { tokio::task::spawn_blocking(crate::engine_installs::llama_versions).await.unwrap_or_default() },
     );
     // A Strata configured on a port of its own: asked too.
     let strata_live = match &ours {
@@ -60,6 +61,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 uses_po: matches!(scanned.llama.located.as_ref().map(|l| l.origin), Some(po_local::llama::Origin::Po)),
                 installable: cfg!(windows),
                 auto_update: crate::engine_installs::auto_update("llama.cpp"),
+                versions: llama_versions.clone(),
                 ..Default::default()
             });
         }

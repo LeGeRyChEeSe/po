@@ -239,6 +239,22 @@ pub struct EngineInfo {
     pub installable: bool,
     /// Po's own install follows the version Po recommends (installed beside it when it changes).
     pub auto_update: bool,
+    /// Every version of the engine on this PC, the user's and Po's: the one used is marked, any
+    /// other is taken in one touch ([`Request::EngineSelect`]).
+    pub versions: Vec<EngineVersionInfo>,
+}
+
+/// One install of an engine on the PC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineVersionInfo {
+    pub path: String,
+    /// What it says of itself (`1.1.0-dev (build 12973, ...)`), when it answers.
+    pub version: Option<String>,
+    /// Po installed it, in its own folder.
+    pub by_po: bool,
+    /// The one Po uses now.
+    pub active: bool,
 }
 
 /// One of a model's settings: its key, and the user's value (none: Po decides).
@@ -626,6 +642,9 @@ pub enum Request {
     EngineTask { kind: String },
     /// Po's own install of an engine follows Po's recommended version (`on`) or stays as it is.
     EngineAutoUpdate { kind: String, on: bool },
+    /// Uses this install of the engine (`path`, one of [`EngineInfo::versions`]), nothing else
+    /// of its settings changed.
+    EngineSelect { kind: String, path: String },
     /// Uses a version Po installed (`folder`), or the engine found on the PC again (none).
     EngineUse {
         kind: String,

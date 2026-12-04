@@ -140,6 +140,20 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             println!("{}", t!("installs.used_outside"));
             Ok(())
         }
+        ["versions"] => {
+            for (i, v) in llama_versions().iter().enumerate() {
+                let mark = if v.active { "●" } else { " " };
+                let by = if v.by_po { t!("installs.select.by_po") } else { t!("installs.select.by_you") };
+                println!("{mark} [{}] {} · {by}\n      {}", i + 1, v.version.as_deref().unwrap_or("?"), v.path);
+            }
+            Ok(())
+        }
+        ["pick" | "choisir", n] => {
+            let versions = llama_versions();
+            let chosen = n.parse::<usize>().ok().and_then(|i| versions.get(i.wrapping_sub(1))).ok_or_else(|| t!("installs.usage").to_owned())?;
+            println!("{}", select_llama(&chosen.path)?);
+            Ok(())
+        }
         ["auto", state, rest @ ..] if matches!(*state, "on" | "off") => {
             println!("{}", set_auto_update(rest.first().copied().unwrap_or("llama.cpp"), *state == "on")?);
             Ok(())
@@ -505,6 +519,51 @@ fn start_comfy_as(release: Option<String>, take_over: bool) -> Result<(), String
     Ok(())
 }
 
+/// Every llama.cpp of this PC with its version, the one used marked (`--version` asked of each,
+/// a few seconds at most).
+pub fn llama_versions() -> Vec<po_wire::EngineVersionInfo> {
+    let prefs = po_local::prefs::LocalPrefs::load();
+    let choice = po_local::llama::Choice::from_prefs(&prefs);
+    let env = po_local::llama::Env { wsl: false, ..po_local::llama::Env::system(&prefs) };
+    let candidates = po_local::llama::candidates(&choice, &env);
+    let root = install::root();
+    candidates
+        .iter()
+        .enumerate()
+        .map(|(i, l)| po_wire::EngineVersionInfo {
+            path: l.path.display().to_string(),
+            version: po_local::llama::version(&l.path, std::time::Duration::from_secs(5)),
+            by_po: l.path.starts_with(&root),
+            // The first is the one detection picks: the one Po starts.
+            active: i == 0,
+        })
+        .collect()
+}
+
+/// Uses this llama.cpp: a version Po installed (made the one used, Po's own before the PC's), or
+/// one of the user's (its file kept, Po's own no longer first). Nothing else changes.
+pub fn select_llama(path: &str) -> Result<String, String> {
+    let file = std::path::Path::new(path);
+    if !file.is_file() {
+        return Err(t!("installs.select.missing", path = path).to_owned());
+    }
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    let root = install::root();
+    if file.starts_with(&root) {
+        // `…\engines\llama.cpp\<folder>in\llama-server.exe`
+        let folder = file.parent().and_then(|bin| bin.parent()).and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).ok_or("not one of Po's versions")?;
+        install::use_version(LLAMA, &folder)?;
+        prefs.engine_mut(po_local::prefs::LLAMA_CPP).source = Some("po".into());
+    } else {
+        let engine = prefs.engine_mut(po_local::prefs::LLAMA_CPP);
+        engine.executable = Some(path.to_owned());
+        engine.source = None;
+        prefs.llama_server = Some(path.to_owned());
+    }
+    prefs.save().map_err(|e| e.to_string())?;
+    Ok(t!("installs.select.done", path = path).to_owned())
+}
+
 /// Turns the following of Po's recommended version on or off for an engine (`llama.cpp`,
 /// `comfyui`); what is said back.
 pub fn set_auto_update(kind: &str, on: bool) -> Result<String, String> {
@@ -530,11 +589,35 @@ pub fn auto_update(kind: &str) -> bool {
 }
 
 /// What to install so that Po's own install of an engine is at the recommended version: its
-/// release, when Po installed that engine, follows its recommendation, and is not at it. An
-/// engine Po never installed gets nothing - nothing is installed that the user did not choose.
-fn behind(engine: &str, certified: &str, follows: bool) -> Option<String> {
+/// release, when Po installed that engine, follows its recommendation, and is older. An engine
+/// Po never installed gets nothing - nothing is installed that the user did not choose - and a
+/// newer version (a build chosen on purpose, for a model the recommended one does not run) is
+/// never replaced: b12973, taken for Qwen4, was put back to v1.1.0 (2026-12-04).
+fn behind(engine: &str, certified: &str, matches: &str, follows: bool) -> Option<String> {
     let active = install::installs(engine).into_iter().find(|i| i.active)?;
-    (follows && active.receipt.release != certified).then(|| certified.to_owned())
+    if !follows || active.receipt.release == certified {
+        return None;
+    }
+    let newer_or_same = match (build_number(&active.receipt.build), build_number(matches)) {
+        (Some(have), Some(want)) => have >= want,
+        _ => match (release_number(&active.receipt.release), release_number(certified)) {
+            (Some(have), Some(want)) => have >= want,
+            _ => false,
+        },
+    };
+    (!newer_or_same).then(|| certified.to_owned())
+}
+
+/// `b12973` or `build 12774` → 12973, 12774.
+fn build_number(text: &str) -> Option<u64> {
+    let digits = text.trim().strip_prefix("build ").or_else(|| text.trim().strip_prefix('b'))?;
+    digits.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// `v0.47.0` → (0, 47, 0).
+fn release_number(text: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = text.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u64>().ok());
+    Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
 }
 
 /// Brings Po's own installs to the versions this Po recommends (see [`behind`]), in the
@@ -543,13 +626,13 @@ pub fn keep_recommended() -> Vec<String> {
     let prefs = po_local::prefs::LocalPrefs::load();
     let mut started = Vec::new();
     if let Some(certified) = crate::engines_survey::certified_release("llama-cpp")
-        && let Some(release) = behind(LLAMA, &certified.release, prefs.engine(po_local::prefs::LLAMA_CPP).auto_update())
+        && let Some(release) = behind(LLAMA, &certified.release, &certified.matches, prefs.engine(po_local::prefs::LLAMA_CPP).auto_update())
         && start_as(Which::Checked, false).is_ok()
     {
         started.push(format!("llama.cpp {release}"));
     }
     if let Some(certified) = crate::engines_survey::certified_release("comfyui")
-        && let Some(release) = behind(install::COMFY, &certified.release, prefs.engine(install::COMFY).auto_update())
+        && let Some(release) = behind(install::COMFY, &certified.release, &certified.matches, prefs.engine(install::COMFY).auto_update())
     {
         // The Studio goes on with the ComfyUI it uses: Po's, updated, or the user's own.
         let uses_po = crate::video::load_config().is_some_and(|c| std::path::Path::new(&c.comfy_dir).starts_with(install::root()));
@@ -572,14 +655,21 @@ mod auto_update_tests {
             std::env::set_var("PO_ENGINES_DIR", dir.path());
             std::env::set_var("PO_LOCAL_PREFS", dir.path().join("local.json"));
         }
-        assert_eq!(super::behind("llama.cpp", "v1.1.0", true), None, "never installed by Po: nothing");
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", "build 12774", true), None, "never installed by Po: nothing");
         let version = dir.path().join("llama.cpp").join("v1.0.0-b1-cpu");
         std::fs::create_dir_all(&version).unwrap();
         std::fs::write(version.join("receipt.json"), r#"{"release":"v1.0.0","build":"b1","backend":"cpu","assets":[],"installed_at":"","po":""}"#).unwrap();
         std::fs::write(dir.path().join("llama.cpp").join("state.json"), r#"{"active":"v1.0.0-b1-cpu"}"#).unwrap();
-        assert_eq!(super::behind("llama.cpp", "v1.1.0", true), Some("v1.1.0".into()));
-        assert_eq!(super::behind("llama.cpp", "v1.0.0", true), None, "already at it");
-        assert_eq!(super::behind("llama.cpp", "v1.1.0", false), None, "turned off");
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", "build 12774", true), Some("v1.1.0".into()));
+        assert_eq!(super::behind("llama.cpp", "v1.0.0", "build 1", true), None, "already at it");
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", "build 12774", false), None, "turned off");
+        // A build newer than the recommended release, chosen on purpose, stays.
+        let newer = dir.path().join("llama.cpp").join("b12973-cuda");
+        std::fs::create_dir_all(&newer).unwrap();
+        std::fs::write(newer.join("receipt.json"), r#"{"release":"b12973","build":"b12973","backend":"cuda","assets":[],"installed_at":"","po":""}"#).unwrap();
+        std::fs::write(dir.path().join("llama.cpp").join("state.json"), r#"{"active":"b12973-cuda"}"#).unwrap();
+        assert_eq!(super::behind("llama.cpp", "v1.1.0", "build 12774", true), None, "never back to an older one");
+        assert_eq!(super::behind("llama.cpp", "v1.2.0", "build 13500", true), Some("v1.2.0".into()), "forward only");
         assert!(super::auto_update("llama.cpp"), "on by default");
         super::set_auto_update("llama.cpp", false).unwrap();
         assert!(!super::auto_update("llama.cpp"));

@@ -168,6 +168,30 @@ internal fun EnginePage(state: AppState, kind: String) {
                             ActionPill(stringResource(R.string.eg_locate)) { locating = true }
                         }
                     }
+                    // Every version of the engine on the PC, the user's and Po's: one touch to switch.
+                    if (e.versions.size > 1) {
+                        CutCard(engineColor(e.kind)) {
+                            Overline(stringResource(R.string.eg_versions))
+                            e.versions.forEach { v ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            // "1.1.0-dev (build 12973, commit …)" -> "1.1.0-dev · build 12973": builds tell versions apart.
+                                            (v.version?.substringBefore(", commit")?.replace(" (", " · ")?.removeSuffix(")") ?: "?") + if (v.active) "  ✓" else "",
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (v.active) po.ok else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            stringResource(if (v.byPo) R.string.eg_version_po else R.string.eg_version_yours) + " · " + v.path,
+                                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (!v.active) ActionPill(stringResource(R.string.en_po_use)) { state.engineSelect(pc, kind, v.path) }
+                                }
+                            }
+                            Text(stringResource(R.string.eg_versions_text), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     // 2. The version Po supports.
                     e.certified?.let { checked ->
                         CutCard(po.ok) {

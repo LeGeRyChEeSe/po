@@ -19,14 +19,18 @@ fr = """  po engines                     les versions de llama.cpp installées p
   po engines back                revient à la version utilisée avant
   po engines remove <version>    supprime une version (pas celle utilisée)
   po engines outside             revient au llama.cpp trouvé sur ce PC
-  po engines auto on|off [comfyui]  suivre ou non la version recommandée par Po (activé par défaut)"""
+  po engines auto on|off [comfyui]  suivre ou non la version recommandée par Po (activé par défaut)
+  po engines versions            tous les llama.cpp de ce PC (les vôtres et ceux de Po)
+  po engines pick <n>            utilise celui-là, sans rien changer d'autre"""
 en = """  po engines                     the llama.cpp versions Po installed
   po engines install [latest]    installs the version checked with Po (or the latest stable)
   po engines use <version>       uses an installed version
   po engines back                goes back to the version used before
   po engines remove <version>    removes a version (not the one in use)
   po engines outside             goes back to the llama.cpp found on this PC
-  po engines auto on|off [comfyui]  follow Po's recommended version or not (on by default)"""
+  po engines auto on|off [comfyui]  follow Po's recommended version or not (on by default)
+  po engines versions            every llama.cpp of this PC (yours and Po's)
+  po engines pick <n>            uses that one, nothing else changed"""
 
 [installs.planned]
 fr = "Installation de {folder} ({size} Mo à télécharger, sommes de contrôle vérifiées)…"
@@ -193,3 +197,19 @@ en = """  po bench                  the models measured on this PC
   po bench run [port=N] [name]   measures the loaded local model, or a server's (writing, reading, long context)
   po bench import <file>    imports measures made elsewhere (a JSON list)
   po bench remove <id>      removes a measure"""
+
+[installs.select.missing]
+fr = "{path} : ce fichier n'existe plus."
+en = "{path}: this file no longer exists."
+
+[installs.select.done]
+fr = "Po utilise maintenant {path} (le reste des réglages n'a pas changé ; un modèle chargé garde l'ancienne version jusqu'à son prochain chargement)."
+en = "Po now uses {path} (the other settings are unchanged; a loaded model keeps the old version until it is loaded again)."
+
+[installs.select.by_po]
+fr = "installée par Po"
+en = "installed by Po"
+
+[installs.select.by_you]
+fr = "votre installation"
+en = "your install"

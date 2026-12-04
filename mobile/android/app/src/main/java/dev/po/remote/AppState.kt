@@ -277,6 +277,11 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.engineLocate(pc, kind, path) }) { toast = it; loadEngines(pc) }
     }
 
+    /** Uses this install of the engine (one of its versions); nothing else changes. */
+    fun engineSelect(pc: String, kind: String, path: String) {
+        work(null, { app.core.engineSelect(pc, kind, path) }) { toast = it; loadEngines(pc) }
+    }
+
     /** Po's own install of `kind` follows Po's recommended version, or stays as it is. */
     fun engineAutoUpdate(pc: String, kind: String, on: Boolean) {
         work(null, { app.core.engineAutoUpdate(pc, kind, on) }) { toast = it; loadEngines(pc) }

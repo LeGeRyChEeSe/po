@@ -245,6 +245,97 @@ pub fn detect(choice: &Choice, env: &Env) -> Detection {
     detection
 }
 
+/// Every `llama-server` under `dir`, a few levels down (at most `limit`): a folder may hold one
+/// per version (`llama-bin`, `llama-bin-b11342`).
+fn find_all_in_dir(dir: &Path, exe: &str, max_depth: usize, limit: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let direct = dir.join(exe);
+    if direct.is_file() {
+        out.push(direct);
+    }
+    let mut level = vec![dir.to_path_buf()];
+    let mut budget = 50_000usize;
+    for _ in 0..max_depth {
+        let mut next = Vec::new();
+        for folder in &level {
+            let Ok(entries) = std::fs::read_dir(folder) else { continue };
+            for entry in entries.flatten() {
+                if budget == 0 || out.len() >= limit {
+                    return out;
+                }
+                budget -= 1;
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_dir() && !crate::catalog::skipped_dir(&entry.file_name()) {
+                    let candidate = entry.path().join(exe);
+                    if candidate.is_file() {
+                        out.push(candidate);
+                    }
+                    next.push(entry.path());
+                }
+            }
+        }
+        level = next;
+        if level.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+/// Every `llama-server` of this PC Po can use, the one [`detect`] picks first: the user's own
+/// (their file, their folders and what sits next to them), the usual places, and the versions Po
+/// installed - so that the user switches between them in one touch.
+pub fn candidates(choice: &Choice, env: &Env) -> Vec<Located> {
+    let exe = exe_name();
+    let mut out: Vec<Located> = Vec::new();
+    let mut push = |path: PathBuf, origin: Origin| {
+        let key = path.to_string_lossy().to_lowercase();
+        if path.is_file() && !out.iter().any(|l| l.path.to_string_lossy().to_lowercase() == key) {
+            out.push(Located { path, origin });
+        }
+    };
+    if let Some(first) = detect(choice, &Env { wsl: false, ..env.clone() }).located {
+        push(first.path, first.origin);
+    }
+    if let Some(path) = &env.explicit_var {
+        push(path.clone(), Origin::EnvVar);
+    }
+    if let Some(path) = &choice.executable {
+        push(path.clone(), Origin::UserPath);
+    }
+    // The user's folders, and the ones beside them: versions are often kept side by side.
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for dir in choice.search_dir.iter().chain(&choice.more_dirs) {
+        folders.push(dir.clone());
+        if let Some(parent) = dir.parent() {
+            folders.push(parent.to_path_buf());
+        }
+    }
+    for dir in folders {
+        for path in find_all_in_dir(&dir, exe, 2, 12) {
+            push(path, Origin::UserFolder);
+        }
+    }
+    for path in env.path_dirs.iter().map(|d| d.join(exe)) {
+        push(path, Origin::Path);
+    }
+    for path in package_manager_places(env, exe) {
+        push(path, Origin::PackageManager);
+    }
+    for path in crate::supervisor::usual_locations(env.home.as_deref(), exe) {
+        push(path, Origin::Usual);
+    }
+    for parent in env.model_roots.iter().filter_map(|root| root.parent().map(Path::to_path_buf)) {
+        for path in crate::supervisor::model_neighbours(&parent, exe) {
+            push(path, Origin::NextToModels);
+        }
+    }
+    for install in crate::install::installs(crate::install::LLAMA) {
+        push(install.path.join("bin").join(exe), Origin::Po);
+    }
+    out
+}
+
 /// Reads the version line of `llama-server --version`:
 /// `version: 0.5.0-dev (build 11342, commit f1cee9941)` → `0.5.0-dev (build 11342, commit f1cee9941)`,
 /// `version: 4568 (1ee9eea0)` → `4568 (1ee9eea0)`.

@@ -1393,6 +1393,11 @@ impl Backend for Service {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },
             },
+            Request::EngineSelect { kind, path } if kind == "llama.cpp" => match crate::engine_installs::select_llama(&path) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
+            Request::EngineSelect { kind, .. } => Reply::Error { message: t!("installs.auto.unknown", kind = kind).to_owned() },
             Request::EngineAutoUpdate { kind, on } => match crate::engine_installs::set_auto_update(&kind, on) {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },

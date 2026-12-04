@@ -828,4 +828,8 @@
     <string name="bn_edit">editing</string>
     <string name="bn_long">Long context</string>
     <string name="bn_long_line">%1$dk: reading %2$d t/s, writing %3$d t/s, facts found %4$s</string>
+    <string name="eg_versions">Versions on this PC</string>
+    <string name="eg_version_po">installed by Po</string>
+    <string name="eg_version_yours">your install</string>
+    <string name="eg_versions_text">One touch switches versions, the other settings stay. A model already loaded takes it at its next load.</string>
 </resources>
