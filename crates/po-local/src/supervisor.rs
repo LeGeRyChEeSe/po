@@ -1540,7 +1540,7 @@ mod tests {
 
     fn two_cards() -> crate::Hardware {
         let card = |name: &str, index: u32, total: u64, free: u64| crate::Gpu { name: name.into(), backend: crate::GpuBackend::Cuda, vram_total_mib: total, vram_free_mib: free, index: Some(index) };
-        crate::Hardware { gpus: vec![card("RTX 3070 Ti", 0, 8192, 7800), card("RTX 4070 SUPER", 1, 12282, 11500)], ram_total_mib: 65536, ram_free_mib: 50000, cpu_threads: 12, ..Default::default() }
+        crate::Hardware { gpus: vec![card("RTX 3070 Ti", 0, 8192, 7800), card("RTX 4070 SUPER", 1, 12282, 11500)], ram_total_mib: 65536, ram_free_mib: 50000, cpu_threads: 12 }
     }
 
     #[test]
