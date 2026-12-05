@@ -323,6 +323,8 @@ pub struct OptimizeInfo {
     pub best_placement: Option<String>,
     pub best_cache: Option<String>,
     pub best_tuned: String,
+    /// Where the best reads pictures (`on`, `cpu`, a card), when the run kept them.
+    pub best_vision: Option<String>,
     /// The best setting is now the model's own.
     pub applied: bool,
     /// Measured with the Strata Po installed (its flags), not llama.cpp (cards, cache, flags).
@@ -928,7 +930,14 @@ pub enum Request {
     Benches,
     /// Optimizes a model's settings on this PC (in the background: follow it with
     /// [`Request::OptimizeState`]); `context` the one to keep, `full` every kind of setting.
-    Optimize { model: String, context: u32, full: bool },
+    Optimize {
+        model: String,
+        context: u32,
+        full: bool,
+        /// Keep reading pictures: measured with them, where they run tried too.
+        #[serde(default)]
+        vision: bool,
+    },
     OptimizeState,
     /// Keeps the best setting found as the model's own.
     OptimizeApply,

@@ -993,8 +993,8 @@ class AppState(private val app: PoApp) : Listener {
         return run.running || run.model.equals(model, ignoreCase = true) || run.asked.equals(model, ignoreCase = true)
     }
 
-    fun optimizeStart(pc: String, model: String, context: UInt, full: Boolean) {
-        work(null, { app.core.optimizeStart(pc, model, context, full) }) { loadOptimize(pc) }
+    fun optimizeStart(pc: String, model: String, context: UInt, full: Boolean, vision: Boolean = false) {
+        work(null, { app.core.optimizeStart(pc, model, context, full, vision) }) { loadOptimize(pc) }
     }
 
     /** The optimization kept for a model on a PC, read on demand (a page, a model's card). */

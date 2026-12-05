@@ -303,6 +303,26 @@ pub fn vision_overrides(profile: &crate::prefs::ModelProfile, model: &Path, env:
     out
 }
 
+/// The cards as the plan should see them when the model reads pictures: the reader's file and its
+/// working memory taken off the card that holds it (the model's main card - the roomiest - or the
+/// one chosen). Without it the plan filled the cards and the start failed (2026-12-05: Qwen4 IQ3_S
+/// with its 0.9 GB reader, "does not fit").
+pub fn hardware_with_vision(hardware: &crate::Hardware, vision: Option<&str>, model: &Path) -> crate::Hardware {
+    let mut out = hardware.clone();
+    let Some(vision) = vision.filter(|v| *v != "cpu") else { return out };
+    let Some(size) = mmproj_beside(model).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()) else { return out };
+    // Its weights, and room for an image's work (a few hundred MB).
+    let need = (size >> 20) + 512;
+    let target = match vision.parse::<u32>() {
+        Ok(card) => out.gpus.iter_mut().find(|g| g.index == Some(card)),
+        Err(_) => out.gpus.iter_mut().filter(|g| g.index.is_some()).max_by_key(|g| g.vram_free_mib),
+    };
+    if let Some(gpu) = target {
+        gpu.vram_free_mib = gpu.vram_free_mib.saturating_sub(need);
+    }
+    out
+}
+
 /// What a llama.cpp model starts with as its profile says: its plan for the cards chosen and the
 /// context asked, the cards made visible, and the profile's flags (cache, sampling, kept
 /// optimization, pictures). One recipe for a session and `po load` alike.
@@ -315,7 +335,9 @@ pub fn profile_launch(
 ) -> (crate::plan::LaunchPlan, Vec<(String, String)>, LaunchOptions) {
     let request = crate::plan::PlanRequest { desired_context: profile.context.unwrap_or(crate::plan::PlanRequest::default().desired_context), ..Default::default() };
     let placement = profile.placement.clone().unwrap_or_default();
-    let plan = crate::plan::plan_placed(info, hardware, &request, &placement);
+    // Planned with the pictures' reader counted where it goes.
+    let planned = hardware_with_vision(hardware, profile.vision.as_deref(), model);
+    let plan = crate::plan::plan_placed(info, &planned, &request, &placement);
     let env = plan.device_env(hardware);
     let mut overrides = profile_overrides(profile, game, hardware.cpu_threads);
     overrides.extend(vision_overrides(profile, model, &env));
@@ -1460,7 +1482,7 @@ mod tests {
         std::fs::write(&mmproj, b"v").unwrap();
         let reader = ("--mmproj".to_owned(), Some(mmproj.display().to_string()));
         assert!(vision_overrides(&crate::prefs::ModelProfile::default(), &model, &pinned).is_empty(), "off unless asked");
-        assert_eq!(vision_overrides(&with("on"), &model, &pinned), [reader.clone()]);
+        assert_eq!(vision_overrides(&with("on"), &model, &pinned), std::slice::from_ref(&reader));
         assert_eq!(vision_overrides(&with("cpu"), &model, &pinned), [reader.clone(), ("--no-mmproj-offload".to_owned(), None)]);
         // Card 0 is the server's second (CUDA_VISIBLE_DEVICES=1,0): CUDA1; card 1: CUDA0.
         assert_eq!(vision_overrides(&with("0"), &model, &pinned)[1], ("--mmproj-device".to_owned(), Some("CUDA1".to_owned())));

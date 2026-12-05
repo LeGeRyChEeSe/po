@@ -1528,7 +1528,7 @@ impl Backend for Service {
             },
             Request::Usage => Reply::Usage { usage: self.usage().await },
             // The model named as people read it; its file stays in the id.
-            Request::Optimize { model, context, full } => match crate::optimize::start(crate::optimize::Ask { model, context, full }) {
+            Request::Optimize { model, context, full, vision } => match crate::optimize::start(crate::optimize::Ask { model, context, full, vision }) {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },
             },

@@ -22,6 +22,8 @@ pub struct Ask {
     pub context: u32,
     /// Every kind of setting, not only the likely ones.
     pub full: bool,
+    /// Keep reading pictures: every setting measured with them, then where they run is tried.
+    pub vision: bool,
 }
 
 static STATE: Mutex<Option<OptimizeInfo>> = Mutex::new(None);
@@ -50,6 +52,8 @@ pub fn cancel() {
 /// One setting to try: what it is, the plan and the flags it starts with.
 #[derive(Clone)]
 struct Candidate {
+    /// Where it reads pictures (`on`, `cpu`, a card), when the run keeps them.
+    vision: Option<String>,
     label: String,
     plan: LaunchPlan,
     flags: Vec<(String, Option<String>)>,
@@ -70,7 +74,7 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
     let base = po_local::plan::plan(info, hardware, &request);
     let cards: Vec<&po_local::Gpu> = hardware.gpus.iter().filter(|g| g.index.is_some()).collect();
     // 1. Po's own plan: where every other is compared from.
-    out.push(Candidate { label: t!("optimize.c.auto").to_owned(), plan: base.clone(), flags: Vec::new(), placement: None, cache: None, tuned: String::new() });
+    out.push(Candidate { vision: None, label: t!("optimize.c.auto").to_owned(), plan: base.clone(), flags: Vec::new(), placement: None, cache: None, tuned: String::new() });
     // 2. Everything on the cards together, nothing on the processor (when the model has experts:
     //    with the experts of a few layers on the processor, then).
     if cards.len() >= 2 {
@@ -83,12 +87,13 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
             // is the one measured (the plan alone would put some experts back on the processor).
             // A dense model has no experts to keep off the processor: only its layers.
             let forced = if info.expert_count > 0 { format!("-ngl {} --n-cpu-moe 0", info.block_count) } else { format!("-ngl {}", info.block_count) };
-            out.push(Candidate { label: t!("optimize.c.all_cards").to_owned(), plan: plan.clone(), flags: Vec::new(), placement: Some(all.clone()), cache: None, tuned: forced });
+            out.push(Candidate { vision: None, label: t!("optimize.c.all_cards").to_owned(), plan: plan.clone(), flags: Vec::new(), placement: Some(all.clone()), cache: None, tuned: forced });
             if info.expert_count > 0 {
                 for k in [1u32, 2, 4] {
                     let mut moe = plan.clone();
                     moe.n_cpu_moe = k;
                     out.push(Candidate {
+                        vision: None,
                         label: t!("optimize.c.experts_cpu", n = k).to_owned(),
                         plan: moe,
                         flags: Vec::new(),
@@ -114,7 +119,7 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
             }
             // Too big for the card alone: the rest of its layers on the processor, and said so.
             let label = if plan.n_gpu_layers < info.block_count || plan.n_cpu_moe > 0 { t!("optimize.c.one_card_cpu", card = name) } else { t!("optimize.c.one_card", card = name) };
-            out.push(Candidate { label: label.to_owned(), plan, flags: Vec::new(), placement: Some(index), cache: None, tuned: String::new() });
+            out.push(Candidate { vision: None, label: label.to_owned(), plan, flags: Vec::new(), placement: Some(index), cache: None, tuned: String::new() });
         }
     }
     out
@@ -122,6 +127,24 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
 
 /// The engine's own settings tried on the best placement: its batch, its cache.
 fn refinements(best: &Candidate, full: bool) -> Vec<Candidate> {
+    let mut out = refinements_of(best, full);
+    for c in &mut out {
+        c.vision = best.vision.clone();
+    }
+    out
+}
+
+/// Where the pictures are read, tried on the best setting: on the processor, then alone on each
+/// card (the rest of the model where its plan puts it).
+fn vision_tries(best: &Candidate, hardware: &po_local::Hardware) -> Vec<Candidate> {
+    let mut out = vec![Candidate { vision: Some("cpu".into()), label: t!("optimize.v.cpu", label = best.label.clone()).to_owned(), ..best.clone() }];
+    for card in hardware.gpus.iter().filter_map(|g| g.index.map(|i| (i, g.name.replace("NVIDIA ", "").replace("GeForce ", "")))) {
+        out.push(Candidate { vision: Some(card.0.to_string()), label: t!("optimize.v.card", label = best.label.clone(), card = format!("{} #{}", card.1, card.0)).to_owned(), ..best.clone() });
+    }
+    out
+}
+
+fn refinements_of(best: &Candidate, full: bool) -> Vec<Candidate> {
     let mut out = Vec::new();
     let sizes: &[&str] = if full { &["256", "512", "1024", "2048"] } else { &["512", "1024"] };
     for ub in sizes {
@@ -131,12 +154,12 @@ fn refinements(best: &Candidate, full: bool) -> Vec<Candidate> {
             flags.push(("-b".into(), Some("2048".into())));
         }
         let tuned = [best.tuned.clone(), flags_text(&flags[best.flags.len()..])].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
-        out.push(Candidate { label: format!("{} · -ub {ub}", best.label), plan: best.plan.clone(), flags, placement: best.placement.clone(), cache: best.cache.clone(), tuned });
+        out.push(Candidate { vision: None, label: format!("{} · -ub {ub}", best.label), plan: best.plan.clone(), flags, placement: best.placement.clone(), cache: best.cache.clone(), tuned });
     }
     // A full-precision cache: better answers on long contexts, when it fits.
     let mut f16 = best.plan.clone();
     f16.cache_type = po_local::plan::CacheType::F16;
-    out.push(Candidate { label: format!("{} · cache f16", best.label), plan: f16, flags: best.flags.clone(), placement: best.placement.clone(), cache: Some("f16".into()), tuned: best.tuned.clone() });
+    out.push(Candidate { vision: None, label: format!("{} · cache f16", best.label), plan: f16, flags: best.flags.clone(), placement: best.placement.clone(), cache: Some("f16".into()), tuned: best.tuned.clone() });
     out
 }
 
@@ -153,9 +176,14 @@ fn newest_llama_log() -> Option<std::path::PathBuf> {
 /// Starts a candidate and measures it: writing (two answers), reading (a 6k prompt).
 async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &po_local::Hardware, c: &Candidate) -> Result<(f64, f64), String> {
     let mut supervisor = po_local::Supervisor::with_binary(binary.to_path_buf());
-    supervisor.set_env(c.plan.device_env(hardware));
-    // The plan carries the placement (cards, layers, experts on the processor); the flags, the rest.
-    let options = po_local::supervisor::LaunchOptions { overrides: c.flags.clone(), ..Default::default() };
+    let env = c.plan.device_env(hardware);
+    supervisor.set_env(env.clone());
+    // The plan carries the placement (cards, layers, experts on the processor); the flags, the
+    // rest; the pictures' reader, where this try puts it.
+    let mut overrides = c.flags.clone();
+    let vision = po_local::prefs::ModelProfile { vision: c.vision.clone(), ..Default::default() };
+    overrides.extend(po_local::supervisor::vision_overrides(&vision, model, &env));
+    let options = po_local::supervisor::LaunchOptions { overrides, ..Default::default() };
     let started = supervisor.start_with(model, &c.plan, &options).await;
     let port = match started {
         Ok(port) => port,
@@ -425,7 +453,19 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     if prefs.game_mode || at_start.iter().any(|used| *used > 2048) {
         return Err(t!("optimize.cards_busy").to_owned());
     }
-    let mut todo: Vec<(Candidate, bool)> = candidates(&entry.info, &hardware, &ask).into_iter().map(|c| (c, false)).collect();
+    // Pictures kept (asked, and the model has its reader): every try loads them, on its cards.
+    let vision = ask.vision && po_local::supervisor::mmproj_beside(&entry.path).is_some();
+    // Planned with the reader counted on the main card when pictures are kept.
+    let planned = if vision { po_local::supervisor::hardware_with_vision(&hardware, Some("on"), &entry.path) } else { hardware.clone() };
+    let mut todo: Vec<(Candidate, bool)> = candidates(&entry.info, &planned, &ask)
+        .into_iter()
+        .map(|mut c| {
+            if vision {
+                c.vision = Some("on".into());
+            }
+            (c, false)
+        })
+        .collect();
     let started = Instant::now();
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo {
         model: ask.model.clone(),
@@ -437,6 +477,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     });
     let mut done: Vec<(Candidate, Option<(f64, f64)>)> = Vec::new();
     let mut refined = false;
+    let mut vision_tried = !vision;
     let mut confirmed = false;
     while let Some((c, again)) = (!todo.is_empty()).then(|| todo.remove(0)) {
         if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
@@ -486,7 +527,15 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         }
         // Everything measured once: the two best, once more (one start can be a quarter faster
         // or slower than the next), each judged by its average.
-        if todo.is_empty() && refined && !confirmed {
+        // The engine's settings measured: where the pictures run, tried on the best.
+        if todo.is_empty() && refined && !vision_tried {
+            vision_tried = true;
+            if let Some(i) = best_candidate(&done) {
+                todo = vision_tries(&done[i].0, &hardware).into_iter().map(|c| (c, false)).collect();
+                update(|s| s.total = s.done + todo.len() as u32 + 2);
+            }
+        }
+        if todo.is_empty() && refined && vision_tried && !confirmed {
             confirmed = true;
             let ranked = ranked_candidates(&done);
             todo = ranked.into_iter().take(2).map(|i| (done[i].0.clone(), true)).collect();
@@ -505,6 +554,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             s.best_placement = c.placement.clone();
             s.best_cache = c.cache.clone();
             s.best_tuned = c.tuned.clone();
+            s.best_vision = c.vision.clone();
             s.best_label = Some(c.label.clone());
         }
     });
@@ -766,7 +816,7 @@ fn is_applied(o: &OptimizeInfo, prefs: &po_local::prefs::LocalPrefs) -> bool {
     }
     let p = prefs.model(&o.model);
     let tuned = (!o.best_tuned.is_empty()).then(|| o.best_tuned.clone());
-    let same_cards = o.strata || (p.placement == o.best_placement.as_deref().and_then(Placement::parse) && p.cache == o.best_cache);
+    let same_cards = o.strata || (p.placement == o.best_placement.as_deref().and_then(Placement::parse) && p.cache == o.best_cache && (o.best_vision.is_none() || p.vision == o.best_vision));
     p.tuned == tuned && p.context == Some(o.context) && same_cards
 }
 
@@ -822,6 +872,10 @@ fn apply_run(s: &OptimizeInfo) -> Result<String, String> {
     if !s.strata {
         profile.placement = s.best_placement.as_deref().and_then(Placement::parse);
         profile.cache = s.best_cache.clone();
+        // Measured with pictures: where they run is kept (measured without: left as it was).
+        if s.best_vision.is_some() {
+            profile.vision = s.best_vision.clone();
+        }
     }
     profile.context = Some(s.context);
     profile.tuned = (!s.best_tuned.is_empty()).then(|| s.best_tuned.clone());
@@ -880,8 +934,9 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
     };
     let context = words.iter().skip(1).find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024)).unwrap_or(32_768);
     let full = words.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
+    let vision = words.iter().any(|w| matches!(*w, "vision" | "images"));
     println!("{}", t!("optimize.starting", model = model.clone()));
-    let ask = Ask { model, context, full };
+    let ask = Ask { model, context, full, vision };
     let printer = tokio::spawn(async {
         let mut seen = 0usize;
         loop {

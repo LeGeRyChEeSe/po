@@ -103,6 +103,7 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
 private fun Setup(state: AppState, screen: Screen.Optimize, error: String?) {
     var context by remember { mutableStateOf(65536u) }
     var full by remember { mutableStateOf(false) }
+    var vision by remember { mutableStateOf(false) }
     val po = LocalPo.current
     CutCard(MaterialTheme.colorScheme.primary) {
         Text(stringResource(R.string.op_what), fontSize = 14.sp)
@@ -116,9 +117,17 @@ private fun Setup(state: AppState, screen: Screen.Optimize, error: String?) {
             ),
         )
         Text(stringResource(if (full) R.string.op_full_hint else R.string.op_quick_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Pictures kept: every setting measured with them loaded, then where they run is tried.
+        Overline(stringResource(R.string.op_vision), modifier = Modifier.padding(top = 6.dp))
+        Segments(
+            listOf(
+                Triple(stringResource(R.string.op_vision_off), !vision) { vision = false },
+                Triple(stringResource(R.string.op_vision_on), vision) { vision = true },
+            ),
+        )
         Text(stringResource(R.string.op_long_warning), fontSize = 12.sp, color = po.warn, modifier = Modifier.padding(top = 4.dp))
         if (error != null) Text(error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
-        ActionPill(stringResource(R.string.op_start), on = true) { state.optimizeStart(screen.pc, screen.model, context, full) }
+        ActionPill(stringResource(R.string.op_start), on = true) { state.optimizeStart(screen.pc, screen.model, context, full, vision) }
     }
 }
 

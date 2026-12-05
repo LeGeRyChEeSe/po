@@ -867,4 +867,7 @@
     <string name="op_card_not_applied">Measured on %1$s, not used yet (Optimize page)</string>
     <string name="op_card_title_other">Optimized on other hardware</string>
     <string name="mt_vision">Reading pictures (on: on the cards, cpu: processor, number: on that card alone)</string>
+    <string name="op_vision">Reading pictures</string>
+    <string name="op_vision_off">Without</string>
+    <string name="op_vision_on">Keep it (try where to put it)</string>
 </resources>

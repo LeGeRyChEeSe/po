@@ -1030,8 +1030,8 @@ impl PoCore {
 
     /// Starts an optimization of a model's settings on the PC (`context` to keep, `full`: every
     /// kind of setting).
-    pub fn optimize_start(&self, pc: String, model: String, context: u32, full: bool) -> Result<String, CoreError> {
-        self.done(&pc, Request::Optimize { model, context, full }, 20)
+    pub fn optimize_start(&self, pc: String, model: String, context: u32, full: bool, vision: bool) -> Result<String, CoreError> {
+        self.done(&pc, Request::Optimize { model, context, full, vision }, 20)
     }
 
     /// Where the optimization stands (none run yet: none).

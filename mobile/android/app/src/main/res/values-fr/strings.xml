@@ -868,4 +868,7 @@
     <string name="op_card_not_applied">Mesuré le %1$s, pas encore utilisé (page Optimiser)</string>
     <string name="op_card_title_other">Optimisé sur un autre matériel</string>
     <string name="mt_vision">Lecture d'images (on : sur les cartes, cpu : processeur, n° : sur cette carte seule)</string>
+    <string name="op_vision">Lecture d'images</string>
+    <string name="op_vision_off">Sans</string>
+    <string name="op_vision_on">À garder (tester où la placer)</string>
 </resources>

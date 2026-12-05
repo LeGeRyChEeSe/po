@@ -371,8 +371,8 @@ fr = "/optimize apply garde le meilleur pour ce modèle."
 en = "/optimize apply keeps the best for this model."
 
 [optimize.usage]
-fr = "po optimize <modèle> [contexte, ex. 64k] [complet] · po optimize list · po optimize show <modèle> · po optimize apply <modèle>"
-en = "po optimize <model> [context, e.g. 64k] [full] · po optimize list · po optimize show <model> · po optimize apply <model>"
+fr = "po optimize <modèle> [contexte, ex. 64k] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle>"
+en = "po optimize <model> [context, e.g. 64k] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model>"
 
 [installs.strata.started]
 fr = "Installation de Strata (version recommandée par Po) en arrière-plan : /engines strata montre où elle en est."
@@ -449,3 +449,11 @@ en = "This folder is your Strata's ({dir}): Po's Strata would write among your f
 [installs.strata.add_busy]
 fr = "Un modèle est servi par le Strata de Po : déchargez-le d'abord (po unload), la préparation le chargerait par-dessus."
 en = "A model is served by Po's Strata: unload it first (po unload), the preparation would load over it."
+
+[optimize.v.cpu]
+fr = "{label} · vision sur le processeur"
+en = "{label} · vision on the processor"
+
+[optimize.v.card]
+fr = "{label} · vision sur la {card} seule"
+en = "{label} · vision on the {card} alone"
