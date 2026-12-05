@@ -506,16 +506,25 @@ pub const PO_STRATA_PORT: u16 = 18090;
 /// stamps (2026-12-04). So it is given the model through Po's folder ([`strata_model_link`]).
 /// Returns once it serves (the first start fetches the engine for the card, the pack and the draft
 /// layer, signed). Blocking.
-pub fn launch_strata(program: &Path, model_dir: &Path, size: &str, context_k: u32, port: u16) -> Result<String, String> {
+///
+/// `extra`: Strata's own flags an optimization kept (`--split-engine off --kv q4_0`); they replace
+/// Po's defaults of the same name.
+pub fn launch_strata(program: &Path, model_dir: &Path, size: &str, context_k: u32, port: u16, extra: &[String]) -> Result<String, String> {
     let data = strata_data_dir();
     let linked = strata_model_link(model_dir)?;
     let context = format!("{context_k}k");
     let port = port.to_string();
     let (model_dir, data) = (linked.display().to_string(), data.display().to_string());
-    run_strata(program, &[
-        "launch", "--model-path", &model_dir, "--model", size, "--data-dir", &data, "--context", &context, "--vision", "off",
-        "--tune", "skip", "--access", "local", "--port", &port, "--no-tui", "--yes",
-    ])
+    let mut args: Vec<&str> = vec!["launch", "--model-path", &model_dir, "--model", size, "--data-dir", &data, "--context", &context];
+    // Po's defaults, unless a kept flag says otherwise.
+    for (flag, value) in [("--vision", "off"), ("--tune", "skip")] {
+        if !extra.iter().any(|e| e == flag) {
+            args.extend([flag, value]);
+        }
+    }
+    args.extend(extra.iter().map(String::as_str));
+    args.extend(["--access", "local", "--port", &port, "--no-tui", "--yes"]);
+    run_strata(program, &args)
 }
 
 /// The user's model folder seen from Po's Strata data (`<po data>/models/<tag>`): a junction on

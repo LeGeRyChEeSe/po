@@ -1201,7 +1201,8 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
     let result = tokio::task::spawn_blocking({
         let program = program.clone();
         let size = size.clone();
-        move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port)
+        let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
+        move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &extra)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));

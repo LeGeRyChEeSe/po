@@ -858,4 +858,5 @@
     <string name="op_applied">Réglage gardé pour ce modèle.</string>
     <string name="op_again">Recommencer</string>
     <string name="op_speeds">écrit %1$d t/s · lit %2$d t/s</string>
+    <string name="op_open_hint_strata">Avec le Strata installé par Po : Po essaie les cartes, la mémoire de conversation et le brouillon, mesure chacun et garde le meilleur. Cela peut être long.</string>
 </resources>

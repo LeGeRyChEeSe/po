@@ -159,10 +159,170 @@ async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &p
     result.map_err(|e| if fell { t!("optimize.fell").to_owned() } else { e })
 }
 
+/// A Strata model of this PC by the name a screen gives (its config's model name).
+fn strata_model(wanted: &str, prefs: &po_local::prefs::LocalPrefs) -> Option<po_local::strata::RunConfig> {
+    let detection = po_local::strata::detect(&crate::engines_ui::strata_choice(prefs), &po_local::strata::Places::system());
+    detection.install?.configs.into_iter().find(|c| c.model_name.to_lowercase() == wanted)
+}
+
+/// Strata's own settings worth trying, the likely ones first. Strata places the model itself (its
+/// experts in RAM, the rest on the cards): what changes is which cards, the engine that splits
+/// every layer across them, the cache, the drafter.
+fn strata_tries(hardware: &po_local::Hardware, full: bool) -> Vec<(String, Vec<String>)> {
+    let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let mut out = vec![
+        (t!("optimize.s.default").to_owned(), Vec::new()),
+        (t!("optimize.s.no_split").to_owned(), words(&["--split-engine", "off"])),
+        (t!("optimize.s.kv_q4").to_owned(), words(&["--kv", "q4_0"])),
+        (t!("optimize.s.mtp").to_owned(), words(&["--drafting", "mtp"])),
+    ];
+    let mut cards: Vec<&po_local::Gpu> = hardware.gpus.iter().filter(|g| g.index.is_some()).collect();
+    cards.sort_by_key(|g| std::cmp::Reverse(g.vram_total_mib));
+    if cards.len() >= 2
+        && let Some(card) = cards.first()
+    {
+        let name = card.name.replace("NVIDIA ", "").replace("GeForce ", "");
+        out.push((t!("optimize.s.one_card", card = name).to_owned(), vec!["--gpu".into(), card.index.unwrap_or(0).to_string()]));
+    }
+    if full {
+        out.push((t!("optimize.s.no_draft").to_owned(), words(&["--drafting", "off"])));
+        out.push((t!("optimize.s.kv_k8v4").to_owned(), words(&["--kv", "k8v4"])));
+    }
+    out
+}
+
+/// The memory free now, in MiB.
+fn ram_free() -> u64 {
+    po_local::Hardware::detect().ram_free_mib
+}
+
+/// After a stop, the memory comes back slowly (tens of GB for a Strata model): the next try waits
+/// for it, or two models would be in memory at once. Two minutes at most.
+async fn wait_for_ram(baseline: u64) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while ram_free() + 4096 < baseline && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// The optimization of a Strata model, with the Strata Po installed (never the user's own, which
+/// may be serving): each try a start of the model on Po's port, a short measure, a stop.
+async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_local::Hardware) -> Result<(), String> {
+    let program = po_local::install::active_strata().ok_or_else(|| t!("optimize.strata_needs_po").to_owned())?;
+    let model_dir = config.model_files.first().and_then(|f| f.parent()).map(std::path::Path::to_path_buf).ok_or_else(|| t!("engines.strata.missing").to_owned())?;
+    let size = config.quant.clone().unwrap_or_else(|| config.model_name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
+    let context_k = (ask.context / 1024).max(8);
+    let port = po_local::install::PO_STRATA_PORT;
+    let at_start = cards_used();
+    let ram_at_start = ram_free();
+    let tries = strata_tries(&hardware, ask.full);
+    let started = Instant::now();
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32, context: ask.context, ..Default::default() });
+    let mut measured: Vec<(String, Vec<String>, (f64, f64))> = Vec::new();
+    for (label, flags) in tries {
+        if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        if cards_taken(&at_start) {
+            update(|s| s.error = Some(t!("optimize.cards_taken").to_owned()));
+            CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+            break;
+        }
+        update(|s| {
+            s.current = Some(label.clone());
+            s.elapsed_secs = started.elapsed().as_secs();
+        });
+        let launched = tokio::task::spawn_blocking({
+            let (program, model_dir, size, flags) = (program.clone(), model_dir.clone(), size.clone(), flags.clone());
+            move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &flags)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        let outcome = match launched {
+            Ok(_) => {
+                let m = crate::bench::quick_measure(port).await;
+                let fell = m.is_err() && po_local::supervisor::port_is_free(port);
+                m.map_err(|e| if fell { t!("optimize.fell").to_owned() } else { e })
+            }
+            Err(why) => Err(why.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect()),
+        };
+        let _ = tokio::task::spawn_blocking({
+            let program = program.clone();
+            move || po_local::install::stop_strata(&program, port)
+        })
+        .await;
+        update(|s| s.current = Some(t!("optimize.freeing").to_owned()));
+        wait_for_ram(ram_at_start).await;
+        let settings = if flags.is_empty() { t!("optimize.s.default_detail").to_owned() } else { flags.join(" ") };
+        if let Ok(m) = &outcome {
+            measured.push((label.clone(), flags.clone(), *m));
+        }
+        let best = measured.iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).map(|b| b.0.clone());
+        update(|s| {
+            let (write, read, error) = match &outcome {
+                Ok((w, r)) => (Some(*w), Some(*r), None),
+                Err(e) => (None, None, Some(e.clone())),
+            };
+            s.steps.push(OptimizeStep { label: label.clone(), settings, write_tps: write, read_tps: read, error, best: false });
+            for step in s.steps.iter_mut() {
+                step.best = Some(&step.label) == best.as_ref();
+            }
+            s.done = s.steps.len() as u32;
+            s.current = None;
+            let per = started.elapsed().as_secs() / u64::from(s.done.max(1));
+            s.elapsed_secs = started.elapsed().as_secs();
+            s.eta_secs = per * u64::from(s.total.saturating_sub(s.done));
+        });
+    }
+    let best = measured.into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2)));
+    let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
+    update(|s| {
+        s.running = false;
+        s.current = None;
+        s.cancelled = cancelled;
+        s.elapsed_secs = started.elapsed().as_secs();
+        s.eta_secs = 0;
+        if let Some((label, flags, _)) = &best {
+            s.best_label = Some(label.clone());
+            s.best_tuned = flags.join(" ");
+            s.best_placement = None;
+            s.best_cache = None;
+        }
+    });
+    if let Some((label, flags, (w, r))) = best {
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let _ = crate::bench::add(po_wire::BenchInfo {
+            id: format!("{}|optimise|{now}", ask.model),
+            model: ask.model.clone(),
+            label: t!("optimize.bench_label", label = label).to_owned(),
+            engine: "Strata".into(),
+            settings: flags.join(" "),
+            machine: crate::machine_signature(),
+            date: now,
+            write_tps: Some(w),
+            read_tps: Some(r),
+            source: "po".into(),
+            ..Default::default()
+        });
+    }
+    Ok(())
+}
+
 /// Runs an optimization (in the background of the service, or in the terminal).
 pub async fn run(ask: Ask) -> Result<(), String> {
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
     let prefs = po_local::prefs::LocalPrefs::load();
+    // A Strata model (by its exact name): Strata's own settings, with the Strata Po installed.
+    if let Some(config) = strata_model(&ask.model.to_lowercase(), &prefs) {
+        if !crate::running::loaded_with(&[]).await.is_empty() {
+            return Err(t!("optimize.unload_first").to_owned());
+        }
+        if prefs.game_mode || cards_used().iter().any(|used| *used > 2048) {
+            return Err(t!("optimize.cards_busy").to_owned());
+        }
+        return run_strata(ask, config, po_local::Hardware::detect()).await;
+    }
     let located = po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs))
         .located
         .ok_or_else(|| t!("optimize.no_llama").to_owned())?;
@@ -189,7 +349,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo {
         model: ask.model.clone(),
         running: true,
-        total: todo.len() as u32 + if ask.full { 4 } else { 2 },
+        total: todo.len() as u32 + if ask.full { 5 } else { 3 },
         context: ask.context,
         ..Default::default()
     });

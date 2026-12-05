@@ -254,6 +254,46 @@ en = "Use this setting for this model? [y/N]"
 fr = "Rien n'a été changé : les réglages du modèle restent les mêmes."
 en = "Nothing was changed: the model's settings stay the same."
 
+[optimize.s.default]
+fr = "réglages de Strata"
+en = "Strata's settings"
+
+[optimize.s.default_detail]
+fr = "ce que Strata choisit pour ce PC"
+en = "what Strata chooses for this PC"
+
+[optimize.s.no_split]
+fr = "sans le moteur qui partage chaque couche entre les cartes"
+en = "without the engine that splits every layer across the cards"
+
+[optimize.s.kv_q4]
+fr = "mémoire de conversation q4_0 (moitié moins)"
+en = "conversation memory q4_0 (half as much)"
+
+[optimize.s.kv_k8v4]
+fr = "mémoire de conversation k8v4"
+en = "conversation memory k8v4"
+
+[optimize.s.mtp]
+fr = "brouillon MTP (au lieu de DFlash2)"
+en = "MTP drafter (instead of DFlash2)"
+
+[optimize.s.no_draft]
+fr = "sans brouillon"
+en = "no drafter"
+
+[optimize.s.one_card]
+fr = "la {card} seule"
+en = "the {card} alone"
+
+[optimize.strata_needs_po]
+fr = "Optimiser un modèle Strata demande le Strata installé par Po (jamais le vôtre, qui sert peut-être) : po engines strata install."
+en = "Optimizing a Strata model needs the Strata Po installed (never yours, which may be serving): po engines strata install."
+
+[optimize.freeing]
+fr = "mémoire en cours de libération avant l'essai suivant"
+en = "memory being freed before the next try"
+
 [optimize.too_big]
 fr = "ne tient pas en mémoire"
 en = "does not fit in memory"

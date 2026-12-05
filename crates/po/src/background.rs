@@ -495,7 +495,8 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
                 let port = po_local::install::PO_STRATA_PORT;
                 println!("{}", po_i18n::t!("engines.strata.po_starting", model = name, port = port));
-                tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port))
+                let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
+                tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &extra))
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|why| po_i18n::t!("engines.strata.po_failed", why = why).to_owned())?;

@@ -87,13 +87,11 @@ internal fun ModelSettingsSheet(state: AppState, pc: String, model: String, labe
                     valid = { it.toIntOrNull() != null }, shown = k, ownLabel = po) { set("max_output", it) }
             }
             // Po looks for the best settings for this PC itself: placements, then engine settings.
-            if (!strata) {
-                ActionPill(stringResource(R.string.op_open)) {
-                    onClose()
-                    state.go(dev.po.remote.Screen.Optimize(pc, model, label))
-                }
-                Text(stringResource(R.string.op_open_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ActionPill(stringResource(R.string.op_open)) {
+                onClose()
+                state.go(dev.po.remote.Screen.Optimize(pc, model, label))
             }
+            Text(stringResource(if (strata) R.string.op_open_hint_strata else R.string.op_open_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             // Everything back to Po's own choice, from the PC's hardware.
             val any = v.values.any { it != null }
             ActionPill(stringResource(R.string.mt_recommended), on = !any) { if (any) clearing = true }
