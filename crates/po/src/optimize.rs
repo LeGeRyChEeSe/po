@@ -75,7 +75,8 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
             plan.n_cpu_moe = 0;
             // What it forces over the plan of these cards is kept with it: applied, the next start
             // is the one measured (the plan alone would put some experts back on the processor).
-            let forced = format!("-ngl {} --n-cpu-moe 0", info.block_count);
+            // A dense model has no experts to keep off the processor: only its layers.
+            let forced = if info.expert_count > 0 { format!("-ngl {} --n-cpu-moe 0", info.block_count) } else { format!("-ngl {}", info.block_count) };
             out.push(Candidate { label: t!("optimize.c.all_cards").to_owned(), plan: plan.clone(), flags: Vec::new(), placement: Some(all.clone()), cache: None, tuned: forced });
             if info.expert_count > 0 {
                 for k in [1u32, 2, 4] {
@@ -252,7 +253,7 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     // than the next with the same settings (2026-12-05: 54 then 73 t/s), and close settings
     // are told apart by their average only.
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32 + 2, context: ask.context, ..Default::default() });
+        Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32 + 2, context: ask.context, strata: true, ..Default::default() });
     let mut measured: Vec<Measured> = Vec::new();
     // Settings that failed one of their starts: out, whatever their other measure.
     let mut failed: Vec<String> = Vec::new();
@@ -583,10 +584,14 @@ pub fn apply() -> Result<String, String> {
     let label = s.best_label.clone().ok_or_else(|| t!("optimize.nothing").to_owned())?;
     let mut prefs = po_local::prefs::LocalPrefs::load();
     let profile = prefs.model_mut(&s.model);
-    profile.placement = s.best_placement.as_deref().and_then(Placement::parse);
-    // The winner was measured with exactly this cache (none: the plan's own): an older one, kept
-    // by hand or by an earlier optimization, would change what was measured.
-    profile.cache = s.best_cache.clone();
+    // A llama.cpp winner was measured with exactly these cards and this cache (none: the plan's
+    // own): older ones, kept by hand or by an earlier optimization, would change what was measured.
+    // A Strata winner holds all it changed in its flags: the user's cache and cards for their own
+    // Strata stay.
+    if !s.strata {
+        profile.placement = s.best_placement.as_deref().and_then(Placement::parse);
+        profile.cache = s.best_cache.clone();
+    }
     profile.context = Some(s.context);
     profile.tuned = (!s.best_tuned.is_empty()).then(|| s.best_tuned.clone());
     prefs.save().map_err(|e| e.to_string())?;

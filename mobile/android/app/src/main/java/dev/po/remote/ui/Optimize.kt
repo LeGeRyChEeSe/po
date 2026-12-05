@@ -53,7 +53,7 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
     val pc = screen.pc
     val o = state.optimizeFor(pc)
     // The run shown is this model's (another model's finished run is not this page's).
-    val mine = o?.takeIf { it.model.equals(screen.model, ignoreCase = true) || it.running }
+    val mine = o?.takeIf { state.optimizeIsFor(pc, screen.model) }
     LaunchedEffect(pc) { state.loadOptimize(pc) }
     LaunchedEffect(mine?.running == true, pc) {
         while (state.optimizeFor(pc)?.running == true) {

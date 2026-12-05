@@ -984,10 +984,21 @@ class AppState(private val app: PoApp) : Listener {
     /** Forgets the run shown for this PC (a new one is set up). */
     fun optimizeForget(pc: String) {
         if (optimizePc == pc) optimize = null
+        optimizeAsked.remove(pc)
+    }
+
+    /** The model this phone started an optimization of, per PC: the PC names its run by the
+     *  model's own name, which may differ from the one asked (a session's name for it). */
+    private val optimizeAsked = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+    /** Whether the run read from this PC is the one of [model] (as the page was opened for it). */
+    fun optimizeIsFor(pc: String, model: String): Boolean {
+        val run = optimizeFor(pc) ?: return false
+        return run.running || run.model.equals(model, ignoreCase = true) || optimizeAsked[pc].equals(model, ignoreCase = true)
     }
 
     fun optimizeStart(pc: String, model: String, context: UInt, full: Boolean) {
-        work(null, { app.core.optimizeStart(pc, model, context, full) }) { loadOptimize(pc) }
+        work(null, { app.core.optimizeStart(pc, model, context, full) }) { optimizeAsked[pc] = model; loadOptimize(pc) }
     }
 
     fun optimizeApply(pc: String) {

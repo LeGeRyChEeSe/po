@@ -322,6 +322,8 @@ pub struct OptimizeInfo {
     pub best_tuned: String,
     /// The best setting is now the model's own.
     pub applied: bool,
+    /// Measured with the Strata Po installed (its flags), not llama.cpp (cards, cache, flags).
+    pub strata: bool,
     pub error: Option<String>,
 }
 

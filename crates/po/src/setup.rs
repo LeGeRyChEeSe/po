@@ -561,7 +561,7 @@ async fn place(agent: &mut Agent, local: &mut LocalManager, spec: &str, name: &s
     }
     let mut prefs = LocalPrefs::load();
     let before = prefs.model(model.name()).placement.unwrap_or_default();
-    prefs.model_mut(model.name()).placement = (!placement.is_auto()).then(|| placement.clone());
+    prefs.model_mut(model.name()).set_placement((!placement.is_auto()).then(|| placement.clone()));
     if let Err(err) = prefs.save() {
         reply.warn(t!("cmd.local.pref_failed", err = err));
         return;

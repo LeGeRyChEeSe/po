@@ -113,9 +113,13 @@ async fn start_login() -> Result<(), String> {
     login_state(|login| {
         *login = Some(Login { id, url, code, deadline: Instant::now() + Duration::from_secs(expires), outcome: None, welcome_seen: None, dismissed: false });
     });
-    // The service waits for the connection and starts the link with it.
-    if service::running().is_none() {
-        service::start()?;
+    // The service waits for the connection and starts the link with it. Its failure to start does
+    // not cancel the connection under way (this process receives the token): it is said, and the
+    // code stays shown.
+    if service::running().is_none()
+        && let Err(e) = service::start()
+    {
+        tracing::warn!("service not started for the GitHub connection: {e}");
     }
     Ok(())
 }
@@ -483,7 +487,10 @@ async fn revoke(which: &str, reply: &mut Reply) {
 /// The menus of `/rc`.
 pub async fn menu(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
     let connected = service::token();
+    // A connection waiting for its code (a switch of account): its screen, whoever is connected.
+    let waiting = pending_login().is_some_and(|(_, _, _, failure)| failure.is_none());
     match arg {
+        None if waiting => Some(login_screen(cmd).await),
         None => match connected {
             None => Some(login_screen(cmd).await),
             Some(token) => Some(match just_connected() {

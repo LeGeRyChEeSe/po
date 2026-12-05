@@ -125,7 +125,38 @@ pub const TUNED_FLAGS: &[&str] = &[
     "--split-engine", "--kv", "--drafting", "--gpu", "--mtp", "--parallel",
 ];
 
+/// The flags of a kept optimization that say how many layers (and experts) go on the cards: true
+/// only on the cards they were measured with.
+pub const LAYER_FLAGS: &[&str] = &["-ngl", "--n-gpu-layers", "--gpu-layers", "--n-cpu-moe", "-ncmoe"];
+
+/// `tuned` without its layer flags (and their values); none left: none.
+pub fn tuned_without_layers(tuned: &str) -> Option<String> {
+    let words: Vec<&str> = tuned.split_whitespace().collect();
+    let mut kept = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let has_value = words.get(i + 1).is_some_and(|w| !w.starts_with('-'));
+        if !LAYER_FLAGS.contains(&words[i]) {
+            kept.push(words[i]);
+            if has_value {
+                kept.push(words[i + 1]);
+            }
+        }
+        i += if has_value { 2 } else { 1 };
+    }
+    (!kept.is_empty()).then(|| kept.join(" "))
+}
+
 impl ModelProfile {
+    /// Places the model on other cards: the layer counts an optimization measured on the former
+    /// ones no longer hold (all of a model on two cards does not fit one).
+    pub fn set_placement(&mut self, placement: Option<crate::placement::Placement>) {
+        if placement != self.placement {
+            self.tuned = self.tuned.as_deref().and_then(tuned_without_layers);
+        }
+        self.placement = placement;
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -230,8 +261,8 @@ impl ModelProfile {
                 }
             }
             "cartes" | "carte" | "gpus" | "gpu" | "cards" | "placement" => match crate::placement::Placement::parse(value) {
-                Some(p) if p.is_auto() => self.placement = None,
-                Some(p) => self.placement = Some(p),
+                Some(p) if p.is_auto() => self.set_placement(None),
+                Some(p) => self.set_placement(Some(p)),
                 None => return false,
             },
             "preset" | "prereglage" | "préréglage" | "reglages" | "réglages" | "optimisations" => match value.to_lowercase().as_str() {
@@ -728,6 +759,19 @@ mod tests {
         }
         assert_eq!(p.tuned.as_deref(), Some("--split-engine off --kv q4_0"), "a refused value changes nothing");
         assert!(p.set("tuned", "default") && p.tuned.is_none());
+    }
+
+    #[test]
+    fn layer_counts_kept_by_an_optimization_go_with_the_cards_they_were_measured_on() {
+        assert_eq!(tuned_without_layers("-ngl 41 --n-cpu-moe 0 -ub 1024").as_deref(), Some("-ub 1024"));
+        assert_eq!(tuned_without_layers("-ngl 41 --n-cpu-moe 2"), None);
+        let mut p = ModelProfile::default();
+        assert!(p.set("cartes", "0,1"));
+        assert!(p.set("tuned", "-ngl 41 --n-cpu-moe 0 -ub 1024"));
+        assert!(p.set("cartes", "0,1"), "the same cards: nothing lost");
+        assert_eq!(p.tuned.as_deref(), Some("-ngl 41 --n-cpu-moe 0 -ub 1024"));
+        assert!(p.set("cartes", "0"));
+        assert_eq!(p.tuned.as_deref(), Some("-ub 1024"), "one card: the counts for two dropped, the rest kept");
     }
 
     #[test]
