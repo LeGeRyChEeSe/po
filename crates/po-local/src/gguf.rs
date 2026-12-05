@@ -243,7 +243,7 @@ pub fn read_header_from(
     };
     let text = |key: &str| kv.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
     let quantized_by = text("general.quantized_by");
-    let size_label = text("general.size_label");
+    let size_label = sane_size_label(text("general.size_label"), &name);
     Ok(GgufInfo {
         quantized_by,
         size_label,
@@ -399,8 +399,36 @@ fn skip_array(
     Ok(())
 }
 
+/// The size label, unless it is a converter's `experts x size` of a big mixture (Qwen4 35B A3B's
+/// says "256x23B"): then the size its name gives ("35B-A3B"), or none. Mixtral's "8x7B" is kept.
+fn sane_size_label(label: Option<String>, name: &str) -> Option<String> {
+    let label = label?;
+    let experts = label.split_once(['x', 'X']).and_then(|(n, _)| n.parse::<u32>().ok());
+    if experts.is_none_or(|n| n <= 16) {
+        return Some(label);
+    }
+    // "Qwen4-35B-A3B": the whole and the active size, from the name.
+    let parts: Vec<&str> = name.split(['-', '_', ' ', '.']).collect();
+    let is_size = |p: &str| p.len() > 1 && p.ends_with(['B', 'b']) && p[..p.len() - 1].chars().all(|c| c.is_ascii_digit());
+    let total = parts.iter().position(|p| is_size(p))?;
+    match parts.get(total + 1) {
+        Some(active) if active.len() > 2 && active.starts_with(['A', 'a']) && is_size(&active[1..]) => Some(format!("{}-{}", parts[total], active)),
+        _ => Some(parts[total].to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_big_mixture_s_size_is_the_one_its_name_gives() {
+        use super::sane_size_label as l;
+        assert_eq!(l(Some("256x23B".into()), "Qwen4-35B-A3B"), Some("35B-A3B".into()));
+        assert_eq!(l(Some("128x10B".into()), "Some Model 120B"), Some("120B".into()));
+        assert_eq!(l(Some("256x23B".into()), "qwen4"), None);
+        assert_eq!(l(Some("8x7B".into()), "Mixtral"), Some("8x7B".into()));
+        assert_eq!(l(Some("9B".into()), "Qwen3.5-9B"), Some("9B".into()));
+    }
+
     use super::*;
     use std::io::Write;
 

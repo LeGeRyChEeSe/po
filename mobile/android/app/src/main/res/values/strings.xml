@@ -779,6 +779,7 @@
     <string name="md_stop_busy_title">It is writing</string>
     <string name="md_stop_busy_text">A session or Po Labs waits for its answer: stopping it now cuts it off. The conversation stays saved.</string>
     <string name="md_measured_writing">measured here: %1$d tok/s</string>
+    <string name="md_optimized_writing">optimized here: %1$d tok/s</string>
     <string name="md_measured_reading">reading %1$d tok/s</string>
     <string name="md_details">Details</string>
     <string name="md_measured_title">Measured on this PC</string>

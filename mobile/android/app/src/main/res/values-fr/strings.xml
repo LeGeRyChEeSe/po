@@ -780,6 +780,7 @@
     <string name="md_stop_busy_title">Il est en train d\'écrire</string>
     <string name="md_stop_busy_text">Une session ou Po Labs attend sa réponse : l\'arrêter maintenant la coupe. La conversation reste enregistrée.</string>
     <string name="md_measured_writing">mesuré ici : %1$d tok/s</string>
+    <string name="md_optimized_writing">optimisé ici : %1$d tok/s</string>
     <string name="md_measured_reading">lecture %1$d tok/s</string>
     <string name="md_details">Détails</string>
     <string name="md_measured_title">Mesuré sur ce PC</string>

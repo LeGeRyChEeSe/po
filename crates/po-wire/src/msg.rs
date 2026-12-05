@@ -1047,6 +1047,9 @@ pub struct ModelChoice {
     pub measured_first_ms: Option<u32>,
     pub measured_answers: u32,
     pub measured_longest: u32,
+    /// The best writing speed an optimization kept for it measured on this PC (none: not
+    /// optimized here): said when it never answered here yet, rather than an estimate.
+    pub optimized_writing: Option<u32>,
     pub file: Option<String>,
     pub loaded: bool,
     /// The user's default model (the one the cockpit starts).

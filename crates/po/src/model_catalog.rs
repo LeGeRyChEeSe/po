@@ -37,8 +37,10 @@ pub async fn choices() -> Vec<ModelChoice> {
             ..choice
         })
         .collect();
-    // What Po measured of each on this PC.
+    // What Po measured of each on this PC: its answers, and the optimization kept for it.
+    let (kept, machine) = (crate::optimize::saved_all(), crate::machine_signature());
     for m in out.iter_mut() {
+        m.optimized_writing = crate::optimize::kept_speed(&kept, &m.id, &machine).map(|v| v.round() as u32);
         if let Some(seen) = po_agent::experience::of(&m.id) {
             let median = |v: &[f64]| po_agent::experience::Measured::median(v);
             m.measured_writing = median(&seen.writing).map(|v| v.round() as u32);

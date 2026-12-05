@@ -145,6 +145,9 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null
                 ).joinToString(" · "),
                 fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold,
             )
+        } else if (m.optimizedWriting != null) {
+            // Never used in a conversation yet, but its optimization measured it here.
+            Text(stringResource(R.string.md_optimized_writing, m.optimizedWriting!!.toInt()), fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
         } else when (m.fit) {
             "vram" -> Text(stringResource(R.string.md_fit_vram), fontSize = 12.sp, color = LocalPo.current.ok)
             "vram_split" -> Text(stringResource(R.string.md_fit_split), fontSize = 12.sp, color = LocalPo.current.ok)

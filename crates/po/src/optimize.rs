@@ -786,6 +786,12 @@ fn kept_with(list: &mut Vec<OptimizeInfo>, run: &OptimizeInfo) {
 }
 
 /// Of the runs kept, the one for `model` (its own name or the one asked) on `machine` first.
+/// The best writing speed kept for `model` by an optimization run on this machine (none else):
+/// read from the file alone, no engine asked.
+pub fn kept_speed(all: &[OptimizeInfo], model: &str, machine: &str) -> Option<f64> {
+    find_saved(all, model, machine).filter(|o| o.machine == machine).and_then(|o| o.best_write_tps)
+}
+
 fn find_saved<'a>(all: &'a [OptimizeInfo], model: &str, machine: &str) -> Option<&'a OptimizeInfo> {
     let wanted = model.to_lowercase();
     let mine = |o: &&OptimizeInfo| o.model.to_lowercase() == wanted || o.asked.to_lowercase() == wanted;
