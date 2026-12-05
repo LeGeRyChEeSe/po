@@ -865,4 +865,5 @@
     <string name="op_card_title">Optimized on this PC</string>
     <string name="op_card_applied">Setting used since %1$s</string>
     <string name="op_card_not_applied">Measured on %1$s, not used yet (Optimize page)</string>
+    <string name="op_card_title_other">Optimized on other hardware</string>
 </resources>

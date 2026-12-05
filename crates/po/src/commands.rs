@@ -472,16 +472,26 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 None => reply.dim(po_i18n::t!("optimize.usage")),
             },
             // `/optimize apply`: the run just ended; `/optimize apply <model>`: the one kept for it.
-            Some("apply" | "appliquer") => match rest.first().map(|m| crate::optimize::apply_saved(m)).unwrap_or_else(crate::optimize::apply) {
-                Ok(text) => reply.accent(text),
-                Err(e) => reply.warn(e),
-            },
+            // Reading what was kept probes the cards and the engine: off the session's thread.
+            Some("apply" | "appliquer") => {
+                let model = rest.first().map(|m| (*m).to_owned());
+                let result = tokio::task::spawn_blocking(move || match model {
+                    Some(m) => crate::optimize::apply_saved(&m),
+                    None => crate::optimize::apply(),
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                match result {
+                    Ok(text) => reply.accent(text),
+                    Err(e) => reply.warn(e),
+                }
+            }
             Some("list" | "liste") => {
-                for line in crate::optimize::listing() {
+                for line in tokio::task::spawn_blocking(crate::optimize::listing).await.unwrap_or_default() {
                     reply.dim(line);
                 }
             }
-            Some("show" | "voir") => match rest.first().and_then(|m| crate::optimize::saved(m)) {
+            Some("show" | "voir") => match show_saved(rest.first().copied()).await {
                 Some(s) => {
                     for line in crate::optimize::describe(&s) {
                         reply.dim(line);
@@ -2372,6 +2382,12 @@ async fn local_command(
             Err(_) => reply.plain(t!("cmd.local.usage")),
         },
     }
+}
+
+/// The optimization kept for a model, read off the session's thread (it probes cards and engine).
+async fn show_saved(model: Option<&str>) -> Option<po_wire::OptimizeInfo> {
+    let model = model.map(str::to_owned);
+    tokio::task::spawn_blocking(move || model.and_then(|m| crate::optimize::saved(&m))).await.ok().flatten()
 }
 
 #[cfg(test)]

@@ -153,6 +153,8 @@ private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRe
             when {
                 o.running -> ActionPill(stringResource(R.string.op_cancel)) { state.optimizeCancel(pc) }
                 o.applied -> Text(stringResource(R.string.op_applied), fontSize = 13.sp, color = po.ok)
+                // Measured on other hardware: shown, to be redone here ("Start over"), never applied.
+                o.otherMachine -> {}
                 o.bestLabel != null -> {
                     ActionPill(stringResource(R.string.op_apply), on = true) {
                         if (o.saved) state.optimizeApplySaved(pc, o.model) { reload() } else { state.optimizeApply(pc); reload() }

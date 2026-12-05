@@ -339,6 +339,8 @@ pub struct OptimizeInfo {
     pub saved: bool,
     /// Measured on another machine or engine build than this one's now: to be redone.
     pub stale: bool,
+    /// Measured on another machine (other cards, memory): shown, never applied here.
+    pub other_machine: bool,
     pub error: Option<String>,
 }
 
@@ -961,6 +963,11 @@ pub enum Request {
         model: Option<String>,
     },
     Ping { t: u64 },
+    /// A request this PC does not know (sent by a newer phone): answered with an error, the
+    /// control stream kept - a frame that failed to decode used to close it with every request in
+    /// flight on it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What the PC is using now.

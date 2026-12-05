@@ -459,10 +459,10 @@ private fun ModelDetails(m: ModelChoiceRec, onOptimize: (() -> Unit)?, kept: (((
                 }
                 fit?.let { Text(stringResource(it), fontSize = 13.sp) }
                 optimized?.let { o ->
-                    Overline(stringResource(R.string.op_card_title))
+                    Overline(stringResource(if (o.otherMachine) R.string.op_card_title_other else R.string.op_card_title))
                     val speed = o.bestWriteTps?.let { " · ${it.toInt()} tok/s" } ?: ""
                     Text((o.bestLabel ?: "") + speed, fontSize = 13.sp, color = if (o.stale) LocalPo.current.warn else LocalPo.current.ok)
-                    Text(stringResource(if (o.applied) R.string.op_card_applied else R.string.op_card_not_applied, o.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!o.otherMachine) Text(stringResource(if (o.applied) R.string.op_card_applied else R.string.op_card_not_applied, o.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (o.stale) Text(stringResource(R.string.op_stale), fontSize = 12.sp, color = LocalPo.current.warn)
                 }
                 m.file?.let { Text(it, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -645,7 +645,7 @@ fn store_path() -> Option<std::path::PathBuf> {
 
 /// Every optimization kept on this PC, the latest first.
 pub fn saved_all() -> Vec<OptimizeInfo> {
-    let mut list: Vec<OptimizeInfo> = store_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut list = load_store().unwrap_or_default();
     list.sort_by(|a, b| b.date.cmp(&a.date));
     let prefs = po_local::prefs::LocalPrefs::load();
     for o in &mut list {
@@ -654,19 +654,66 @@ pub fn saved_all() -> Vec<OptimizeInfo> {
     list
 }
 
+/// The kept runs as written: none when there is no file yet; an error when it cannot be read or
+/// understood (then never written over: what it holds would be lost).
+fn load_store() -> Result<Vec<OptimizeInfo>, String> {
+    let path = store_path().ok_or("no config folder")?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Written whole or not at all (another process reading it meanwhile never sees half a file).
 fn save_all(list: &[OptimizeInfo]) -> Result<(), String> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = store_path().ok_or("no config folder")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(path, serde_json::to_string_pretty(list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string_pretty(list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
-/// Keeps a finished run: one per model, machine and engine (the latest replaces the former).
+/// Keeps a finished run: one per model, machine and engine (the latest replaces the former). A
+/// file that cannot be read is set aside first (`.bad-<date>`), never silently replaced.
 fn keep(run: &OptimizeInfo) {
-    let mut list = saved_all();
+    let mut list = match load_store() {
+        Ok(list) => list,
+        Err(why) => {
+            tracing::warn!("kept optimizations unreadable, set aside: {why}");
+            if let Some(path) = store_path() {
+                let _ = std::fs::rename(&path, path.with_extension(format!("json.bad-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"))));
+            }
+            Vec::new()
+        }
+    };
     kept_with(&mut list, run);
     let _ = save_all(&list);
+}
+
+/// The run in memory, unless a newer run of its model was kept since by another process (a
+/// terminal's `po optimize`): the newest is the one shown and applied. Ended runs say whether
+/// they are applied from the model's settings now.
+pub fn state_or_newer() -> Option<OptimizeInfo> {
+    let mut s = state()?;
+    if s.running {
+        return Some(s);
+    }
+    if let Some(kept) = saved(&s.model)
+        && kept.strata == s.strata
+        && kept.date > s.date
+    {
+        return Some(kept);
+    }
+    s.applied = is_applied(&s, &po_local::prefs::LocalPrefs::load());
+    Some(s)
 }
 
 fn kept_with(list: &mut Vec<OptimizeInfo>, run: &OptimizeInfo) {
@@ -695,7 +742,7 @@ fn engine_version(strata: bool) -> String {
     let prefs = po_local::prefs::LocalPrefs::load();
     po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs))
         .located
-        .and_then(|l| po_local::llama::version(&l.path, Duration::from_millis(1500)))
+        .and_then(|l| po_local::llama::version(&l.path, Duration::from_secs(5)))
         .unwrap_or_default()
 }
 
@@ -706,8 +753,11 @@ pub fn saved(model: &str) -> Option<OptimizeInfo> {
     let all = saved_all();
     // This machine's first; another machine's (a changed card) only to say it must be redone.
     let found = find_saved(&all, model, &machine)?.clone();
-    let stale = found.machine != machine || found.engine_version != engine_version(found.strata);
-    Some(OptimizeInfo { saved: true, stale, ..found })
+    // An engine build that could not be read (now or then) is not known to differ.
+    let now = engine_version(found.strata);
+    let engine_changed = !found.engine_version.is_empty() && !now.is_empty() && found.engine_version != now;
+    let other_machine = found.machine != machine;
+    Some(OptimizeInfo { saved: true, stale: other_machine || engine_changed, other_machine, ..found })
 }
 
 /// Whether the model's settings now are the run's best (read from them: changed by hand since,
@@ -722,16 +772,6 @@ fn is_applied(o: &OptimizeInfo, prefs: &po_local::prefs::LocalPrefs) -> bool {
     p.tuned == tuned && p.context == Some(o.context) && same_cards
 }
 
-/// Marks the kept run of `model` as applied.
-fn mark_applied(model: &str, strata: bool) {
-    let machine = crate::machine_signature();
-    let mut list = saved_all();
-    for o in list.iter_mut().filter(|o| o.model == model && o.machine == machine && o.strata == strata) {
-        o.applied = true;
-    }
-    let _ = save_all(&list);
-}
-
 /// Ends a run: its date, machine, engine build and best speeds written, then kept (a run stopped
 /// before any setting was measured is not).
 fn finish(strata: bool, best: Option<(f64, f64)>) {
@@ -744,8 +784,12 @@ fn finish(strata: bool, best: Option<(f64, f64)>) {
         s.best_write_tps = best.map(|b| b.0);
         s.best_read_tps = best.map(|b| b.1);
     });
+    // A run stopped or failed half-way is not kept: it would replace a complete one with what
+    // it measured before stopping (perhaps while a game held a card).
     if let Some(s) = state()
         && s.best_label.is_some()
+        && !s.cancelled
+        && s.error.is_none()
     {
         keep(&s);
     }
@@ -789,7 +833,6 @@ fn apply_run(s: &OptimizeInfo) -> Result<String, String> {
             st.applied = true;
         }
     });
-    mark_applied(&s.model, s.strata);
     Ok(t!("optimize.applied", label = label, model = s.model.clone()).to_owned())
 }
 

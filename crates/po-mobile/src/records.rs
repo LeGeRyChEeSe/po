@@ -980,6 +980,7 @@ pub struct OptimizeRec {
     /// Kept from an earlier run; `stale`: measured on other hardware or engine build.
     pub saved: bool,
     pub stale: bool,
+    pub other_machine: bool,
 }
 
 /// One setting tried.
@@ -1017,6 +1018,7 @@ impl From<po_wire::OptimizeInfo> for OptimizeRec {
             best_read_tps: o.best_read_tps,
             saved: o.saved,
             stale: o.stale,
+            other_machine: o.other_machine,
         }
     }
 }

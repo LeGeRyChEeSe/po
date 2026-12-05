@@ -368,3 +368,12 @@ fn remote_requests_round_trip_and_old_projects_still_read() {
     let old: crate::ProjectInfo = serde_json::from_str(r#"{"path":"/srv/p","name":"p"}"#).unwrap();
     assert_eq!(old.remote, None);
 }
+
+#[test]
+fn a_request_this_pc_does_not_know_decodes_to_unknown() {
+    let r: Envelope<Request> = serde_json::from_str(r#"{"rid":9,"op":"from_a_newer_phone","model":"x"}"#).unwrap();
+    assert_eq!(r.rid, 9);
+    assert_eq!(r.body, Request::Unknown);
+    let known: Envelope<Request> = serde_json::from_str(r#"{"rid":4,"op":"sessions"}"#).unwrap();
+    assert!(matches!(known.body, Request::Sessions { .. }));
+}

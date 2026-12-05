@@ -667,3 +667,7 @@ en = "Account switch given up: the current account stays connected."
 [rc.welcome.service_failed]
 fr = "Le service de Po n'a pas démarré ({error}) : le téléphone ne peut pas joindre ce PC. Essayez po service start."
 en = "Po's service did not start ({error}): the phone cannot reach this PC. Try po service start."
+
+[rc.unknown_request]
+fr = "Ce PC ne connaît pas encore cette demande : mettez Po à jour sur le PC."
+en = "This PC does not know this request yet: update Po on the PC."

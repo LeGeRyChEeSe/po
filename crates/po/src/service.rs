@@ -1532,7 +1532,8 @@ impl Backend for Service {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },
             },
-            Request::OptimizeState => Reply::Optimize { state: crate::optimize::state().map(Box::new) },
+            // The run in memory, unless a newer one of its model was kept since (by a terminal).
+            Request::OptimizeState => Reply::Optimize { state: tokio::task::spawn_blocking(crate::optimize::state_or_newer).await.ok().flatten().map(Box::new) },
             Request::OptimizeApply => match crate::optimize::apply() {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
@@ -1546,7 +1547,9 @@ impl Backend for Service {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },
-            Request::Optimizations => Reply::Optimizations { list: crate::optimize::saved_all() },
+            Request::Optimizations => Reply::Optimizations { list: tokio::task::spawn_blocking(crate::optimize::saved_all).await.unwrap_or_default() },
+            // Sent by a newer phone: said, the link kept.
+            Request::Unknown => Reply::Error { message: t!("rc.unknown_request").to_owned() },
             Request::OptimizeCancel => {
                 crate::optimize::cancel();
                 Reply::Done { text: String::new() }
