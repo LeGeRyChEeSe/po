@@ -655,3 +655,15 @@ en = "Waiting for GitHub to validate the code… (Ctrl+C to give up)"
 [rc.cli.connected]
 fr = "Connecté avec le compte {login}. Ensuite : po rc mobile (l'app sur le téléphone)."
 en = "Connected with the account {login}. Next: po rc mobile (the app on the phone)."
+
+[rc.login.keep_account]
+fr = "Garder le compte actuel"
+en = "Keep the current account"
+
+[rc.login.kept]
+fr = "Changement de compte abandonné : le compte actuel reste connecté."
+en = "Account switch given up: the current account stays connected."
+
+[rc.welcome.service_failed]
+fr = "Le service de Po n'a pas démarré ({error}) : le téléphone ne peut pas joindre ce PC. Essayez po service start."
+en = "Po's service did not start ({error}): the phone cannot reach this PC. Try po service start."

@@ -116,12 +116,21 @@ async fn start_login() -> Result<(), String> {
     // The service waits for the connection and starts the link with it. Its failure to start does
     // not cancel the connection under way (this process receives the token): it is said, and the
     // code stays shown.
+    *SERVICE_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if service::running().is_none()
         && let Err(e) = service::start()
     {
         tracing::warn!("service not started for the GitHub connection: {e}");
+        *SERVICE_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
     }
     Ok(())
+}
+
+/// Why the service did not start with the last connection, said on its screens (the phone needs it).
+static SERVICE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn service_error() -> Option<String> {
+    SERVICE_ERROR.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The code of a connection waiting to be entered on GitHub, if one is.
@@ -299,6 +308,11 @@ pub async fn command(argument: Option<&str>, rest: &[&str]) -> Reply {
             _ => login(&mut reply).await,
         },
         Some("nouveau-code" | "new-code") => login(&mut reply).await,
+        // A switch of account given up: the connection under way is dropped, the account stays.
+        Some("annuler" | "cancel") => {
+            login_state(|l| *l = None);
+            reply.dim(t!("rc.login.kept"));
+        }
         Some("changer" | "switch") => {
             // The account in place stays until the new one is validated (its token replaces the
             // old one then): a code left unused does not leave the PC without any account.
@@ -535,11 +549,16 @@ async fn login_screen(cmd: &str) -> Menu {
     let items = match &failure {
         None => {
             note.push(format!("~ {}", t!("rc.login.waiting", left = left(remaining))));
-            vec![
+            let mut items = vec![
                 Item::run(t!("rc.login.open"), format!("{cmd} open")).then(cmd.to_owned()),
                 Item::run(t!("rc.login.new_code"), format!("{cmd} new-code")).then(cmd.to_owned()),
-                Item::close(t!("rc.login.later")),
-            ]
+            ];
+            // A switch of account: giving it up keeps the one connected.
+            if service::token().is_some() {
+                items.push(Item::run(t!("rc.login.keep_account"), format!("{cmd} cancel")).then(format!("{cmd} menu")));
+            }
+            items.push(Item::close(t!("rc.login.later")));
+            items
         }
         Some(error) => {
             note.push(t!("rc.login.failed", error = error));
@@ -563,7 +582,14 @@ fn welcome_with(cmd: &str, login: &str, at_logon: bool) -> Menu {
     let phones: Vec<_> = running.as_ref().map(|s| s.devices.iter().filter(|d| d.2 == "phone").collect()).unwrap_or_default();
     let mut busy = true;
     match (&running, phones.first()) {
-        (None, _) => note.push(format!("~ {}", t!("rc.welcome.service_starting"))),
+        (None, _) => match service_error() {
+            // It did not start: said, rather than waited for.
+            Some(error) => {
+                note.push(t!("rc.welcome.service_failed", error = error).to_owned());
+                busy = false;
+            }
+            None => note.push(format!("~ {}", t!("rc.welcome.service_starting"))),
+        },
         (Some(s), _) if s.state != "running" => note.push(format!("~ {}", t!("rc.welcome.service_connecting"))),
         (Some(_), None) => note.push(format!("~ {}", t!("rc.welcome.waiting_phone"))),
         (Some(_), Some((_, name, _, seen))) => {

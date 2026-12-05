@@ -25,6 +25,12 @@ pub struct Ask {
 }
 
 static STATE: Mutex<Option<OptimizeInfo>> = Mutex::new(None);
+/// The name the run was asked under (a screen's, a session's), before it became the model's own.
+static ASKED: Mutex<String> = Mutex::new(String::new());
+
+fn asked() -> String {
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn state() -> Option<OptimizeInfo> {
@@ -247,13 +253,36 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     let port = po_local::install::PO_STRATA_PORT;
     let at_start = cards_used();
     let ram_at_start = ram_free();
-    let mut tries: Vec<(String, Vec<String>, bool)> = strata_tries(&hardware, ask.full).into_iter().map(|(l, f)| (l, f, false)).collect();
+    // Held for the whole run, between two tries too (its port free then): every process of Po
+    // reads it and starts nothing on it meanwhile.
+    crate::po_strata::begin(&ask.model, crate::po_strata::OPTIMIZING);
+    let run = StrataRun { program, model_dir, size, context_k, port, at_start, ram_at_start };
+    let result = strata_tries_run(ask, &hardware, run).await;
+    crate::po_strata::clear_if_mine();
+    result
+}
+
+/// What every try of a Strata optimization starts with.
+struct StrataRun {
+    program: std::path::PathBuf,
+    model_dir: std::path::PathBuf,
+    size: String,
+    context_k: u32,
+    port: u16,
+    at_start: Vec<u64>,
+    ram_at_start: u64,
+}
+
+/// The tries of a Strata optimization, the Strata Po installed held meanwhile.
+async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRun) -> Result<(), String> {
+    let StrataRun { program, model_dir, size, context_k, port, at_start, ram_at_start } = run;
+    let mut tries: Vec<(String, Vec<String>, bool)> = strata_tries(hardware, ask.full).into_iter().map(|(l, f)| (l, f, false)).collect();
     let started = Instant::now();
     // The two best are measured again at the end: one start of Strata can be 25 % faster or slower
     // than the next with the same settings (2026-12-05: 54 then 73 t/s), and close settings
     // are told apart by their average only.
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32 + 2, context: ask.context, strata: true, ..Default::default() });
+        Some(OptimizeInfo { model: ask.model.clone(), asked: asked(), running: true, total: tries.len() as u32 + 2, context: ask.context, strata: true, ..Default::default() });
     let mut measured: Vec<Measured> = Vec::new();
     // Settings that failed one of their starts: out, whatever their other measure.
     let mut failed: Vec<String> = Vec::new();
@@ -360,6 +389,7 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
 /// Runs an optimization (in the background of the service, or in the terminal).
 pub async fn run(ask: Ask) -> Result<(), String> {
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = ask.model.clone();
     let prefs = po_local::prefs::LocalPrefs::load();
     // A Strata model (by its exact name): Strata's own settings, with the Strata Po installed.
     if let Some(config) = strata_model(&ask.model.to_lowercase(), &prefs) {
@@ -400,6 +430,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     let started = Instant::now();
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo {
         model: ask.model.clone(),
+        asked: asked(),
         running: true,
         total: todo.len() as u32 + if ask.full { 5 } else { 3 } + 2,
         context: ask.context,
@@ -607,10 +638,10 @@ pub fn start(ask: Ask) -> Result<(), String> {
     // Running from now on: a screen reading it right after sees it started (finding the model
     // and the cards takes a few seconds before the first try).
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(OptimizeInfo { model: ask.model.clone(), running: true, context: ask.context, current: Some(t!("optimize.preparing").to_owned()), ..Default::default() });
+        Some(OptimizeInfo { model: ask.model.clone(), asked: ask.model.clone(), running: true, context: ask.context, current: Some(t!("optimize.preparing").to_owned()), ..Default::default() });
     tokio::spawn(async move {
         if let Err(e) = run(ask.clone()).await {
-            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { model: ask.model, error: Some(e), ..Default::default() });
+            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { asked: ask.model.clone(), model: ask.model, error: Some(e), ..Default::default() });
         }
     });
     Ok(())

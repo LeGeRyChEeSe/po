@@ -239,11 +239,9 @@ pub fn profile_overrides(profile: &crate::prefs::ModelProfile, game: bool, cpu_t
         put("-t", (cpu_threads / 4).max(2).to_string());
         put("--prio", "-1".to_owned());
     }
-    // What an optimization found best (`--n-cpu-moe 2 -ub 1024`): a flag, its value if any. Its
-    // layer counts only with the cards they were measured on: the placement lost (a card missing),
-    // the plan for the cards left decides them.
-    let tuned = if profile.placement.is_some() { profile.tuned.clone() } else { profile.tuned.as_deref().and_then(crate::prefs::tuned_without_layers) };
-    if let Some(tuned) = &tuned {
+    // What an optimization found best (`--n-cpu-moe 2 -ub 1024`), or the user set: a flag, its value
+    // if any. (A placement lost for a start takes its layer counts with it: see the caller.)
+    if let Some(tuned) = &profile.tuned {
         let words: Vec<&str> = tuned.split_whitespace().collect();
         let mut i = 0;
         while i < words.len() {
@@ -1400,9 +1398,6 @@ mod tests {
         let off = crate::prefs::ModelProfile { reasoning: Some("off".into()), ..Default::default() };
         assert_eq!(profile_overrides(&off, false, 8), [("--reasoning".to_owned(), Some("off".to_owned()))]);
         assert!(profile_overrides(&Default::default(), true, 4).contains(&("-t".to_owned(), Some("2".to_owned()))), "never fewer than two threads");
-        // Its layer counts only with its cards: the placement lost, they are left to the plan.
-        let lost = crate::prefs::ModelProfile { tuned: Some("-ngl 41 --n-cpu-moe 0 -ub 1024".into()), ..Default::default() };
-        assert_eq!(profile_overrides(&lost, false, 8), [("-ub".to_owned(), Some("1024".to_owned()))]);
         // What an optimization found best: its flags, after the profile's, replace the plan's.
         let tuned = crate::prefs::ModelProfile {
             tuned: Some("--n-cpu-moe 2 -ub 1024 --no-mmap".into()),

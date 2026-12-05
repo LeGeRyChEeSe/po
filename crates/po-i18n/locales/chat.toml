@@ -865,3 +865,7 @@ en = "trial opened in a window of its own"
 [labs.test.tmux_failed]
 fr = "tmux n'a pas pu ouvrir la fenêtre de l'essai"
 en = "tmux could not open the trial's window"
+
+[chat.exit.kept_busy]
+fr = "{model} reste chargé : une autre session s'en sert en ce moment. po unload l'arrêtera."
+en = "{model} stays loaded: another session is using it right now. po unload will stop it."

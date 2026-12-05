@@ -165,7 +165,17 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
         // leaves it, for a retry to find the server.
         let mut keep_record = false;
         if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT {
-            if !crate::engines_ui::stop_po_strata_port().await {
+            // An optimization measures with it: never cut. At a session's exit (no probe asked),
+            // not while it writes. A record another start replaced is only forgotten.
+            let replaced = crate::po_strata::read().is_some_and(|s| s.model != info.model && s.state != crate::po_strata::OPTIMIZING);
+            if crate::po_strata::busy() == Some(crate::po_strata::Busy::Optimizing) {
+                keep_record = true;
+                eprintln!("{}", po_i18n::t!("engines.strata.po_optimizing"));
+            } else if replaced {
+                // forgotten below, nothing stopped
+            } else if !probe_known_ports && crate::engines_ui::server_writing(info.port).await {
+                keep_record = true;
+            } else if !crate::engines_ui::stop_po_strata_port().await {
                 keep_record = true;
                 eprintln!("{}", po_i18n::t!("engines.strata.po_not_stopped", port = info.port));
             }
@@ -219,7 +229,11 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
     // The Strata Po installed, on its own port, even with its record lost (a session that
     // started it and ended without asking): `po unload` must free the machine.
     let po_port = po_local::install::PO_STRATA_PORT;
-    if !po_local::supervisor::port_is_free(po_port) && !po_local::strata::probe(&[po_port]).await.is_empty() && crate::engines_ui::stop_po_strata_port().await {
+    if crate::po_strata::busy() != Some(crate::po_strata::Busy::Optimizing)
+        && !po_local::supervisor::port_is_free(po_port)
+        && !po_local::strata::probe(&[po_port]).await.is_empty()
+        && crate::engines_ui::stop_po_strata_port().await
+    {
         any = true;
     }
 
@@ -511,10 +525,17 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 let port = po_local::install::PO_STRATA_PORT;
                 println!("{}", po_i18n::t!("engines.strata.po_starting", model = name, port = port));
                 let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
-                tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &extra))
+                crate::po_strata::begin(name, crate::po_strata::LOADING);
+                let launched = tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &extra))
                     .await
-                    .map_err(|e| e.to_string())?
-                    .map_err(|why| po_i18n::t!("engines.strata.po_failed", why = why).to_owned())?;
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r.map_err(|why| po_i18n::t!("engines.strata.po_failed", why = why).to_owned()));
+                if let Err(e) = launched {
+                    crate::po_strata::clear_if_mine();
+                    return Err(e);
+                }
+                // Kept in the background: no process holds it, `po unload` or the next start stops it.
+                crate::po_strata::keep_in_background(name);
                 let info = BackgroundServerInfo {
                     pid: None,
                     port,
@@ -579,8 +600,9 @@ pub async fn handle_session_exit(
         port = s.port;
         pid = s.pid();
     } else if let Some(m) = local.engines.po_strata.clone()
-        // Still the model served there (another session may have replaced it, or it stopped).
-        && po_local::strata::probe(&[po_local::install::PO_STRATA_PORT]).await.iter().any(|l| l.model == m)
+        // Still held by this session, as the shared record says (another may have replaced or
+        // restarted it).
+        && crate::po_strata::mine(&m)
     {
         // Started by this session with the Strata Po installed, on its own port.
         model_name = Some(m);
@@ -619,7 +641,7 @@ pub async fn handle_session_exit(
             server.stop().await;
         }
         if let Some(model) = local.engines.po_strata.take() {
-            crate::engines_ui::stop_own_po_strata(&model).await;
+            let _ = crate::engines_ui::stop_own_po_strata(&model).await;
         }
         return Ok(());
     }
@@ -663,6 +685,10 @@ pub async fn handle_session_exit(
         println!("  {}", po_i18n::t!("chat.exit.kept_hint"));
     } else if choice == 2 {
         local.detach();
+        // The Strata Po installed: no session holds it any more, `po unload` or the next start stops it.
+        if engine == Some("strata") && port == po_local::install::PO_STRATA_PORT {
+            crate::po_strata::keep_in_background(&name);
+        }
         let info = BackgroundServerInfo {
             pid,
             port,
@@ -679,11 +705,17 @@ pub async fn handle_session_exit(
         if let Some(server) = local.engines.strata_server.take() {
             server.stop().await;
         }
+        let mut kept = false;
         if let Some(model) = local.engines.po_strata.take() {
-            crate::engines_ui::stop_own_po_strata(&model).await;
+            kept = crate::engines_ui::stop_own_po_strata(&model).await == crate::engines_ui::OwnStop::Kept;
         }
         unload_internal(false).await;
-        println!("  {}", po_i18n::t!("chat.exit.unloaded", model = &name));
+        if kept {
+            // Another session is writing with it: handed to the background rather than cut.
+            println!("  {}", po_i18n::t!("chat.exit.kept_busy", model = &name));
+        } else {
+            println!("  {}", po_i18n::t!("chat.exit.unloaded", model = &name));
+        }
     }
 
     Ok(())

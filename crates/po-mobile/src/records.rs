@@ -959,6 +959,7 @@ pub struct SecondaryModelRec {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OptimizeRec {
     pub model: String,
+    pub asked: String,
     pub running: bool,
     pub cancelled: bool,
     pub done: u32,
@@ -988,6 +989,7 @@ impl From<po_wire::OptimizeInfo> for OptimizeRec {
     fn from(o: po_wire::OptimizeInfo) -> Self {
         Self {
             model: o.model,
+            asked: o.asked,
             running: o.running,
             cancelled: o.cancelled,
             done: o.done,

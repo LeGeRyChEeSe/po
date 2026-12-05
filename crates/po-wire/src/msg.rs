@@ -302,7 +302,10 @@ pub struct BenchInfo {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OptimizeInfo {
+    /// The model, by the name its settings are kept under.
     pub model: String,
+    /// The name the run was asked under (a session's name for the model, a part of it).
+    pub asked: String,
     pub running: bool,
     pub cancelled: bool,
     /// Settings measured, and to measure in all.

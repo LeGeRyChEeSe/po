@@ -293,11 +293,10 @@ async fn refresh_live(engines: &mut Engines) {
         }
     }
     report.strata_live = strata::probe(&ports).await;
-    // The model this session started on the Strata Po installed is no longer served there
-    // (stopped, replaced by another session's, crashed): no longer this session's to stop.
-    let po_port = po_local::install::PO_STRATA_PORT;
+    // The model this session started on the Strata Po installed, no longer held by it as the
+    // shared record says (stopped, replaced or restarted by another session): no longer its to stop.
     if let Some(mine) = &engines.po_strata
-        && !report.strata_live.iter().any(|l| l.port == po_port && &l.model == mine)
+        && !crate::po_strata::mine(mine)
     {
         engines.po_strata = None;
     }
@@ -1052,6 +1051,8 @@ pub(crate) async fn start_model(model: &crate::engines_ops::Model, agent: &mut A
         if let Err(why) = placement.check(&hardware) {
             reply.warn(t!("local.placement.not_here", model = model.name(), why = why));
             profile.placement = None;
+            // The layer counts measured on those cards would not fit the ones left: the plan decides.
+            profile.tuned = profile.tuned.as_deref().and_then(po_local::prefs::tuned_without_layers);
         }
     }
     match model {
@@ -1098,7 +1099,7 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
     let po_live = report.strata_live.iter().any(|l| l.port == po_port);
     // Whatever is stopped below, nothing is until Po's Strata may be stopped too (else this session
     // would lose its model for nothing).
-    if po_live && let Some(why) = po_strata_busy(engines).await {
+    if let Some(why) = po_strata_busy().await {
         reply.warn(why);
         return;
     }
@@ -1218,6 +1219,7 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
         return;
     }
     reply.dim(t!("engines.strata.po_starting", model = config.model_name, port = port));
+    crate::po_strata::begin(&config.model_name, crate::po_strata::LOADING);
     let started = std::time::Instant::now();
     let result = tokio::task::spawn_blocking({
         let program = program.clone();
@@ -1233,10 +1235,14 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
             let served = strata::probe(&[port]).await.into_iter().next().map(|l| l.model).unwrap_or_else(|| config.model_name.clone());
             register_strata(agent, engines, &served, port).await;
             engines.po_strata = Some(served.clone());
+            crate::po_strata::ready(&served, None);
             po_local::hold::clear();
             reply.accent(t!("engines.strata.started", model = served, port = port, secs = started.elapsed().as_secs()));
         }
-        Err(why) => reply.warn(t!("engines.strata.po_failed", why = why)),
+        Err(why) => {
+            crate::po_strata::clear_if_mine();
+            reply.warn(t!("engines.strata.po_failed", why = why));
+        }
     }
 }
 
@@ -1244,47 +1250,79 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
 /// writing an answer (another session's, Po Labs'). Returns whether the port is free.
 pub(crate) async fn stop_po_strata(agent: &mut Agent, engines: &mut Engines, reply: &mut Reply) -> bool {
     let port = po_local::install::PO_STRATA_PORT;
+    // An optimization holds it even between two tries, its port free then.
+    if let Some(why) = po_strata_busy().await {
+        reply.warn(why);
+        return false;
+    }
     if po_local::supervisor::port_is_free(port) {
         engines.po_strata = None;
         return true;
     }
-    if let Some(why) = po_strata_busy(engines).await {
-        reply.warn(why);
+    if let Some(model) = &engines.po_strata {
+        reply.dim(t!("engines.strata.switching", model = model));
+    }
+    // This session's model stays its own until the port is really free.
+    if !stop_po_strata_port().await {
+        reply.warn(t!("engines.strata.po_not_stopped", port = port));
         return false;
     }
     if let Some(model) = engines.po_strata.take() {
-        reply.dim(t!("engines.strata.switching", model = model));
         agent.router_mut().remove_model(&model);
     }
-    stop_po_strata_port().await
+    true
 }
 
 /// Why the Strata Po installed may not be stopped now, if it may not: an optimization is measuring
 /// with it, a model is loading there (another session's start), or it is writing an answer.
-async fn po_strata_busy(engines: &Engines) -> Option<String> {
+async fn po_strata_busy() -> Option<String> {
     let port = po_local::install::PO_STRATA_PORT;
-    if crate::optimize::state().is_some_and(|s| s.running) {
-        return Some(t!("engines.strata.po_optimizing").to_owned());
+    // What another process of Po is doing with it, as it wrote down (any process: the service, a
+    // session, `po optimize`).
+    match crate::po_strata::busy() {
+        Some(crate::po_strata::Busy::Optimizing) => return Some(t!("engines.strata.po_optimizing").to_owned()),
+        Some(crate::po_strata::Busy::Loading(model)) => return Some(t!("engines.strata.po_loading", model = model).to_owned()),
+        None => {}
     }
     let live = strata::probe(&[port]).await.into_iter().next()?;
-    if !live.loaded && engines.po_strata.as_deref() != Some(live.model.as_str()) {
-        return Some(t!("engines.strata.po_loading", model = live.model).to_owned());
-    }
     if server_writing(port).await {
         return Some(t!("engines.switch.writing", model = live.model).to_owned());
     }
     None
 }
 
-/// Stops the model this session started on the Strata Po installed, if it is still the one
-/// served there and is not writing: another session's model is never stopped in its place.
-pub(crate) async fn stop_own_po_strata(model: &str) -> bool {
+/// What a session's exit did with the model it started on the Strata Po installed.
+#[derive(Debug, PartialEq)]
+pub(crate) enum OwnStop {
+    Stopped,
+    /// Still writing (another session uses it): handed to the background, `po unload` stops it.
+    Kept,
+    /// Not this session's any more (replaced, restarted by another, gone): left alone.
+    NotMine,
+}
+
+/// Stops the model this session started on the Strata Po installed, if it still holds it (as
+/// the shared record says) and it is not writing: another session's model is never stopped in its
+/// place, and one still in use is handed over rather than left to nobody.
+pub(crate) async fn stop_own_po_strata(model: &str) -> OwnStop {
     let port = po_local::install::PO_STRATA_PORT;
-    let still = strata::probe(&[port]).await.into_iter().any(|l| l.model == model);
-    if !still || server_writing(port).await {
-        return false;
+    if !crate::po_strata::mine(model) {
+        return OwnStop::NotMine;
     }
-    stop_po_strata_port().await
+    if server_writing(port).await {
+        crate::po_strata::keep_in_background(model);
+        let info = po_local::BackgroundServerInfo {
+            pid: None,
+            port,
+            engine: "strata".into(),
+            model: model.to_owned(),
+            endpoint: format!("http://127.0.0.1:{port}/v1"),
+            started_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
+        };
+        let _ = info.save();
+        return OwnStop::Kept;
+    }
+    if stop_po_strata_port().await { OwnStop::Stopped } else { OwnStop::Kept }
 }
 
 /// Stops the server on the Strata-of-Po port: by Strata itself, else (no Strata of Po's left, or
@@ -1310,6 +1348,11 @@ pub(crate) async fn stop_po_strata_port() -> bool {
     }
     for _ in 0..100 {
         if po_local::supervisor::port_is_free(port) {
+            // Nothing served there any more: its record (shared, background) goes with it.
+            crate::po_strata::clear();
+            if po_local::BackgroundServerInfo::load().is_some_and(|b| b.engine == "strata" && b.port == port) {
+                po_local::BackgroundServerInfo::forget();
+            }
             return true;
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
