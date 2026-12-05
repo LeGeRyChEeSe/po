@@ -747,13 +747,11 @@ fn strata_folder(asked: &str) -> Option<String> {
     installs.iter().find(|i| i.folder == asked).or_else(|| installs.iter().find(|i| i.receipt.release == asked)).map(|i| i.folder.clone())
 }
 
-/// Uses a Strata Po installed (folder or release), the Strata of Po then started for its models.
+/// Makes a Strata Po installed (folder or release) the version of Po's Strata. Which Strata starts
+/// the user's own models (theirs or Po's, `po engines strata use po|mine`) is left as they chose.
 pub fn use_strata_version(asked: &str) -> Result<String, String> {
     let folder = strata_folder(asked).ok_or_else(|| t!("installs.not_installed", version = asked).to_owned())?;
     install::use_version(install::STRATA, &folder)?;
-    let mut prefs = po_local::prefs::LocalPrefs::load();
-    prefs.engine_mut("strata").source = Some("po".into());
-    prefs.save().map_err(|e| e.to_string())?;
     Ok(t!("installs.now_used", folder = folder).to_owned())
 }
 

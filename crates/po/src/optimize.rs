@@ -745,7 +745,8 @@ pub fn describe(s: &OptimizeInfo) -> Vec<String> {
     if let Some(q) = &s.best_quality {
         out.push(t!("optimize.quality_line", best = crate::quality::text(q), plain = s.baseline_quality.as_ref().map(crate::quality::text).unwrap_or_else(|| "-".into())).to_owned());
     }
-    if let Some(check) = &s.check {
+    // A check counts for the build it was made on: another one since, said not optimized there.
+    if let Some(check) = s.check.as_ref().filter(|c| s.engine_now.is_empty() || c.engine_label == s.engine_now) {
         out.extend(check_lines(s, check));
     } else if s.stale && !s.other_machine && !s.engine_now.is_empty() {
         out.push(t!("optimize.engine_changed", then = s.engine_label.clone(), now = s.engine_now.clone(), model = s.model.clone()).to_owned());
