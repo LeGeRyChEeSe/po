@@ -73,7 +73,10 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
             let mut plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
             plan.n_gpu_layers = info.block_count;
             plan.n_cpu_moe = 0;
-            out.push(Candidate { label: t!("optimize.c.all_cards").to_owned(), plan: plan.clone(), flags: Vec::new(), placement: Some(all.clone()), cache: None, tuned: String::new() });
+            // What it forces over the plan of these cards is kept with it: applied, the next start
+            // is the one measured (the plan alone would put some experts back on the processor).
+            let forced = format!("-ngl {} --n-cpu-moe 0", info.block_count);
+            out.push(Candidate { label: t!("optimize.c.all_cards").to_owned(), plan: plan.clone(), flags: Vec::new(), placement: Some(all.clone()), cache: None, tuned: forced });
             if info.expert_count > 0 {
                 for k in [1u32, 2, 4] {
                     let mut moe = plan.clone();
@@ -84,7 +87,7 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
                         flags: Vec::new(),
                         placement: Some(all.clone()),
                         cache: None,
-                        tuned: format!("--n-cpu-moe {k}"),
+                        tuned: format!("-ngl {} --n-cpu-moe {k}", info.block_count),
                     });
                 }
             }
@@ -97,7 +100,11 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
         let index = card.index.unwrap_or(0).to_string();
         if let Some(placement) = Placement::parse(&index) {
             let plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
-            let name = card.name.replace("NVIDIA ", "").replace("GeForce ", "");
+            let mut name = card.name.replace("NVIDIA ", "").replace("GeForce ", "");
+            // Two cards of the same model: told apart by their number (a label names one try).
+            if cards.iter().filter(|g| g.name == card.name).count() > 1 {
+                name = format!("{name} #{index}");
+            }
             // Too big for the card alone: the rest of its layers on the processor, and said so.
             let label = if plan.n_gpu_layers < info.block_count || plan.n_cpu_moe > 0 { t!("optimize.c.one_card_cpu", card = name) } else { t!("optimize.c.one_card", card = name) };
             out.push(Candidate { label: label.to_owned(), plan, flags: Vec::new(), placement: Some(index), cache: None, tuned: String::new() });
@@ -210,6 +217,11 @@ fn averaged(measured: &[Measured]) -> Vec<Measured> {
     out.into_iter().map(|((l, f, (w, r)), n)| (l, f, (w / f64::from(n), r / f64::from(n)))).collect()
 }
 
+/// The settings that may win: averaged, without those that failed one of their starts.
+fn eligible(measured: &[Measured], failed: &[String]) -> Vec<Measured> {
+    averaged(measured).into_iter().filter(|m| !failed.contains(&m.0)).collect()
+}
+
 /// The memory free now, in MiB.
 fn ram_free() -> u64 {
     po_local::Hardware::detect().ram_free_mib
@@ -242,6 +254,8 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
         Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32 + 2, context: ask.context, ..Default::default() });
     let mut measured: Vec<Measured> = Vec::new();
+    // Settings that failed one of their starts: out, whatever their other measure.
+    let mut failed: Vec<String> = Vec::new();
     let mut confirmed = false;
     while let Some((label, flags, again)) = (!tries.is_empty()).then(|| tries.remove(0)) {
         if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
@@ -279,10 +293,11 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
         update(|s| s.current = Some(t!("optimize.freeing").to_owned()));
         wait_for_ram(ram_at_start).await;
         let settings = if flags.is_empty() { t!("optimize.s.default_detail").to_owned() } else { flags.join(" ") };
-        if let Ok(m) = &outcome {
-            measured.push((label.clone(), flags.clone(), *m));
+        match &outcome {
+            Ok(m) => measured.push((label.clone(), flags.clone(), *m)),
+            Err(_) => failed.push(label.clone()),
         }
-        let best = averaged(&measured).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).map(|b| b.0);
+        let best = eligible(&measured, &failed).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).map(|b| b.0);
         update(|s| {
             let (write, read, error) = match &outcome {
                 Ok((w, r)) => (Some(*w), Some(*r), None),
@@ -301,13 +316,13 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
         // Every setting measured once: the two best, once more.
         if tries.is_empty() && !confirmed {
             confirmed = true;
-            let mut ranked = averaged(&measured);
+            let mut ranked = eligible(&measured, &failed);
             ranked.sort_by(|a, b| score(b.2).total_cmp(&score(a.2)));
             tries = ranked.into_iter().take(2).map(|(l, f, _)| (l, f, true)).collect();
             update(|s| s.total = s.done + tries.len() as u32);
         }
     }
-    let best = averaged(&measured).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2)));
+    let best = eligible(&measured, &failed).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2)));
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -353,6 +368,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         if prefs.game_mode || cards_used().iter().any(|used| *used > 2048) {
             return Err(t!("optimize.cards_busy").to_owned());
         }
+        let ask = Ask { model: config.model_name.clone(), ..ask };
         return run_strata(ask, config, po_local::Hardware::detect()).await;
     }
     let located = po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs))
@@ -368,6 +384,9 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         .find(|e| e.label().to_lowercase() == wanted || stem(e) == wanted)
         .or_else(|| catalog.iter().find(|e| stem(e).contains(&wanted) || e.label().to_lowercase().contains(&wanted)))
         .ok_or_else(|| t!("optimize.no_model", model = ask.model.clone()).to_owned())?;
+    // Known from now on by the name its starts read its settings under (`qwen3.5-9b` typed:
+    // `Qwen3.5-9B-Q4_K_M`), so what is kept is used.
+    let ask = Ask { model: entry.label().to_owned(), ..ask };
     if !crate::running::loaded_with(&[]).await.is_empty() {
         return Err(t!("optimize.unload_first").to_owned());
     }
@@ -443,7 +462,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             update(|s| s.total = s.done + todo.len() as u32);
         }
     }
-    let best = best_candidate(&done).map(|i| (&done[i].0, averaged_of(&done, &done[i].0.label)));
+    let best = best_candidate(&done).map(|i| (&done[i].0, averaged_of(&tries_of(&done), &done[i].0.label)));
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -478,23 +497,37 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     Ok(())
 }
 
+/// A try: the setting's name, its measure (none: it failed).
+type Try = (String, Option<(f64, f64)>);
+
+fn tries_of(done: &[(Candidate, Option<(f64, f64)>)]) -> Vec<Try> {
+    done.iter().map(|(c, m)| (c.label.clone(), *m)).collect()
+}
+
 /// The average of a setting's measures (a setting measured twice: both count).
-fn averaged_of(done: &[(Candidate, Option<(f64, f64)>)], label: &str) -> (f64, f64) {
-    let all: Vec<(f64, f64)> = done.iter().filter(|(c, _)| c.label == label).filter_map(|(_, m)| *m).collect();
+fn averaged_of(tries: &[Try], label: &str) -> (f64, f64) {
+    let all: Vec<(f64, f64)> = tries.iter().filter(|(l, _)| l == label).filter_map(|(_, m)| *m).collect();
     let n = all.len().max(1) as f64;
     (all.iter().map(|m| m.0).sum::<f64>() / n, all.iter().map(|m| m.1).sum::<f64>() / n)
 }
 
-/// The settings measured, best first by their average: the index of each one's first try.
-fn ranked_candidates(done: &[(Candidate, Option<(f64, f64)>)]) -> Vec<usize> {
+/// The settings measured, best first by their average: the index of each one's first try. A
+/// setting that failed one of its starts is out, whatever its other measure: it would fail at
+/// random once kept (its memory too close to the edge).
+fn rank(tries: &[Try]) -> Vec<usize> {
     let mut firsts: Vec<usize> = Vec::new();
-    for (i, (c, m)) in done.iter().enumerate() {
-        if m.is_some() && !firsts.iter().any(|&f| done[f].0.label == c.label) {
+    for (i, (label, m)) in tries.iter().enumerate() {
+        let failed_once = tries.iter().any(|(l, m)| l == label && m.is_none());
+        if m.is_some() && !failed_once && !firsts.iter().any(|&f| &tries[f].0 == label) {
             firsts.push(i);
         }
     }
-    firsts.sort_by(|&a, &b| score(averaged_of(done, &done[b].0.label)).total_cmp(&score(averaged_of(done, &done[a].0.label))));
+    firsts.sort_by(|&a, &b| score(averaged_of(tries, &tries[b].0)).total_cmp(&score(averaged_of(tries, &tries[a].0))));
     firsts
+}
+
+fn ranked_candidates(done: &[(Candidate, Option<(f64, f64)>)]) -> Vec<usize> {
+    rank(&tries_of(done))
 }
 
 fn best_candidate(done: &[(Candidate, Option<(f64, f64)>)]) -> Option<usize> {
@@ -551,9 +584,9 @@ pub fn apply() -> Result<String, String> {
     let mut prefs = po_local::prefs::LocalPrefs::load();
     let profile = prefs.model_mut(&s.model);
     profile.placement = s.best_placement.as_deref().and_then(Placement::parse);
-    if let Some(cache) = &s.best_cache {
-        profile.cache = Some(cache.clone());
-    }
+    // The winner was measured with exactly this cache (none: the plan's own): an older one, kept
+    // by hand or by an earlier optimization, would change what was measured.
+    profile.cache = s.best_cache.clone();
     profile.context = Some(s.context);
     profile.tuned = (!s.best_tuned.is_empty()).then(|| s.best_tuned.clone());
     prefs.save().map_err(|e| e.to_string())?;
@@ -643,5 +676,18 @@ mod tests {
         let best = ranked.iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).unwrap();
         assert_eq!(best.0, "strata");
         assert!((ranked.iter().find(|r| r.0 == "q4_0").unwrap().2.0 - 63.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_setting_that_failed_a_start_never_wins() {
+        let t = |l: &str, w: Option<f64>| (l.to_owned(), w.map(|w| (w, 1000.0)));
+        // "all on the cards" fastest once, then too big at its second start: out.
+        let tries = vec![t("plan", Some(57.0)), t("all", Some(80.0)), t("big", None), t("plan", Some(58.0)), t("all", None)];
+        let ranked = rank(&tries);
+        assert_eq!(ranked.iter().map(|&i| tries[i].0.as_str()).collect::<Vec<_>>(), ["plan"]);
+        // Strata's path: the same rule.
+        let m = |l: &str, w: f64| (l.to_owned(), Vec::new(), (w, 1000.0));
+        let best = eligible(&[m("strata", 66.0), m("q4_0", 73.0)], &["q4_0".to_owned()]);
+        assert_eq!(best.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["strata"]);
     }
 }

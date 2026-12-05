@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,12 +51,12 @@ import uniffi.po_mobile.OptimizeStepRec
 @Composable
 fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
     val pc = screen.pc
-    val o = state.optimize
+    val o = state.optimizeFor(pc)
     // The run shown is this model's (another model's finished run is not this page's).
     val mine = o?.takeIf { it.model.equals(screen.model, ignoreCase = true) || it.running }
     LaunchedEffect(pc) { state.loadOptimize(pc) }
     LaunchedEffect(mine?.running == true, pc) {
-        while (state.optimize?.running == true) {
+        while (state.optimizeFor(pc)?.running == true) {
             delay(1500)
             state.loadOptimize(pc)
         }
@@ -80,9 +80,11 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
                     } else {
                         item { Progress(state, pc, mine) }
                         val fastest = mine.steps.mapNotNull { it.writeTps }.maxOrNull() ?: 1.0
-                        items(mine.steps.reversed(), key = { it.label }) { step -> StepCard(step, fastest) }
+                        // Keyed by position: two steps may share a name (a setting measured again).
+                        val n = mine.steps.size
+                        itemsIndexed(mine.steps.reversed(), key = { i, _ -> n - 1 - i }) { _, step -> StepCard(step, fastest) }
                         if (!mine.running) item {
-                            ActionPill(stringResource(R.string.op_again)) { state.optimize = null }
+                            ActionPill(stringResource(R.string.op_again)) { state.optimizeForget(pc) }
                         }
                     }
                 }

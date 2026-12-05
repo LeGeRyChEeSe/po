@@ -160,12 +160,13 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
     if let Some(info) = BackgroundServerInfo::load() {
         any = true;
         let alive = info.is_alive().await;
-        // The Strata Po installed is stopped by itself: its server and engine together.
-        if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT
-            && let Some(program) = po_local::install::active_strata()
-        {
-            let port = info.port;
-            let _ = tokio::task::spawn_blocking(move || po_local::install::stop_strata(&program, port)).await;
+        // The Strata Po installed is stopped by itself (its server and engine together), else by
+        // its port, Po's alone. The record goes only once the port is free: a stop that failed
+        // leaves it, for a retry to find the server.
+        if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT {
+            if !crate::engines_ui::stop_po_strata_port().await {
+                return true;
+            }
         } else if alive && info.engine == "strata" {
             // Asked to unload first, then stopped: only the tree Po started, never every
             // strata.exe of the machine (the user may run their own).
@@ -206,6 +207,12 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
     if let Some(pid) = po_started_strata_on(8080) {
         any = true;
         kill_process_tree(pid);
+    }
+
+    // The Strata Po installed, on its own port, even with its record lost (a session that
+    // started it and ended without asking): `po unload` must free the machine.
+    if !po_local::supervisor::port_is_free(po_local::install::PO_STRATA_PORT) && crate::engines_ui::stop_po_strata_port().await {
+        any = true;
     }
 
     // Check if llama.cpp answers on 18080:
@@ -563,6 +570,12 @@ pub async fn handle_session_exit(
         engine = Some("strata");
         port = s.port;
         pid = s.pid();
+    } else if let Some(m) = local.engines.po_strata.clone() {
+        // Started by this session with the Strata Po installed, on its own port.
+        model_name = Some(m);
+        engine = Some("strata");
+        port = po_local::install::PO_STRATA_PORT;
+        pid = None;
     } else if let Some(id) = &local.active_model_id {
         model_name = Some(id.clone());
     } else if let Some(bg) = BackgroundServerInfo::load()
@@ -593,6 +606,9 @@ pub async fn handle_session_exit(
         local.deactivate(agent).await;
         if let Some(server) = local.engines.strata_server.take() {
             server.stop().await;
+        }
+        if local.engines.po_strata.take().is_some() {
+            crate::engines_ui::stop_po_strata_port().await;
         }
         return Ok(());
     }
@@ -651,6 +667,9 @@ pub async fn handle_session_exit(
         local.deactivate(agent).await;
         if let Some(server) = local.engines.strata_server.take() {
             server.stop().await;
+        }
+        if local.engines.po_strata.take().is_some() {
+            crate::engines_ui::stop_po_strata_port().await;
         }
         unload_internal(false).await;
         println!("  {}", po_i18n::t!("chat.exit.unloaded", model = &name));

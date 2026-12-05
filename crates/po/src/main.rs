@@ -217,6 +217,16 @@ async fn run(args: &[String]) -> Result<(), String> {
                 let (head, tail) = crate::commands::halves(line);
                 println!("{}", if tail.is_empty() { head.to_owned() } else { format!("{head} : {tail}") });
             }
+            // A connection started: this process receives the token, so it waits for the code to be
+            // entered on GitHub (or to expire). Ctrl+C gives up.
+            if crate::rc::pending_code().is_some() {
+                println!("{}", po_i18n::t!("rc.cli.waiting"));
+                match crate::rc::wait_login().await {
+                    Some(Ok(name)) => println!("{}", po_i18n::t!("rc.cli.connected", login = name)),
+                    Some(Err(e)) => return Err(e),
+                    None => {}
+                }
+            }
             Ok(())
         }
         // Development tool, absent from the help: a session against a built-in fake server

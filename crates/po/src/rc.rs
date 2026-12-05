@@ -120,6 +120,24 @@ async fn start_login() -> Result<(), String> {
     Ok(())
 }
 
+/// The code of a connection waiting to be entered on GitHub, if one is.
+pub fn pending_code() -> Option<String> {
+    pending_login().filter(|(_, _, _, failure)| failure.is_none()).map(|(_, code, _, _)| code)
+}
+
+/// Waits for the connection under way, if one is, until GitHub validates its code or the code
+/// expires (`po rc` in a terminal: the process must outlive the code, or nothing receives it).
+pub async fn wait_login() -> Option<Result<String, String>> {
+    loop {
+        let state = login_state(|login| login.as_ref().map(|l| (l.outcome.clone(), l.deadline)));
+        match state? {
+            (Some(outcome), _) => return Some(outcome),
+            (None, deadline) if Instant::now() >= deadline => return Some(Err(t!("labs.github_expired").to_owned())),
+            _ => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    }
+}
+
 /// A connection waiting for its code, or one that failed: what the login screen shows.
 fn pending_login() -> Option<(String, String, Duration, Option<String>)> {
     login_state(|login| {
@@ -278,7 +296,8 @@ pub async fn command(argument: Option<&str>, rest: &[&str]) -> Reply {
         },
         Some("nouveau-code" | "new-code") => login(&mut reply).await,
         Some("changer" | "switch") => {
-            crate::github::forget_token();
+            // The account in place stays until the new one is validated (its token replaces the
+            // old one then): a code left unused does not leave the PC without any account.
             forget_login_cache();
             reply.dim(t!("rc.switch.other_account"));
             login(&mut reply).await;

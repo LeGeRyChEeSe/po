@@ -962,14 +962,28 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.benchRun(pc, null) }) { loadBenches(pc) }
     }
 
-    /** Where the optimization of a model's settings stands on the PC; null: none run yet. */
+    /** Where the optimization of a model's settings stands on a PC ([optimizePc]); null: none run yet. */
     var optimize by mutableStateOf<uniffi.po_mobile.OptimizeRec?>(null)
+    private var optimizePc by mutableStateOf<String?>(null)
+
+    /** The optimization read from this PC: another PC's run is never shown nor stopped here. */
+    fun optimizeFor(pc: String): uniffi.po_mobile.OptimizeRec? = optimize?.takeIf { optimizePc == pc }
 
     fun loadOptimize(pc: String) {
         app.io.execute {
             val result = runCatching { app.core.optimizeState(pc) }
-            ui { result.onSuccess { optimize = it } }
+            ui {
+                result.onSuccess { optimize = it; optimizePc = pc }
+                    // A failed read of another PC: its run is not left in place (a failed read of
+                    // the same one keeps the last good state).
+                    .onFailure { if (optimizePc != pc) { optimize = null; optimizePc = pc } }
+            }
         }
+    }
+
+    /** Forgets the run shown for this PC (a new one is set up). */
+    fun optimizeForget(pc: String) {
+        if (optimizePc == pc) optimize = null
     }
 
     fun optimizeStart(pc: String, model: String, context: UInt, full: Boolean) {

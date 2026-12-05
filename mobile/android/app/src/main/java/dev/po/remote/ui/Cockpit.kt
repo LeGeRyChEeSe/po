@@ -89,7 +89,7 @@ fun CockpitScreen(state: AppState) {
         val id = pc?.id ?: return@LaunchedEffect
         while (true) {
             state.loadOptimize(id)
-            delay(if (state.optimize?.running == true) 3000 else 30000)
+            delay(if (state.optimizeFor(id)?.running == true) 3000 else 30000)
         }
     }
     BackHandler(enabled = menu) { menu = false }
@@ -156,9 +156,12 @@ fun CockpitScreen(state: AppState) {
                 }
                 // The model: what runs, a load under way, or the default one a touch away.
                 if (pc != null) item(key = "model") { CockpitModelCard(state, pc.id) }
-                state.optimize?.takeIf { it.running && pc != null }?.let { o ->
+                val running = pc?.let { state.optimizeFor(it.id) }?.takeIf { it.running }
+                if (pc != null && running != null) {
+                    val o = running
+                    val pcId = pc.id
                     item(key = "optimize") {
-                        CutCard(MaterialTheme.colorScheme.primary, onClick = { state.go(Screen.Optimize(pc!!.id, o.model, o.model)) }) {
+                        CutCard(MaterialTheme.colorScheme.primary, onClick = { state.go(Screen.Optimize(pcId, o.model, o.model)) }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 LiveDot(MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(10.dp))

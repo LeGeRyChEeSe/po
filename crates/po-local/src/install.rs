@@ -473,15 +473,11 @@ pub fn active_strata() -> Option<PathBuf> {
 /// Runs a Strata Terminal Po installed, with its own data folder, and gives what it said; an
 /// error when it fails.
 pub fn run_strata(program: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = if cfg!(windows) {
-        let mut c = std::process::Command::new("cmd");
-        c.arg("/C").arg(program).args(args);
-        c
-    } else {
-        let mut c = std::process::Command::new(program);
-        c.args(args);
-        c
-    };
+    // Its `.cmd` started directly: the standard library quotes and escapes every argument for
+    // cmd itself (a space in the profile's path, a `&` or `%` in a folder's name), or refuses one
+    // it cannot pass safely. Through `cmd /C`, they were split or interpreted.
+    let mut command = std::process::Command::new(program);
+    command.args(args);
     for (key, dir) in strata_env() {
         let _ = std::fs::create_dir_all(&dir);
         command.env(key, dir);
@@ -536,7 +532,11 @@ pub fn strata_model_link(model_dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&models).map_err(|e| e.to_string())?;
     let link = models.join(tag);
     // Already there and pointing at this folder: kept; pointing elsewhere: replaced.
-    if let Ok(target) = std::fs::read_link(&link) {
+    #[cfg(windows)]
+    let current = junction::get_target(&link).ok();
+    #[cfg(unix)]
+    let current = std::fs::read_link(&link).ok();
+    if let Some(target) = current {
         if same_dir(&target, model_dir) {
             return Ok(link);
         }
@@ -544,18 +544,9 @@ pub fn strata_model_link(model_dir: &Path) -> Result<PathBuf, String> {
     } else if link.exists() {
         return Err(format!("{} exists and is not a link", link.display()));
     }
+    // Made by the system call itself, no shell: nothing in a path is interpreted.
     #[cfg(windows)]
-    {
-        let out = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&link)
-            .arg(model_dir)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
-        }
-    }
+    junction::create(model_dir, &link).map_err(|e| format!("{}: {e}", link.display()))?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(model_dir, &link).map_err(|e| e.to_string())?;
     Ok(link)
@@ -924,6 +915,57 @@ mod tests {
         assert_eq!(backend_for(None, false), "cpu");
         assert_eq!(asset_names("b12774", "cuda-13.5"), vec!["llama-b12774-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip"]);
         assert_eq!(asset_names("b12774", "vulkan"), vec!["llama-b12774-bin-win-vulkan-x64.zip"]);
+    }
+
+    #[test]
+    fn the_model_folder_is_linked_into_po_s_strata_data_whatever_its_name() {
+        let _one = ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // A profile path with a space, model folders with what a shell would interpret.
+        let engines = dir.path().join("John Doe").join("engines");
+        // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
+        unsafe { std::env::set_var("PO_ENGINES_DIR", &engines) };
+        let first = dir.path().join("models").join("R&D %PATH%");
+        let second = dir.path().join("other").join("R&D %PATH%");
+        for (folder, text) in [(&first, "one"), (&second, "two")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("model.gguf"), text).unwrap();
+        }
+        let link = strata_model_link(&first).unwrap();
+        assert_eq!(link, strata_data_dir().join("models").join("R&D %PATH%"));
+        assert_eq!(std::fs::read_to_string(link.join("model.gguf")).unwrap(), "one", "the files read through the link");
+        assert_eq!(strata_model_link(&first).unwrap(), link, "kept when it already points there");
+        // Another folder of the same name: the link is replaced, the first folder's files kept.
+        strata_model_link(&second).unwrap();
+        assert_eq!(std::fs::read_to_string(link.join("model.gguf")).unwrap(), "two");
+        assert_eq!(std::fs::read_to_string(first.join("model.gguf")).unwrap(), "one", "a link removed never empties its target");
+        // A real folder in its place is never removed.
+        let real = strata_data_dir().join("models").join("mine");
+        std::fs::create_dir_all(&real).unwrap();
+        let mine = dir.path().join("x").join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        assert!(strata_model_link(&mine).is_err());
+        assert!(real.is_dir());
+        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+    }
+
+    /// Strata's `.cmd` gets every argument whole: a space in a path, a `&` or `%` in a name.
+    #[cfg(windows)]
+    #[test]
+    fn strata_s_launcher_gets_its_arguments_untouched() {
+        let _one = ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
+        unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path().join("e")) };
+        let bin = dir.path().join("John Doe").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("strata.cmd");
+        std::fs::write(&program, "@echo off\r\necho [%1] [%2] [%3]\r\n").unwrap();
+        let out = run_strata(&program, &[r"C:\Users\John Doe\m", "R&D", "100%"]).unwrap();
+        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        assert!(out.contains("John Doe"), "{out}");
+        assert!(out.contains("R&D"), "{out}");
+        assert!(out.contains("100%"), "{out}");
     }
 
     #[test]

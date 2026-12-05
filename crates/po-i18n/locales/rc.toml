@@ -647,3 +647,11 @@ en = "Every version: {link}"
 [rc.account_note]
 fr = "Astuce : suivez et continuez vos sessions depuis votre téléphone. /rc vous guide, une étape à la fois."
 en = "Tip: follow and continue your sessions from your phone. /rc walks you through it, one step at a time."
+
+[rc.cli.waiting]
+fr = "En attente de la validation sur GitHub… (Ctrl+C pour abandonner)"
+en = "Waiting for GitHub to validate the code… (Ctrl+C to give up)"
+
+[rc.cli.connected]
+fr = "Connecté avec le compte {login}. Ensuite : po rc mobile (l'app sur le téléphone)."
+en = "Connected with the account {login}. Next: po rc mobile (the app on the phone)."
