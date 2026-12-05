@@ -327,6 +327,18 @@ pub struct OptimizeInfo {
     pub applied: bool,
     /// Measured with the Strata Po installed (its flags), not llama.cpp (cards, cache, flags).
     pub strata: bool,
+    /// When it ended, on which machine (cards, memory) and with which engine build: what makes a
+    /// kept optimization still true.
+    pub date: String,
+    pub machine: String,
+    pub engine_version: String,
+    /// The best setting's speeds.
+    pub best_write_tps: Option<f64>,
+    pub best_read_tps: Option<f64>,
+    /// Kept from an earlier run (not the one in progress).
+    pub saved: bool,
+    /// Measured on another machine or engine build than this one's now: to be redone.
+    pub stale: bool,
     pub error: Option<String>,
 }
 
@@ -919,6 +931,12 @@ pub enum Request {
     /// Keeps the best setting found as the model's own.
     OptimizeApply,
     OptimizeCancel,
+    /// The optimization kept for this model on this PC, if one was run (none: never optimized).
+    OptimizeSaved { model: String },
+    /// Keeps the best setting of the optimization kept for this model as its own.
+    OptimizeApplySaved { model: String },
+    /// Every optimization kept on this PC.
+    Optimizations,
     /// Measures the speed of the local model loaded now (in the background: follow it with
     /// [`Request::Benches`]).
     BenchRun {
@@ -1113,6 +1131,7 @@ pub enum Reply {
     Commands { commands: Vec<CommandInfo> },
     Usage { usage: MachineUsage },
     Optimize { state: Option<Box<OptimizeInfo>> },
+    Optimizations { list: Vec<OptimizeInfo> },
     /// The models measured, the latest first; `running`: what a measure in progress is doing.
     Benches {
         benches: Vec<BenchInfo>,

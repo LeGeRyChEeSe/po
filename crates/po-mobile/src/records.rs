@@ -972,6 +972,14 @@ pub struct OptimizeRec {
     pub best_label: Option<String>,
     pub applied: bool,
     pub error: Option<String>,
+    pub strata: bool,
+    pub date: String,
+    pub engine_version: String,
+    pub best_write_tps: Option<f64>,
+    pub best_read_tps: Option<f64>,
+    /// Kept from an earlier run; `stale`: measured on other hardware or engine build.
+    pub saved: bool,
+    pub stale: bool,
 }
 
 /// One setting tried.
@@ -1002,6 +1010,13 @@ impl From<po_wire::OptimizeInfo> for OptimizeRec {
             best_label: o.best_label,
             applied: o.applied,
             error: o.error,
+            strata: o.strata,
+            date: o.date,
+            engine_version: o.engine_version,
+            best_write_tps: o.best_write_tps,
+            best_read_tps: o.best_read_tps,
+            saved: o.saved,
+            stale: o.stale,
         }
     }
 }

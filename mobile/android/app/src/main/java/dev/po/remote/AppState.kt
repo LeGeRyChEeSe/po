@@ -997,6 +997,18 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.optimizeStart(pc, model, context, full) }) { loadOptimize(pc) }
     }
 
+    /** The optimization kept for a model on a PC, read on demand (a page, a model's card). */
+    fun optimizeSaved(pc: String, model: String, done: (uniffi.po_mobile.OptimizeRec?) -> Unit) {
+        app.io.execute {
+            val result = runCatching { app.core.optimizeSaved(pc, model) }
+            ui { done(result.getOrNull()) }
+        }
+    }
+
+    fun optimizeApplySaved(pc: String, model: String, done: () -> Unit) {
+        work(null, { app.core.optimizeApplySaved(pc, model) }) { toast = it; done() }
+    }
+
     fun optimizeApply(pc: String) {
         work(null, { app.core.optimizeApply(pc) }) { toast = it; loadOptimize(pc) }
     }

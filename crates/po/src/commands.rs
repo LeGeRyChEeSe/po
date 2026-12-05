@@ -471,9 +471,23 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 }
                 None => reply.dim(po_i18n::t!("optimize.usage")),
             },
-            Some("apply" | "appliquer") => match crate::optimize::apply() {
+            // `/optimize apply`: the run just ended; `/optimize apply <model>`: the one kept for it.
+            Some("apply" | "appliquer") => match rest.first().map(|m| crate::optimize::apply_saved(m)).unwrap_or_else(crate::optimize::apply) {
                 Ok(text) => reply.accent(text),
                 Err(e) => reply.warn(e),
+            },
+            Some("list" | "liste") => {
+                for line in crate::optimize::listing() {
+                    reply.dim(line);
+                }
+            }
+            Some("show" | "voir") => match rest.first().and_then(|m| crate::optimize::saved(m)) {
+                Some(s) => {
+                    for line in crate::optimize::describe(&s) {
+                        reply.dim(line);
+                    }
+                }
+                None => reply.warn(po_i18n::t!("optimize.never", model = rest.first().copied().unwrap_or(""))),
             },
             Some("stop" | "arreter" | "arrêter") => {
                 crate::optimize::cancel();

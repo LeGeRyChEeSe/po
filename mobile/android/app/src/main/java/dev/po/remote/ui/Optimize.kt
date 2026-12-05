@@ -52,9 +52,15 @@ import uniffi.po_mobile.OptimizeStepRec
 fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
     val pc = screen.pc
     val o = state.optimizeFor(pc)
+    // The optimization kept for this model on the PC (an earlier run, Po restarted since): shown
+    // when none of its runs is in progress; "Start over" sets up a new one.
+    var kept by remember(screen.model) { mutableStateOf<uniffi.po_mobile.OptimizeRec?>(null) }
+    var fresh by remember(screen.model) { mutableStateOf(false) }
     // The run shown is this model's (another model's finished run is not this page's).
-    val mine = o?.takeIf { state.optimizeIsFor(pc, screen.model) }
+    val live = o?.takeIf { state.optimizeIsFor(pc, screen.model) }
+    val mine = live ?: kept?.takeIf { !fresh }
     LaunchedEffect(pc) { state.loadOptimize(pc) }
+    LaunchedEffect(pc, screen.model, live?.running) { state.optimizeSaved(pc, screen.model) { kept = it } }
     LaunchedEffect(mine?.running == true, pc) {
         while (state.optimizeFor(pc)?.running == true) {
             delay(1500)
@@ -78,13 +84,13 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
                     if (mine == null || (!mine.running && mine.steps.isEmpty())) {
                         item { Setup(state, screen, mine?.error) }
                     } else {
-                        item { Progress(state, pc, mine) }
+                        item { Progress(state, pc, mine) { state.optimizeSaved(pc, screen.model) { kept = it } } }
                         val fastest = mine.steps.mapNotNull { it.writeTps }.maxOrNull() ?: 1.0
                         // Keyed by position: two steps may share a name (a setting measured again).
                         val n = mine.steps.size
                         itemsIndexed(mine.steps.reversed(), key = { i, _ -> n - 1 - i }) { _, step -> StepCard(step, fastest) }
                         if (!mine.running) item {
-                            ActionPill(stringResource(R.string.op_again)) { state.optimizeForget(pc) }
+                            ActionPill(stringResource(R.string.op_again)) { state.optimizeForget(pc); fresh = true }
                         }
                     }
                 }
@@ -117,7 +123,7 @@ private fun Setup(state: AppState, screen: Screen.Optimize, error: String?) {
 }
 
 @Composable
-private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRec) {
+private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRec, reload: () -> Unit) {
     val po = LocalPo.current
     val fraction by animateFloatAsState(if (o.total == 0u) 0f else o.done.toFloat() / o.total.toFloat(), label = "progress")
     CutCard(if (o.running) MaterialTheme.colorScheme.primary else po.ok) {
@@ -133,18 +139,24 @@ private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRe
             }
             LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
             o.current?.let { Text(stringResource(R.string.op_current, it), fontSize = 13.sp) }
+            // Kept from an earlier run: when, with which engine, whether it still holds.
+            if (o.saved) Text(stringResource(R.string.op_saved_on, o.date, o.engineVersion.ifBlank { "?" }), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (o.stale) Text(stringResource(R.string.op_stale), fontSize = 13.sp, color = po.warn)
             val time = buildString {
                 append(stringResource(R.string.op_elapsed, minutes(o.elapsedSecs)))
                 if (o.running && o.etaSecs > 0u) append(" · " + stringResource(R.string.op_eta, minutes(o.etaSecs)))
             }
             Text(time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             o.bestLabel?.let { Text(stringResource(R.string.op_best, it), fontSize = 14.sp, color = po.ok, fontWeight = FontWeight.Bold) }
+            o.bestWriteTps?.let { w -> Text(stringResource(R.string.op_speeds, w.toInt(), (o.bestReadTps ?: 0.0).toInt()), fontSize = 13.sp, color = po.ok) }
             if (o.error != null) Text(o.error!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             when {
                 o.running -> ActionPill(stringResource(R.string.op_cancel)) { state.optimizeCancel(pc) }
                 o.applied -> Text(stringResource(R.string.op_applied), fontSize = 13.sp, color = po.ok)
                 o.bestLabel != null -> {
-                    ActionPill(stringResource(R.string.op_apply), on = true) { state.optimizeApply(pc) }
+                    ActionPill(stringResource(R.string.op_apply), on = true) {
+                        if (o.saved) state.optimizeApplySaved(pc, o.model) { reload() } else { state.optimizeApply(pc); reload() }
+                    }
                     Text(stringResource(R.string.op_apply_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

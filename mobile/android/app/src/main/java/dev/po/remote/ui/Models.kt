@@ -114,9 +114,9 @@ internal fun ModelFacts(engine: String, quant: String?, origin: String?, params:
 
 /** A model the PC can start, as the choice shows it: its whole name, then its facts. */
 @Composable
-internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null, kept: ((((uniffi.po_mobile.OptimizeRec?) -> Unit)) -> Unit)? = null, onClick: () -> Unit) {
     var details by remember { mutableStateOf(false) }
-    if (details) ModelDetails(m, onOptimize?.let { go -> { details = false; go() } }) { details = false }
+    if (details) ModelDetails(m, onOptimize?.let { go -> { details = false; go() } }, kept) { details = false }
     val edge = when {
         m.loaded -> LocalPo.current.ok
         m.default -> MaterialTheme.colorScheme.primary
@@ -184,7 +184,7 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (Mo
                 LazyColumn(Modifier.heightIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(list, key = { it.id }) { m ->
                         val optimize = { onClose(); state.go(dev.po.remote.Screen.Optimize(pc, m.id, m.label)) }
-                        ModelChoiceCard(m, onOptimize = optimize) { if (!m.loaded && (m.fit == "too_big" || m.fits == false)) risky = m else onPick(m) } }
+                        ModelChoiceCard(m, onOptimize = optimize, kept = { done -> state.optimizeSaved(pc, m.id, done) }) { if (!m.loaded && (m.fit == "too_big" || m.fits == false)) risky = m else onPick(m) } }
                     item { ModelOffers(state, pc) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
@@ -428,7 +428,10 @@ internal fun ModelOffers(state: AppState, pc: String) {
 
 /** Everything Po knows of a model: what it is, how it would run, and what it measured here. */
 @Composable
-private fun ModelDetails(m: ModelChoiceRec, onOptimize: (() -> Unit)?, onClose: () -> Unit) {
+private fun ModelDetails(m: ModelChoiceRec, onOptimize: (() -> Unit)?, kept: ((((uniffi.po_mobile.OptimizeRec?) -> Unit)) -> Unit)?, onClose: () -> Unit) {
+    // The optimization kept for it on this PC, if it was optimized: its best setting, at a glance.
+    var optimized by remember(m.id) { mutableStateOf<uniffi.po_mobile.OptimizeRec?>(null) }
+    LaunchedEffect(m.id) { kept?.invoke { optimized = it } }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(m.label, fontWeight = FontWeight.Bold) },
@@ -455,6 +458,13 @@ private fun ModelDetails(m: ModelChoiceRec, onOptimize: (() -> Unit)?, onClose: 
                     else -> null
                 }
                 fit?.let { Text(stringResource(it), fontSize = 13.sp) }
+                optimized?.let { o ->
+                    Overline(stringResource(R.string.op_card_title))
+                    val speed = o.bestWriteTps?.let { " · ${it.toInt()} tok/s" } ?: ""
+                    Text((o.bestLabel ?: "") + speed, fontSize = 13.sp, color = if (o.stale) LocalPo.current.warn else LocalPo.current.ok)
+                    Text(stringResource(if (o.applied) R.string.op_card_applied else R.string.op_card_not_applied, o.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (o.stale) Text(stringResource(R.string.op_stale), fontSize = 12.sp, color = LocalPo.current.warn)
+                }
                 m.file?.let { Text(it, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         },

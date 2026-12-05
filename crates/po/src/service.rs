@@ -1537,6 +1537,16 @@ impl Backend for Service {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },
+            // Kept optimizations: read from disk (an engine's version asked: blocking, briefly).
+            Request::OptimizeSaved { model } => {
+                let state = tokio::task::spawn_blocking(move || crate::optimize::saved(&model)).await.ok().flatten();
+                Reply::Optimize { state: state.map(Box::new) }
+            }
+            Request::OptimizeApplySaved { model } => match tokio::task::spawn_blocking(move || crate::optimize::apply_saved(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
+            Request::Optimizations => Reply::Optimizations { list: crate::optimize::saved_all() },
             Request::OptimizeCancel => {
                 crate::optimize::cancel();
                 Reply::Done { text: String::new() }

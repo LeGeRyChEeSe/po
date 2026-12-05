@@ -861,4 +861,9 @@
     <string name="op_open_hint_strata">Avec le Strata installé par Po : Po essaie les cartes, la mémoire de conversation et le brouillon, mesure chacun et garde le meilleur. Cela peut être long.</string>
     <string name="op_short">Optimiser</string>
     <string name="op_cockpit">Optimisation de %1$s</string>
+    <string name="op_saved_on">Optimisé le %1$s (moteur %2$s)</string>
+    <string name="op_stale">Mesuré sur un autre matériel ou une autre version du moteur : à refaire pour un réglage sûr.</string>
+    <string name="op_card_title">Optimisé sur ce PC</string>
+    <string name="op_card_applied">Réglage utilisé depuis le %1$s</string>
+    <string name="op_card_not_applied">Mesuré le %1$s, pas encore utilisé (page Optimiser)</string>
 </resources>

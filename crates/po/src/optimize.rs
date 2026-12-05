@@ -367,6 +367,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             s.best_cache = None;
         }
     });
+    finish(true, best.as_ref().map(|b| b.2));
     if let Some((label, flags, (w, r))) = best {
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let _ = crate::bench::add(po_wire::BenchInfo {
@@ -509,6 +510,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             s.best_label = Some(c.label.clone());
         }
     });
+    finish(false, best.as_ref().map(|b| b.1));
     if let Some((c, (w, r))) = best {
         // Kept with the other measures: the Bancs page shows it.
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
@@ -583,9 +585,35 @@ fn score((write, read): (f64, f64)) -> f64 {
     write + read / 100.0
 }
 
+/// Every optimization kept on this PC, a line each: the model, its best, when, still true or not.
+pub fn listing() -> Vec<String> {
+    let machine = crate::machine_signature();
+    let list = saved_all();
+    if list.is_empty() {
+        return vec![t!("optimize.none_kept").to_owned(), t!("optimize.usage").to_owned()];
+    }
+    let mut out = vec![t!("optimize.kept_title").to_owned()];
+    for o in list {
+        let speed = o.best_write_tps.map(|w| format!("{w:.0} t/s")).unwrap_or_default();
+        let engine = if o.strata { "Strata" } else { "llama.cpp" };
+        let mut flags = Vec::new();
+        if o.applied {
+            flags.push(t!("optimize.flag_applied").to_owned());
+        }
+        if o.machine != machine {
+            flags.push(t!("optimize.flag_other_machine").to_owned());
+        }
+        out.push(format!("  {:<40} {} · {} · {speed} · {} {}", o.model, o.best_label.unwrap_or_default(), engine, o.date, flags.join(" ")));
+    }
+    out.push(t!("optimize.list_hint").to_owned());
+    out
+}
+
 /// Where an optimization stands, in a few lines (a session's `/optimize`).
 pub fn describe(s: &OptimizeInfo) -> Vec<String> {
-    let mut out = vec![if s.running {
+    let mut out = vec![if s.saved {
+        t!("optimize.state_saved", model = s.model.clone(), date = s.date.clone(), engine = s.engine_version.clone()).to_owned()
+    } else if s.running {
         t!("optimize.state_running", model = s.model.clone(), done = s.done, total = s.total, eta = s.eta_secs / 60).to_owned()
     } else {
         t!("optimize.state_done", model = s.model.clone(), done = s.done).to_owned()
@@ -600,10 +628,111 @@ pub fn describe(s: &OptimizeInfo) -> Vec<String> {
     if let Some(e) = &s.error {
         out.push(e.clone());
     }
+    if s.stale {
+        out.push(t!("optimize.stale").to_owned());
+    }
     if !s.running && s.best_label.is_some() && !s.applied {
-        out.push(t!("optimize.apply_hint").to_owned());
+        out.push(if s.saved { t!("optimize.apply_saved_hint", model = s.model.clone()).to_owned() } else { t!("optimize.apply_hint").to_owned() });
     }
     out
+}
+
+// ---- Kept optimizations: what was measured, on which machine and engine, the best of it ----
+
+fn store_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|d| d.join("po").join("optimizations.json"))
+}
+
+/// Every optimization kept on this PC, the latest first.
+pub fn saved_all() -> Vec<OptimizeInfo> {
+    let mut list: Vec<OptimizeInfo> = store_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    list.sort_by(|a, b| b.date.cmp(&a.date));
+    list
+}
+
+fn save_all(list: &[OptimizeInfo]) -> Result<(), String> {
+    let path = store_path().ok_or("no config folder")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// Keeps a finished run: one per model, machine and engine (the latest replaces the former).
+fn keep(run: &OptimizeInfo) {
+    let mut list = saved_all();
+    kept_with(&mut list, run);
+    let _ = save_all(&list);
+}
+
+fn kept_with(list: &mut Vec<OptimizeInfo>, run: &OptimizeInfo) {
+    list.retain(|o| !(o.model == run.model && o.machine == run.machine && o.strata == run.strata));
+    let mut kept = run.clone();
+    kept.running = false;
+    kept.current = None;
+    kept.eta_secs = 0;
+    kept.saved = false;
+    kept.stale = false;
+    list.insert(0, kept);
+}
+
+/// Of the runs kept, the one for `model` (its own name or the one asked) on `machine` first.
+fn find_saved<'a>(all: &'a [OptimizeInfo], model: &str, machine: &str) -> Option<&'a OptimizeInfo> {
+    let wanted = model.to_lowercase();
+    let mine = |o: &&OptimizeInfo| o.model.to_lowercase() == wanted || o.asked.to_lowercase() == wanted;
+    all.iter().filter(mine).find(|o| o.machine == machine).or_else(|| all.iter().find(mine))
+}
+
+/// The engine build an optimization measures with now (a new build can change the best setting).
+fn engine_version(strata: bool) -> String {
+    if strata {
+        return po_local::install::installs(po_local::install::STRATA).into_iter().find(|i| i.active).map(|i| i.receipt.release).unwrap_or_default();
+    }
+    let prefs = po_local::prefs::LocalPrefs::load();
+    po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs))
+        .located
+        .and_then(|l| po_local::llama::version(&l.path, Duration::from_millis(1500)))
+        .unwrap_or_default()
+}
+
+/// The optimization kept for `model` on this PC (by its own name or the one it was asked under),
+/// marked stale when measured on another machine or engine build than this one's now.
+pub fn saved(model: &str) -> Option<OptimizeInfo> {
+    let machine = crate::machine_signature();
+    let all = saved_all();
+    // This machine's first; another machine's (a changed card) only to say it must be redone.
+    let found = find_saved(&all, model, &machine)?.clone();
+    let stale = found.machine != machine || found.engine_version != engine_version(found.strata);
+    Some(OptimizeInfo { saved: true, stale, ..found })
+}
+
+/// Marks the kept run of `model` as applied.
+fn mark_applied(model: &str, strata: bool) {
+    let machine = crate::machine_signature();
+    let mut list = saved_all();
+    for o in list.iter_mut().filter(|o| o.model == model && o.machine == machine && o.strata == strata) {
+        o.applied = true;
+    }
+    let _ = save_all(&list);
+}
+
+/// Ends a run: its date, machine, engine build and best speeds written, then kept (a run stopped
+/// before any setting was measured is not).
+fn finish(strata: bool, best: Option<(f64, f64)>) {
+    let machine = crate::machine_signature();
+    let version = engine_version(strata);
+    update(|s| {
+        s.date = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        s.machine = machine;
+        s.engine_version = version;
+        s.best_write_tps = best.map(|b| b.0);
+        s.best_read_tps = best.map(|b| b.1);
+    });
+    if let Some(s) = state()
+        && s.best_label.is_some()
+    {
+        keep(&s);
+    }
 }
 
 /// Keeps the best setting found in the model's settings: its cards, its cache, its flags.
@@ -612,6 +741,19 @@ pub fn apply() -> Result<String, String> {
     if s.running {
         return Err(t!("optimize.still_running").to_owned());
     }
+    apply_run(&s)
+}
+
+/// Keeps the best setting of the optimization kept for `model` (run earlier, Po restarted since).
+pub fn apply_saved(model: &str) -> Result<String, String> {
+    let s = saved(model).ok_or_else(|| t!("optimize.nothing").to_owned())?;
+    if s.machine != crate::machine_signature() {
+        return Err(t!("optimize.other_machine").to_owned());
+    }
+    apply_run(&s)
+}
+
+fn apply_run(s: &OptimizeInfo) -> Result<String, String> {
     let label = s.best_label.clone().ok_or_else(|| t!("optimize.nothing").to_owned())?;
     let mut prefs = po_local::prefs::LocalPrefs::load();
     let profile = prefs.model_mut(&s.model);
@@ -626,8 +768,13 @@ pub fn apply() -> Result<String, String> {
     profile.context = Some(s.context);
     profile.tuned = (!s.best_tuned.is_empty()).then(|| s.best_tuned.clone());
     prefs.save().map_err(|e| e.to_string())?;
-    update(|st| st.applied = true);
-    Ok(t!("optimize.applied", label = label, model = s.model).to_owned())
+    update(|st| {
+        if st.model == s.model {
+            st.applied = true;
+        }
+    });
+    mark_applied(&s.model, s.strata);
+    Ok(t!("optimize.applied", label = label, model = s.model.clone()).to_owned())
 }
 
 /// Starts an optimization in the background (the service, for the phone).
@@ -650,6 +797,27 @@ pub fn start(ask: Ask) -> Result<(), String> {
 /// `po optimize <model> [contexte] [complet]`: the same, in the terminal, its steps printed.
 pub async fn command(argument: Option<&str>) -> Result<(), String> {
     let words: Vec<&str> = argument.unwrap_or("").split_whitespace().collect();
+    // What was kept: every model optimized on this PC, one of them in full, or its best kept.
+    match words.as_slice() {
+        [] | ["list" | "liste"] => {
+            for line in listing() {
+                println!("{line}");
+            }
+            return Ok(());
+        }
+        ["show" | "voir", model] => {
+            let s = saved(model).ok_or_else(|| t!("optimize.never", model = *model).to_owned())?;
+            for line in describe(&s) {
+                println!("{line}");
+            }
+            return Ok(());
+        }
+        ["apply" | "appliquer", model] => {
+            println!("{}", apply_saved(model)?);
+            return Ok(());
+        }
+        _ => {}
+    }
     let Some(model) = words.first().map(|w| (*w).to_owned()) else {
         return Err(t!("optimize.usage").to_owned());
     };
@@ -712,6 +880,33 @@ mod tests {
         let best = ranked.iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).unwrap();
         assert_eq!(best.0, "strata");
         assert!((ranked.iter().find(|r| r.0 == "q4_0").unwrap().2.0 - 63.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_optimization_is_kept_per_model_machine_and_engine_the_latest_replacing_the_former() {
+        let run = |model: &str, machine: &str, strata: bool, date: &str| OptimizeInfo {
+            model: model.into(),
+            asked: model.to_lowercase(),
+            machine: machine.into(),
+            strata,
+            date: date.into(),
+            running: true,
+            best_label: Some("all on the cards".into()),
+            ..Default::default()
+        };
+        let mut list = Vec::new();
+        kept_with(&mut list, &run("Qwen4-IQ3_S", "pc-a", false, "1"));
+        kept_with(&mut list, &run("Qwen4-IQ3_S", "pc-a", true, "2"));
+        kept_with(&mut list, &run("Gemma", "pc-a", false, "3"));
+        kept_with(&mut list, &run("Qwen4-IQ3_S", "pc-a", false, "4"));
+        assert_eq!(list.len(), 3, "the same model, machine and engine: replaced");
+        assert!(list.iter().all(|o| !o.running), "kept as ended");
+        let found = find_saved(&list, "qwen4-iq3_s", "pc-a").unwrap();
+        assert_eq!(found.date, "4", "the latest, found by the name it was asked under too");
+        // Another machine's run is found only when this one has none (to say: redo it).
+        kept_with(&mut list, &run("Mistral", "pc-b", false, "5"));
+        assert_eq!(find_saved(&list, "Mistral", "pc-a").unwrap().machine, "pc-b");
+        assert!(find_saved(&list, "Unknown", "pc-a").is_none());
     }
 
     #[test]

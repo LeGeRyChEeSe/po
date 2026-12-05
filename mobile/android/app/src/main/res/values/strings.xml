@@ -860,4 +860,9 @@
     <string name="op_open_hint_strata">With the Strata Po installed: Po tries the cards, the conversation memory and the drafter, measures each and keeps the best. It can take long.</string>
     <string name="op_short">Optimize</string>
     <string name="op_cockpit">Optimizing %1$s</string>
+    <string name="op_saved_on">Optimized on %1$s (engine %2$s)</string>
+    <string name="op_stale">Measured on other hardware or another engine version: redo it for a sure setting.</string>
+    <string name="op_card_title">Optimized on this PC</string>
+    <string name="op_card_applied">Setting used since %1$s</string>
+    <string name="op_card_not_applied">Measured on %1$s, not used yet (Optimize page)</string>
 </resources>

@@ -367,8 +367,8 @@ fr = "/optimize apply garde le meilleur pour ce modèle."
 en = "/optimize apply keeps the best for this model."
 
 [optimize.usage]
-fr = "po optimize <modèle> [contexte, ex. 64k] [complet]"
-en = "po optimize <model> [context, e.g. 64k] [full]"
+fr = "po optimize <modèle> [contexte, ex. 64k] [complet] · po optimize list · po optimize show <modèle> · po optimize apply <modèle>"
+en = "po optimize <model> [context, e.g. 64k] [full] · po optimize list · po optimize show <model> · po optimize apply <model>"
 
 [installs.strata.started]
 fr = "Installation de Strata (version recommandée par Po) en arrière-plan : /engines strata montre où elle en est."
@@ -377,3 +377,43 @@ en = "Installing Strata (the version Po recommends) in the background: /engines 
 [installs.strata.isolated]
 fr = "Elle va dans le dossier de Po et ne touche pas à un Strata déjà présent. Mise à jour automatique quand Po recommande une nouvelle version (désactivable : po engines auto off strata)."
 en = "It goes in Po's folder and leaves any Strata already there as it is. Updated automatically when Po recommends a new version (can be turned off: po engines auto off strata)."
+
+[optimize.never]
+fr = "{model} n'a jamais été optimisé sur ce PC : po optimize {model} le fait."
+en = "{model} was never optimized on this PC: po optimize {model} does it."
+
+[optimize.none_kept]
+fr = "Aucun modèle optimisé sur ce PC pour l'instant."
+en = "No model optimized on this PC yet."
+
+[optimize.kept_title]
+fr = "Modèles optimisés sur ce PC (le meilleur réglage de chacun) :"
+en = "Models optimized on this PC (each one's best setting):"
+
+[optimize.flag_applied]
+fr = "[appliqué]"
+en = "[applied]"
+
+[optimize.flag_other_machine]
+fr = "[autre matériel : à refaire]"
+en = "[other hardware: to redo]"
+
+[optimize.list_hint]
+fr = "po optimize show <modèle> : le détail · po optimize apply <modèle> : garder son meilleur réglage"
+en = "po optimize show <model>: the details · po optimize apply <model>: keep its best setting"
+
+[optimize.state_saved]
+fr = "Optimisation de {model} du {date} (moteur {engine}) :"
+en = "Optimization of {model} from {date} (engine {engine}):"
+
+[optimize.stale]
+fr = "Mesurée sur un autre matériel ou une autre version du moteur : à refaire pour un réglage sûr."
+en = "Measured on other hardware or another engine version: redo it for a sure setting."
+
+[optimize.apply_saved_hint]
+fr = "po optimize apply {model} garde ce meilleur réglage."
+en = "po optimize apply {model} keeps this best setting."
+
+[optimize.other_machine]
+fr = "Cette optimisation a été mesurée sur un autre matériel : relancez-la sur celui-ci."
+en = "This optimization was measured on other hardware: run it again on this one."

@@ -1048,6 +1048,20 @@ impl PoCore {
         self.done(&pc, Request::OptimizeApply, 20)
     }
 
+    /// The optimization kept for this model on the PC (none: never optimized there).
+    pub fn optimize_saved(&self, pc: String, model: String) -> Result<Option<OptimizeRec>, CoreError> {
+        match self.call(&pc, Request::OptimizeSaved { model }, 20)? {
+            Reply::Optimize { state } => Ok(state.map(|s| OptimizeRec::from(*s))),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Keeps the best setting of the optimization kept for this model.
+    pub fn optimize_apply_saved(&self, pc: String, model: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::OptimizeApplySaved { model }, 20)
+    }
+
     pub fn optimize_cancel(&self, pc: String) -> Result<String, CoreError> {
         self.done(&pc, Request::OptimizeCancel, 20)
     }
