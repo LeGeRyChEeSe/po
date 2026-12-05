@@ -253,6 +253,75 @@ pub fn profile_overrides(profile: &crate::prefs::ModelProfile, game: bool, cpu_t
     out
 }
 
+/// The picture reader beside a model (`mmproj-*.gguf` in its folder), if it has one.
+pub fn mmproj_beside(model: &Path) -> Option<PathBuf> {
+    let dir = model.parent()?;
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy().to_lowercase();
+                n.starts_with("mmproj") && n.ends_with(".gguf")
+            })
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// The flags that make a llama.cpp server read pictures as the profile asks (`vision`): its
+/// reader, and where it runs - `cpu`, the model's cards, or one card given by its number, named
+/// as the server numbers the cards it sees (`env`: the cards made visible, in their order).
+pub fn vision_overrides(profile: &crate::prefs::ModelProfile, model: &Path, env: &[(String, String)]) -> Vec<(String, Option<String>)> {
+    let Some(vision) = profile.vision.as_deref() else { return Vec::new() };
+    let Some(mmproj) = mmproj_beside(model) else { return Vec::new() };
+    let mut out = vec![("--mmproj".to_owned(), Some(mmproj.display().to_string()))];
+    match vision {
+        "cpu" => out.push(("--no-mmproj-offload".to_owned(), None)),
+        "on" => {}
+        card => {
+            // The card's place among those made visible (CUDA_VISIBLE_DEVICES=1,0: card 1 is the
+            // server's CUDA0); none set: all visible, its own number.
+            let set = env.iter().find(|(k, _)| k.ends_with("VISIBLE_DEVICES"));
+            let prefix = match set.map(|(k, _)| k.as_str()) {
+                Some("HIP_VISIBLE_DEVICES") => "ROCm",
+                Some("GGML_VK_VISIBLE_DEVICES") => "Vulkan",
+                _ => "CUDA",
+            };
+            let index = match set {
+                Some((_, list)) => list.split(',').map(str::trim).position(|c| c == card),
+                None => card.parse::<usize>().ok(),
+            };
+            // A card the server does not see: the reader goes with the model.
+            if let Some(i) = index {
+                out.push(("--mmproj-device".to_owned(), Some(format!("{prefix}{i}"))));
+            }
+        }
+    }
+    out
+}
+
+/// What a llama.cpp model starts with as its profile says: its plan for the cards chosen and the
+/// context asked, the cards made visible, and the profile's flags (cache, sampling, kept
+/// optimization, pictures). One recipe for a session and `po load` alike.
+pub fn profile_launch(
+    info: &crate::gguf::GgufInfo,
+    model: &Path,
+    hardware: &crate::Hardware,
+    profile: &crate::prefs::ModelProfile,
+    game: bool,
+) -> (crate::plan::LaunchPlan, Vec<(String, String)>, LaunchOptions) {
+    let request = crate::plan::PlanRequest { desired_context: profile.context.unwrap_or(crate::plan::PlanRequest::default().desired_context), ..Default::default() };
+    let placement = profile.placement.clone().unwrap_or_default();
+    let plan = crate::plan::plan_placed(info, hardware, &request, &placement);
+    let env = plan.device_env(hardware);
+    let mut overrides = profile_overrides(profile, game, hardware.cpu_threads);
+    overrides.extend(vision_overrides(profile, model, &env));
+    (plan, env, LaunchOptions { overrides, low_priority: game, ..Default::default() })
+}
+
 /// Where a server started on `port` writes its output.
 pub fn log_path(port: u16) -> PathBuf {
     std::env::temp_dir().join(format!("po-llama-{port}.log"))
@@ -1376,6 +1445,30 @@ mod tests {
         assert!(joined.contains("--temp 0.6") && joined.contains("--min-p 0") && joined.contains("--reasoning off"));
         assert!(args.last().is_some_and(|a| a == "--no-mmap"), "a flag without value is appended as is");
         assert!(joined.contains("-m m.gguf"), "the model stays");
+    }
+
+    #[test]
+    fn pictures_are_read_where_the_profile_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf");
+        std::fs::write(&model, b"m").unwrap();
+        let with = |vision: &str| crate::prefs::ModelProfile { vision: Some(vision.into()), ..Default::default() };
+        let pinned = vec![("CUDA_DEVICE_ORDER".to_owned(), "PCI_BUS_ID".to_owned()), ("CUDA_VISIBLE_DEVICES".to_owned(), "1,0".to_owned())];
+        // No reader beside the model: nothing, whatever the profile says.
+        assert!(vision_overrides(&with("on"), &model, &pinned).is_empty());
+        let mmproj = dir.path().join("mmproj-BF16.gguf");
+        std::fs::write(&mmproj, b"v").unwrap();
+        let reader = ("--mmproj".to_owned(), Some(mmproj.display().to_string()));
+        assert!(vision_overrides(&crate::prefs::ModelProfile::default(), &model, &pinned).is_empty(), "off unless asked");
+        assert_eq!(vision_overrides(&with("on"), &model, &pinned), [reader.clone()]);
+        assert_eq!(vision_overrides(&with("cpu"), &model, &pinned), [reader.clone(), ("--no-mmproj-offload".to_owned(), None)]);
+        // Card 0 is the server's second (CUDA_VISIBLE_DEVICES=1,0): CUDA1; card 1: CUDA0.
+        assert_eq!(vision_overrides(&with("0"), &model, &pinned)[1], ("--mmproj-device".to_owned(), Some("CUDA1".to_owned())));
+        assert_eq!(vision_overrides(&with("1"), &model, &pinned)[1], ("--mmproj-device".to_owned(), Some("CUDA0".to_owned())));
+        // A card the server does not see: the reader follows the model.
+        assert_eq!(vision_overrides(&with("3"), &model, &pinned), [reader]);
+        // Nothing pinned: every card visible, by its own number.
+        assert_eq!(vision_overrides(&with("1"), &model, &[])[1].1.as_deref(), Some("CUDA1"));
     }
 
     #[test]

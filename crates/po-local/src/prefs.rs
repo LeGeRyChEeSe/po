@@ -120,6 +120,11 @@ pub struct ModelProfile {
     /// they replace the plan's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuned: Option<String>,
+    /// Reading pictures (llama.cpp: the `mmproj-*.gguf` beside the model): none/`off`, `on` (on
+    /// the model's cards), `cpu` (the processor: the cards' memory kept for the model) or a card
+    /// number (`1`: only the vision on that card, the rest of the model where its plan puts it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<String>,
 }
 
 /// The engine flags a model's kept optimization may hold (llama.cpp's, then Strata's).
@@ -281,6 +286,17 @@ impl ModelProfile {
                 _ if value.to_ascii_lowercase().ends_with(".jinja") => self.template = Some(value.to_owned()),
                 _ => return false,
             },
+            "vision" | "images" => {
+                let v = value.to_ascii_lowercase();
+                match v.as_str() {
+                    _ if clear => self.vision = None,
+                    "off" | "non" | "no" => self.vision = None,
+                    "on" | "oui" | "yes" | "gpu" => self.vision = Some("on".into()),
+                    "cpu" | "processeur" => self.vision = Some("cpu".into()),
+                    n if n.parse::<u32>().is_ok() => self.vision = Some(n.to_owned()),
+                    _ => return false,
+                }
+            }
             // The engine's flags an optimization kept (`--n-cpu-moe 2 -ub 1024`): flags and their
             // plain values only.
             "tuned" | "optimise" | "optimisé" | "optimized" => {

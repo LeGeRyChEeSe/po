@@ -314,28 +314,22 @@ impl LocalManager {
             return Err(po_i18n::t!("chat.localui.no_such_model", index = index));
         };
         let label = entry.label();
-        let request = PlanRequest { desired_context: profile.context.unwrap_or(PlanRequest::default().desired_context), ..PlanRequest::default() };
         // The cards chosen for it, measured now: what another program took meanwhile counts.
         if profile.placement.is_some() {
             self.hardware = Hardware::detect();
         }
+        let (plan, pin, options) = po_local::supervisor::profile_launch(&entry.info, &entry.path, &self.hardware, profile, game);
         let placement = profile.placement.clone().unwrap_or_default();
-        let plan = po_local::plan::plan_placed(&entry.info, &self.hardware, &request, &placement);
+        // It reads pictures when asked and its reader is beside it.
+        let vision = profile.vision.is_some() && po_local::supervisor::mmproj_beside(&entry.path).is_some();
         if !plan.viable {
             return Err(po_i18n::t!("chat.localui.does_not_fit_now", label = label));
         }
-        let threads = self.hardware.cpu_threads;
-        let pin = plan.device_env(&self.hardware);
         let Some(supervisor) = self.supervisor.as_mut() else {
             return Err(po_i18n::t!("chat.localui.server_missing_install").to_owned());
         };
         supervisor.set_env(pin);
         let previous_port = supervisor.running().map(|s| s.port);
-        let options = po_local::supervisor::LaunchOptions {
-            overrides: po_local::supervisor::profile_overrides(profile, game, threads),
-            low_priority: game,
-            ..Default::default()
-        };
         let port = supervisor.start_with(&entry.path, &plan, &options).await.map_err(|err| format!("{label}: {err}"))?;
         // The server it replaced is gone, with every model it served.
         if let Some(old) = previous_port {
@@ -359,7 +353,7 @@ impl LocalManager {
             display_name: format!("{label} (local)"),
             origin: Origin::Local { backend: "llama.cpp".into(), endpoint: base_url.clone() },
             tier: guess_tier(&label),
-            capabilities: Capabilities { tools: true, ..Default::default() },
+            capabilities: Capabilities { tools: true, vision, ..Default::default() },
             context_window: plan.context,
             max_output_tokens: 4096,
             pricing: Pricing::FREE,

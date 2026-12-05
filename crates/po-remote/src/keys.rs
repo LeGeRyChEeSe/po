@@ -122,7 +122,7 @@ pub fn import(label: &str, text: &str, passphrase: Option<&str>) -> Result<KeyIn
     let dir = dir().ok_or_else(|| ImportError::Failed("no data folder".into()))?;
     std::fs::create_dir_all(&dir).map_err(|e| ImportError::Failed(e.to_string()))?;
     let sealed = protect::seal(text.trim().as_bytes()).map_err(ImportError::Failed)?;
-    std::fs::write(dir.join(format!("{id}.key")), sealed).map_err(|e| ImportError::Failed(e.to_string()))?;
+    protect::write_private(&dir, &dir.join(format!("{id}.key")), &sealed).map_err(|e| ImportError::Failed(e.to_string()))?;
     if encrypted && let Some(pass) = passphrase {
         crate::secrets::store(&secret_name(&id), &info.label, pass, true).map_err(ImportError::Failed)?;
     }
@@ -176,6 +176,11 @@ pub fn looks_like_key(name: &str) -> bool {
 #[cfg(windows)]
 mod protect {
     use windows_sys::Win32::Foundation::LocalFree;
+
+    /// Encrypted for this account already (`seal`): written as is.
+    pub fn write_private(_dir: &std::path::Path, file: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+        std::fs::write(file, data)
+    }
     use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 
     fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
@@ -207,7 +212,20 @@ mod protect {
 
 #[cfg(not(windows))]
 mod protect {
-    // Elsewhere, the file's own permissions protect it (0600).
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    /// Elsewhere, kept as `~/.ssh` keeps them: readable by this account only - the folder 0700,
+    /// the file created 0600 (never readable by others, not even for an instant). A plain write
+    /// made it 0644 under the usual umask: readable by every account of the machine (2026-12-05).
+    pub fn write_private(dir: &std::path::Path, file: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        let _ = std::fs::remove_file(file);
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file)?;
+        out.write_all(data)?;
+        out.sync_all()
+    }
+
     pub fn seal(data: &[u8]) -> Result<Vec<u8>, String> {
         Ok(data.to_vec())
     }
@@ -239,8 +257,16 @@ mod tests {
         assert_eq!(import("test", &text, Some("nope")), Err(ImportError::WrongPassphrase));
         let info = import("test", &text, Some("s3cret")).unwrap();
         assert!(info.encrypted && info.kind == "ED25519" && info.public.starts_with("ssh-ed25519 "));
-        let sealed = std::fs::read(dir.path().join(format!("{}.key", info.id))).unwrap();
-        assert!(!String::from_utf8_lossy(&sealed).contains("OPENSSH"), "never in clear on disk");
+        let kept = dir.path().join(format!("{}.key", info.id));
+        // Windows: encrypted for the account; elsewhere: readable by this account only.
+        #[cfg(windows)]
+        assert!(!String::from_utf8_lossy(&std::fs::read(&kept).unwrap()).contains("OPENSSH"), "never in clear on disk");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600, "readable by this account only");
+            assert_eq!(std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         assert!(public.starts_with(info.public.split(' ').take(2).collect::<Vec<_>>().join(" ").as_str()), "the same public key");
         assert!(load(&info.id).is_ok());
         assert_eq!(list().len(), 1);

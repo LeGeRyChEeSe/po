@@ -485,7 +485,9 @@ mod tests {
         assert_eq!(ws.resolve_for_read(&shown).unwrap(), outside);
         assert!(ws.resolve_for_read("../x/../y.txt").unwrap().ends_with("y.txt"));
         assert!(ws.resolve(&shown).is_err(), "writing stays confined");
+        // A share as Windows names it (on Linux, backslashes are a file name's own characters).
+        #[cfg(windows)]
         assert!(ws.resolve_for_read(r"\\server\share\a.txt").is_err(), "a share is never reached");
-        assert!(ws.resolve_for_read("//server/share/a.txt").is_err());
+        assert!(ws.resolve_for_read("//server/share/a.txt").is_err(), "a share is never reached");
     }
 }

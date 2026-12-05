@@ -330,6 +330,12 @@ pub fn stop(id: &str) -> Result<String, String> {
     if !state(&job).running() {
         return Err(format!("{} is not running", job.id));
     }
+    // Stopped is written first: the thread waiting for the process writes its end the moment it
+    // falls, and read a record not yet marked stopped (it then said "ended", on Linux where the
+    // kill is quick).
+    job.stopped = true;
+    job.ended = Some(now());
+    save(&dir, &job).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
         if !win::terminate(&job.id) {
@@ -345,9 +351,6 @@ pub fn stop(id: &str) -> Result<String, String> {
     {
         let _ = std::process::Command::new("kill").args(["-TERM", "--", &format!("-{}", job.pid)]).status();
     }
-    job.stopped = true;
-    job.ended = Some(now());
-    save(&dir, &job).map_err(|e| e.to_string())?;
     Ok(job.label)
 }
 
@@ -381,6 +384,10 @@ pub fn process_alive(pid: u32) -> bool {
     }
     #[cfg(unix)]
     {
+        // Beyond i32, `kill` reads it as negative: -1 means every process (always "alive").
+        if pid == 0 || pid > i32::MAX as u32 {
+            return false;
+        }
         std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
             .stdout(std::process::Stdio::null())

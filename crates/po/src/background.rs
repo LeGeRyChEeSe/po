@@ -479,13 +479,29 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
             let Some(entry) = local.catalog.get(*idx) else {
                 return Err(po_i18n::t!("chat.localui.no_such_model", index = idx + 1).to_owned());
             };
-            if !entry.plan.viable {
+            // As a session starts it: its settings (cards, context, cache, flags an optimization
+            // kept, pictures) - `po load` started the bare plan, so a kept setting was not used.
+            let prefs = po_local::prefs::LocalPrefs::load();
+            let profile = prefs.model(label);
+            let mut hardware = po_local::Hardware::detect();
+            let mut profile = profile;
+            if let Some(placement) = &profile.placement
+                && placement.check(&hardware).is_err()
+            {
+                // Its cards are not all here: the plan decides, without the counts measured on them.
+                profile.placement = None;
+                profile.tuned = profile.tuned.as_deref().and_then(po_local::prefs::tuned_without_layers);
+                hardware = po_local::Hardware::detect();
+            }
+            let (plan, env, options) = po_local::supervisor::profile_launch(&entry.info, &entry.path, &hardware, &profile, prefs.game_mode);
+            if !plan.viable {
                 return Err(po_i18n::t!("chat.localui.does_not_fit_now", label = label).to_owned());
             }
             let Some(supervisor) = local.supervisor.as_mut() else {
                 return Err(po_i18n::t!("chat.localui.server_missing_install").to_owned());
             };
-            let port = supervisor.start(&entry.path, &entry.plan).await.map_err(|e| format!("{label}: {e}"))?;
+            supervisor.set_env(env);
+            let port = supervisor.start_with(&entry.path, &plan, &options).await.map_err(|e| format!("{label}: {e}"))?;
             let pid = supervisor.running().and_then(|r| r.pid());
             supervisor.detach();
             let info = BackgroundServerInfo {

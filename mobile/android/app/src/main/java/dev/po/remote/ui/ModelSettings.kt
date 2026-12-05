@@ -85,6 +85,10 @@ internal fun ModelSettingsSheet(state: AppState, pc: String, model: String, labe
                     valid = number, ownLabel = po) { set("repeat_penalty", it) }
                 OptionRow(state, "model.max_output", stringResource(R.string.mt_max_output), null, listOf("2048", "8192", "32768"), v["max_output"], "16384",
                     valid = { it.toIntOrNull() != null }, shown = k, ownLabel = po) { set("max_output", it) }
+                // Reading pictures (llama.cpp, the model's mmproj file): on its cards, on the
+                // processor, or only the vision on one card (its number).
+                if (!strata) OptionRow(state, "model.vision", stringResource(R.string.mt_vision), null, listOf("on", "cpu", "0", "1"), v["vision"], "1",
+                    numeric = false, ownLabel = po) { set("vision", it) }
             }
             // Po looks for the best settings for this PC itself: placements, then engine settings.
             ActionPill(stringResource(R.string.op_open)) {
