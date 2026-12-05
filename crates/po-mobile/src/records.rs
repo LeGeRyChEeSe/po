@@ -170,6 +170,8 @@ pub struct EngineRec {
     pub certified_ok: bool,
     /// The latest stable release published.
     pub latest: Option<String>,
+    /// llama.cpp's newest build (a nightly).
+    pub newest: Option<String>,
     /// The models the engine itself recommends.
     pub suggested: Vec<String>,
     /// The versions Po installed itself, the one in use first.
@@ -495,6 +497,7 @@ impl From<po_wire::EngineInfo> for EngineRec {
             certified: e.certified,
             certified_ok: e.certified_ok,
             latest: e.latest,
+            newest: e.newest,
             suggested: e.suggested,
             installs: e
                 .installs
@@ -981,6 +984,32 @@ pub struct OptimizeRec {
     pub saved: bool,
     pub stale: bool,
     pub other_machine: bool,
+    /// Right answers of Po's short check ("11/12"): the best setting's, the plain one's.
+    pub best_quality: Option<String>,
+    pub baseline_quality: Option<String>,
+    /// The engine build it was optimized with, the one used now, the folder to go back to.
+    pub engine_label: String,
+    pub engine_now: String,
+    pub engine_back: Option<String>,
+    pub check: Option<EngineCheckRec>,
+}
+
+/// The kept best measured again on another engine build.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EngineCheckRec {
+    pub engine_label: String,
+    pub date: String,
+    pub write_tps: Option<f64>,
+    pub read_tps: Option<f64>,
+    pub quality: Option<String>,
+    /// `same`, `faster`, `slower`, `worse`, `failed`.
+    pub verdict: String,
+    pub error: Option<String>,
+}
+
+/// "11/12", the questions missed after it.
+fn quality_text(q: &po_wire::QualityScore) -> String {
+    if q.missed.is_empty() { format!("{}/{}", q.right, q.total) } else { format!("{}/{} ({})", q.right, q.total, q.missed.join(", ")) }
 }
 
 /// One setting tried.
@@ -992,6 +1021,7 @@ pub struct OptimizeStepRec {
     pub read_tps: Option<f64>,
     pub error: Option<String>,
     pub best: bool,
+    pub quality: Option<String>,
 }
 
 impl From<po_wire::OptimizeInfo> for OptimizeRec {
@@ -1004,7 +1034,7 @@ impl From<po_wire::OptimizeInfo> for OptimizeRec {
             done: o.done,
             total: o.total,
             current: o.current,
-            steps: o.steps.into_iter().map(|s| OptimizeStepRec { label: s.label, settings: s.settings, write_tps: s.write_tps, read_tps: s.read_tps, error: s.error, best: s.best }).collect(),
+            steps: o.steps.into_iter().map(|s| OptimizeStepRec { label: s.label, settings: s.settings, write_tps: s.write_tps, read_tps: s.read_tps, error: s.error, best: s.best, quality: s.quality.as_ref().map(quality_text) }).collect(),
             elapsed_secs: o.elapsed_secs,
             eta_secs: o.eta_secs,
             context: o.context,
@@ -1019,6 +1049,12 @@ impl From<po_wire::OptimizeInfo> for OptimizeRec {
             saved: o.saved,
             stale: o.stale,
             other_machine: o.other_machine,
+            best_quality: o.best_quality.as_ref().map(quality_text),
+            baseline_quality: o.baseline_quality.as_ref().map(quality_text),
+            engine_label: o.engine_label,
+            engine_now: o.engine_now,
+            engine_back: o.engine_back,
+            check: o.check.map(|c| EngineCheckRec { engine_label: c.engine_label, date: c.date, write_tps: c.write_tps, read_tps: c.read_tps, quality: c.quality.as_ref().map(quality_text), verdict: c.verdict, error: c.error }),
         }
     }
 }

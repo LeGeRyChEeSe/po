@@ -161,6 +161,9 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             engine.certified = Some(c.release);
         }
         engine.latest = latest.get(key).cloned();
+        if key == "llama-cpp" {
+            engine.newest = latest.get("llama-cpp-newest").cloned();
+        }
     }
     (engines, started.elapsed().as_millis() as u64)
 }
@@ -216,8 +219,17 @@ async fn latest_releases() -> std::collections::HashMap<String, String> {
             Some((key.to_owned(), if key == "strata" { tag.trim_start_matches('v').to_owned() } else { tag }))
         }
     };
-    let (strata, llama, comfy) = tokio::join!(ask("strata"), ask("llama-cpp"), ask("comfyui"));
-    let latest: HashMap<String, String> = strata.into_iter().chain(llama).chain(comfy).collect();
+    // llama.cpp's newest build too (its stable releases are rare, its builds daily).
+    let newest = {
+        let client = client.clone();
+        async move {
+            let repo = certified_release("llama-cpp")?.repo;
+            let list: serde_json::Value = client.get(format!("https://api.github.com/repos/{repo}/releases?per_page=1")).send().await.ok()?.json().await.ok()?;
+            Some(("llama-cpp-newest".to_owned(), list[0]["tag_name"].as_str()?.to_owned()))
+        }
+    };
+    let (strata, llama, comfy, newest) = tokio::join!(ask("strata"), ask("llama-cpp"), ask("comfyui"), newest);
+    let latest: HashMap<String, String> = strata.into_iter().chain(llama).chain(comfy).chain(newest).collect();
     if latest.is_empty() {
         return cached.map(|c| c.1).unwrap_or_default();
     }

@@ -242,6 +242,11 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.engineInstall(pc, kind, latest) }) { started() }
     }
 
+    /** Po installs llama.cpp's newest build (a nightly); followed by [engineTask]. */
+    fun engineInstallNewest(pc: String, kind: String, started: () -> Unit) {
+        work(null, { app.core.engineInstallNewest(pc, kind) }) { started() }
+    }
+
     /** Where the PC's install stands (`null`: none, or the PC did not answer). */
     fun engineTask(pc: String, kind: String, done: (uniffi.po_mobile.EngineTaskRec?) -> Unit) {
         app.io.execute {
@@ -1007,6 +1012,16 @@ class AppState(private val app: PoApp) : Listener {
 
     fun optimizeApplySaved(pc: String, model: String, done: () -> Unit) {
         work(null, { app.core.optimizeApplySaved(pc, model) }) { toast = it; done() }
+    }
+
+    /** The kept best measured again on the engine build used now; followed like a run. */
+    fun optimizeCheck(pc: String, model: String) {
+        work(null, { app.core.optimizeCheck(pc, model) }) { loadOptimize(pc) }
+    }
+
+    /** Back to the engine version the model was optimized with. */
+    fun optimizeEngineBack(pc: String, model: String, done: () -> Unit) {
+        work(null, { app.core.optimizeEngineBack(pc, model) }) { toast = it; done() }
     }
 
     fun optimizeApply(pc: String) {

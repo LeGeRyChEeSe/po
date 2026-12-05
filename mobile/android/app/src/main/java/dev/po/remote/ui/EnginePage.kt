@@ -226,6 +226,18 @@ internal fun EnginePage(state: AppState, kind: String) {
                             }
                         }
                     }
+                    // llama.cpp's newest build: its releases are rare, its builds daily (a new model's
+                    // support lands there first). Not checked by anyone: said before it is installed.
+                    e.newest?.takeIf { n -> e.version?.contains("build ${n.removePrefix("b")}") != true && e.installs.none { it.folder.startsWith(n) } }?.let { newest ->
+                        CutCard(po.warn) {
+                            Overline(stringResource(R.string.eg_newest_title))
+                            Text(newest, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.eg_newest_text), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (e.installable && !following) {
+                                ActionPill(stringResource(R.string.eg_update_to, newest), on = true, color = po.warn) { state.engineInstallNewest(pc, kind) { following = true } }
+                            }
+                        }
+                    }
                     // An install running.
                     task?.takeIf { following || it.stage == "failed" }?.let { t ->
                         CutCard(MaterialTheme.colorScheme.primary) {

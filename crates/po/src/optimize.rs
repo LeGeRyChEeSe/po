@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use po_i18n::t;
 use po_local::placement::Placement;
 use po_local::plan::{LaunchPlan, PlanRequest};
-use po_wire::{OptimizeInfo, OptimizeStep};
+use po_wire::{EngineCheck, OptimizeInfo, OptimizeStep, QualityScore};
 
 /// What a run is asked for.
 #[derive(Debug, Clone)]
@@ -178,8 +178,9 @@ fn newest_llama_log() -> Option<std::path::PathBuf> {
         .map(|e| e.path())
 }
 
-/// Starts a candidate and measures it: writing (two answers), reading (a 6k prompt).
-async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &po_local::Hardware, c: &Candidate) -> Result<(f64, f64), String> {
+/// Starts a candidate and measures it: writing (two answers), reading (a 6k prompt); its answers
+/// checked too when `probe` (the plainest setting, the last ones in the running).
+async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &po_local::Hardware, c: &Candidate, probe: bool) -> Result<((f64, f64), Option<QualityScore>), String> {
     let mut supervisor = po_local::Supervisor::with_binary(binary.to_path_buf());
     // The plan carries the placement (cards, layers, experts on the processor); the flags, the
     // rest; the pictures' reader, where this try puts it - as a start of the model will.
@@ -206,10 +207,25 @@ async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &p
         }
     };
     let result = crate::bench::quick_measure(port).await;
+    let quality = if probe && result.is_ok() { crate::quality::probe(port).await.ok() } else { None };
     // Started, then fell during the measure: its memory grows with the work (a cache too big).
     let fell = result.is_err() && po_local::supervisor::port_is_free(port);
     supervisor.stop().await;
-    result.map_err(|e| if fell { t!("optimize.fell").to_owned() } else { e })
+    result.map(|m| (m, quality)).map_err(|e| if fell { t!("optimize.fell").to_owned() } else { e })
+}
+
+/// Of the settings ranked fastest first, the first whose answers are not worse than the plainest
+/// setting's (`baseline`); one not checked counts as unknown and is passed over while a checked one
+/// remains. None checked, or no baseline: the fastest.
+fn pick_by_quality(ranked: &[String], qualities: &[(String, QualityScore)], baseline: Option<&QualityScore>) -> Option<String> {
+    let quality = |label: &str| qualities.iter().rev().find(|(l, _)| l == label).map(|(_, q)| q);
+    let Some(baseline) = baseline else { return ranked.first().cloned() };
+    ranked
+        .iter()
+        .find(|l| quality(l).is_some_and(|q| !crate::quality::worse(q, baseline)))
+        .or_else(|| ranked.iter().find(|l| quality(l).is_none()))
+        .or(ranked.first())
+        .cloned()
 }
 
 /// A Strata model of this PC by the name a screen gives (its config's model name).
@@ -322,6 +338,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     let mut measured: Vec<Measured> = Vec::new();
     // Settings that failed one of their starts: out, whatever their other measure.
     let mut failed: Vec<String> = Vec::new();
+    let (mut qualities, mut baseline): (Vec<(String, QualityScore)>, Option<QualityScore>) = (Vec::new(), None);
     let mut confirmed = false;
     while let Some((label, flags, again)) = (!tries.is_empty()).then(|| tries.remove(0)) {
         if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
@@ -343,9 +360,15 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
+        // The plainest (Strata's own settings, the first) and the last ones in the running: their answers checked.
+        let probe = measured.is_empty() && failed.is_empty() || again;
+        let mut quality = None;
         let outcome = match launched {
             Ok(_) => {
                 let m = crate::bench::quick_measure(port).await;
+                if probe && m.is_ok() {
+                    quality = crate::quality::probe(port).await.ok();
+                }
                 let fell = m.is_err() && po_local::supervisor::port_is_free(port);
                 m.map_err(|e| if fell { t!("optimize.fell").to_owned() } else { e })
             }
@@ -363,13 +386,19 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             Ok(m) => measured.push((label.clone(), flags.clone(), *m)),
             Err(_) => failed.push(label.clone()),
         }
+        if let Some(q) = &quality {
+            if baseline.is_none() {
+                baseline = Some(q.clone());
+            }
+            qualities.push((label.clone(), q.clone()));
+        }
         let best = eligible(&measured, &failed).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).map(|b| b.0);
         update(|s| {
             let (write, read, error) = match &outcome {
                 Ok((w, r)) => (Some(*w), Some(*r), None),
                 Err(e) => (None, None, Some(e.clone())),
             };
-            s.steps.push(OptimizeStep { label: shown.clone(), settings, write_tps: write, read_tps: read, error, best: false });
+            s.steps.push(OptimizeStep { label: shown.clone(), settings, write_tps: write, read_tps: read, error, best: false, quality: quality.clone() });
             for step in s.steps.iter_mut() {
                 step.best = Some(&step.label) == best.as_ref();
             }
@@ -388,7 +417,11 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             update(|s| s.total = s.done + tries.len() as u32);
         }
     }
-    let best = eligible(&measured, &failed).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2)));
+    // The fastest whose answers are not worse than with Strata's own settings.
+    let mut ranked = eligible(&measured, &failed);
+    ranked.sort_by(|a, b| score(b.2).total_cmp(&score(a.2)));
+    let chosen = pick_by_quality(&ranked.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
+    let best = ranked.into_iter().find(|m| Some(&m.0) == chosen.as_ref());
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -396,11 +429,16 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
         s.cancelled = cancelled;
         s.elapsed_secs = started.elapsed().as_secs();
         s.eta_secs = 0;
+        s.baseline_quality = baseline.clone();
         if let Some((label, flags, _)) = &best {
             s.best_label = Some(label.clone());
             s.best_tuned = flags.join(" ");
             s.best_placement = None;
             s.best_cache = None;
+            s.best_quality = qualities.iter().rev().find(|(l, _)| l == label).map(|(_, q)| q.clone());
+            for step in s.steps.iter_mut() {
+                step.best = step.label == *label || step.label == t!("optimize.again", label = label.clone());
+            }
         }
     });
     finish(true, best.as_ref().map(|b| b.2));
@@ -486,6 +524,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         ..Default::default()
     });
     let mut done: Vec<(Candidate, Option<(f64, f64)>)> = Vec::new();
+    let (mut qualities, mut baseline): (Vec<(String, QualityScore)>, Option<QualityScore>) = (Vec::new(), None);
     let mut refined = false;
     let mut vision_tried = !vision;
     let mut confirmed = false;
@@ -504,11 +543,19 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             s.current = Some(shown.clone());
             s.elapsed_secs = started.elapsed().as_secs();
         });
-        let outcome = measure(&located.path, &entry.path, &hardware, &c).await;
-        let (write, read, error) = match &outcome {
-            Ok((w, r)) => (Some(*w), Some(*r), None),
-            Err(e) => (None, None, Some(e.clone())),
+        // The plainest (Po's own plan, the first) and the last ones in the running: answers checked.
+        let outcome = measure(&located.path, &entry.path, &hardware, &c, done.is_empty() || again).await;
+        let (write, read, error, quality) = match &outcome {
+            Ok(((w, r), q)) => (Some(*w), Some(*r), None, q.clone()),
+            Err(e) => (None, None, Some(e.clone()), None),
         };
+        if let Some(q) = &quality {
+            if done.is_empty() {
+                baseline = Some(q.clone());
+            }
+            qualities.push((c.label.clone(), q.clone()));
+        }
+        let outcome = outcome.map(|(m, _)| m);
         let settings = [c.placement.clone().map(|p| format!("cartes {p}")), Some(format!("-ngl {}", c.plan.n_gpu_layers)), (c.plan.n_cpu_moe > 0).then(|| format!("--n-cpu-moe {}", c.plan.n_cpu_moe)), Some(format!("cache {}", c.plan.cache_type.flag_value())), (!c.flags.is_empty()).then(|| flags_text(&c.flags))]
             .into_iter()
             .flatten()
@@ -517,7 +564,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         done.push((c, outcome.ok()));
         let best = best_candidate(&done).map(|i| done[i].0.label.clone());
         update(|s| {
-            s.steps.push(OptimizeStep { label: shown.clone(), settings, write_tps: write, read_tps: read, error, best: false });
+            s.steps.push(OptimizeStep { label: shown.clone(), settings, write_tps: write, read_tps: read, error, best: false, quality: quality.clone() });
             for step in s.steps.iter_mut() {
                 step.best = Some(&step.label) == best.as_ref();
             }
@@ -552,7 +599,10 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             update(|s| s.total = s.done + todo.len() as u32);
         }
     }
-    let best = best_candidate(&done).map(|i| (&done[i].0, averaged_of(&tries_of(&done), &done[i].0.label)));
+    // The fastest whose answers are not worse than with Po's own plan.
+    let ranked: Vec<usize> = ranked_candidates(&done);
+    let chosen = pick_by_quality(&ranked.iter().map(|i| done[*i].0.label.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
+    let best = ranked.into_iter().find(|i| Some(&done[*i].0.label) == chosen.as_ref()).map(|i| (&done[i].0, averaged_of(&tries_of(&done), &done[i].0.label)));
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -560,12 +610,18 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         s.cancelled = cancelled;
         s.elapsed_secs = started.elapsed().as_secs();
         s.eta_secs = 0;
+        s.baseline_quality = baseline.clone();
         if let Some((c, _)) = best {
             s.best_placement = c.placement.clone();
             s.best_cache = c.cache.clone();
             s.best_tuned = c.tuned.clone();
             s.best_vision = c.vision.clone();
             s.best_label = Some(c.label.clone());
+            s.best_quality = qualities.iter().rev().find(|(l, _)| *l == c.label).map(|(_, q)| q.clone());
+            let again = t!("optimize.again", label = c.label.clone()).to_owned();
+            for step in s.steps.iter_mut() {
+                step.best = step.label == c.label || step.label == again;
+            }
         }
     });
     finish(false, best.as_ref().map(|b| b.1));
@@ -686,11 +742,54 @@ pub fn describe(s: &OptimizeInfo) -> Vec<String> {
     if let Some(e) = &s.error {
         out.push(e.clone());
     }
-    if s.stale {
+    if let Some(q) = &s.best_quality {
+        out.push(t!("optimize.quality_line", best = crate::quality::text(q), plain = s.baseline_quality.as_ref().map(crate::quality::text).unwrap_or_else(|| "-".into())).to_owned());
+    }
+    if let Some(check) = &s.check {
+        out.extend(check_lines(s, check));
+    } else if s.stale && !s.other_machine && !s.engine_now.is_empty() {
+        out.push(t!("optimize.engine_changed", then = s.engine_label.clone(), now = s.engine_now.clone(), model = s.model.clone()).to_owned());
+    } else if s.stale {
         out.push(t!("optimize.stale").to_owned());
     }
     if !s.running && s.best_label.is_some() && !s.applied {
         out.push(if s.saved { t!("optimize.apply_saved_hint", model = s.model.clone()).to_owned() } else { t!("optimize.apply_hint").to_owned() });
+    }
+    out
+}
+
+/// What a check on another engine build found, and what can be done about it.
+pub fn check_lines(kept: &OptimizeInfo, check: &EngineCheck) -> Vec<String> {
+    let speed = |w: Option<f64>| w.map(|w| format!("{w:.0} t/s")).unwrap_or_else(|| "-".into());
+    let quality = |q: Option<&QualityScore>| q.map(crate::quality::text).unwrap_or_else(|| "-".into());
+    let mut out = vec![t!(
+        "optimize.check_result",
+        engine = check.engine_label.clone(),
+        then = kept.engine_label.clone(),
+        write = speed(check.write_tps),
+        was = speed(kept.best_write_tps),
+        quality = quality(check.quality.as_ref()),
+        was_quality = quality(kept.best_quality.as_ref())
+    )
+    .to_owned()];
+    out.push(
+        match check.verdict.as_str() {
+            "faster" => t!("optimize.verdict.faster"),
+            "slower" => t!("optimize.verdict.slower"),
+            "worse" => t!("optimize.verdict.worse"),
+            "failed" => t!("optimize.verdict.failed"),
+            _ => t!("optimize.verdict.same"),
+        }
+        .to_owned(),
+    );
+    if let Some(e) = &check.error {
+        out.push(format!("  {e}"));
+    }
+    if matches!(check.verdict.as_str(), "slower" | "worse" | "failed") {
+        if kept.engine_back.is_some() {
+            out.push(t!("optimize.back_hint", engine = kept.engine_label.clone(), model = kept.model.clone()).to_owned());
+        }
+        out.push(t!("optimize.again_hint", model = kept.model.clone()).to_owned());
     }
     out
 }
@@ -820,8 +919,218 @@ pub fn saved(model: &str) -> Option<OptimizeInfo> {
     // An engine build that could not be read (now or then) is not known to differ.
     let now = engine_version(found.strata);
     let engine_changed = !found.engine_version.is_empty() && !now.is_empty() && found.engine_version != now;
+    // Measured again on the build used now, and found as good: true again.
+    let checked_fine = found.check.as_ref().is_some_and(|c| c.engine_version == now && matches!(c.verdict.as_str(), "same" | "faster"));
     let other_machine = found.machine != machine;
-    Some(OptimizeInfo { saved: true, stale: other_machine || engine_changed, other_machine, ..found })
+    let engine_back = if engine_changed { installed_folder(found.strata, &found.engine_version) } else { None };
+    Some(OptimizeInfo {
+        saved: true,
+        stale: other_machine || (engine_changed && !checked_fine),
+        other_machine,
+        engine_label: engine_label(found.strata, &found.engine_version),
+        engine_now: engine_label(found.strata, &now),
+        engine_back,
+        ..found
+    })
+}
+
+/// An engine build said plainly: "llama.cpp build 12973" (from `1.1.0-dev (build 12973, commit
+/// 59b716523)`), "Strata 0.2.27".
+pub fn engine_label(strata: bool, version: &str) -> String {
+    if version.is_empty() {
+        return String::new();
+    }
+    if strata {
+        return format!("Strata {}", version.trim_start_matches('v'));
+    }
+    match build_number(version) {
+        Some(n) => format!("llama.cpp build {n}"),
+        None => format!("llama.cpp {version}"),
+    }
+}
+
+/// The build number in llama.cpp's version (`build 12973`) or in a folder of Po's (`b12973-cuda`,
+/// `v1.1.0-b12774-cuda`).
+fn build_number(text: &str) -> Option<u32> {
+    if let Some(rest) = text.split("build ").nth(1) {
+        return rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok();
+    }
+    text.split('-').find_map(|part| part.strip_prefix('b').and_then(|n| n.parse().ok()))
+}
+
+/// The folder of the version Po installed that reports `version`, unless it is the one used.
+fn installed_folder(strata: bool, version: &str) -> Option<String> {
+    let engine = if strata { po_local::install::STRATA } else { po_local::install::LLAMA };
+    let wanted = if strata { None } else { Some(build_number(version)?) };
+    po_local::install::installs(engine)
+        .into_iter()
+        .filter(|i| !i.active || (!strata && !uses_po_llama()))
+        .find(|i| if strata { i.receipt.release == version.trim_start_matches('v') } else { build_number(&i.folder) == wanted })
+        .map(|i| i.folder)
+}
+
+fn uses_po_llama() -> bool {
+    po_local::prefs::LocalPrefs::load().engine(po_local::prefs::LLAMA_CPP).source.as_deref() == Some("po")
+}
+
+/// Goes back to the engine version `model` was optimized with (still installed by Po).
+pub fn engine_back(model: &str) -> Result<String, String> {
+    let s = saved(model).ok_or_else(|| t!("optimize.never", model = model).to_owned())?;
+    let folder = s.engine_back.clone().ok_or_else(|| t!("optimize.no_back", engine = s.engine_label.clone()).to_owned())?;
+    if s.strata {
+        crate::engine_installs::use_strata_version(&folder)?;
+    } else {
+        po_local::install::use_version(po_local::install::LLAMA, &folder)?;
+        crate::engine_installs::prefer_po(true);
+    }
+    Ok(t!("optimize.back_done", engine = s.engine_label, model = s.model).to_owned())
+}
+
+/// What a check on another build says, from its measure against the optimization's.
+fn verdict(write: Option<f64>, quality: Option<&QualityScore>, kept: &OptimizeInfo, failed: bool) -> &'static str {
+    if failed {
+        return "failed";
+    }
+    if let (Some(q), Some(reference)) = (quality, kept.best_quality.as_ref())
+        && crate::quality::worse(q, reference)
+    {
+        return "worse";
+    }
+    match (write, kept.best_write_tps) {
+        (Some(w), Some(k)) if w < k * 0.9 => "slower",
+        (Some(w), Some(k)) if w > k * 1.1 => "faster",
+        _ => "same",
+    }
+}
+
+/// Measures the kept best of `model` again with the engine build used now: its speed and its
+/// answers, against what the optimization measured. In the background (the service, the phone).
+pub fn start_check(model: &str) -> Result<(), String> {
+    if state().is_some_and(|s| s.running) {
+        return Err(t!("optimize.still_running").to_owned());
+    }
+    let kept = saved(model).ok_or_else(|| t!("optimize.never", model = model).to_owned())?;
+    if kept.other_machine || kept.best_label.is_none() {
+        return Err(t!("optimize.other_machine").to_owned());
+    }
+    let shown = t!("optimize.checking", engine = kept.engine_now.clone()).to_owned();
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { running: true, saved: false, current: Some(shown), ..kept.clone() });
+    tokio::spawn(async move {
+        let outcome = check(&kept).await;
+        update(|s| {
+            s.running = false;
+            s.current = None;
+            if let Err(e) = &outcome {
+                s.error = Some(e.clone());
+            }
+        });
+    });
+    Ok(())
+}
+
+/// The check itself (the terminal's `po optimize check` waits for it).
+pub async fn check(kept: &OptimizeInfo) -> Result<EngineCheck, String> {
+    if !crate::running::loaded_with(&[]).await.is_empty() {
+        return Err(t!("optimize.unload_first").to_owned());
+    }
+    let prefs = po_local::prefs::LocalPrefs::load();
+    if prefs.game_mode || cards_used().iter().any(|used| *used > 2048) {
+        return Err(t!("optimize.cards_busy").to_owned());
+    }
+    let version = engine_version(kept.strata);
+    let measured = if kept.strata { check_strata(kept).await } else { check_llama(kept, &prefs).await };
+    let (write, read, quality, error) = match measured {
+        Ok(((w, r), q)) => (Some(w), Some(r), q, None),
+        Err(e) => (None, None, None, Some(e)),
+    };
+    let verdict = verdict(write, quality.as_ref(), kept, error.is_some());
+    let check = EngineCheck {
+        engine_label: engine_label(kept.strata, &version),
+        engine_version: version,
+        date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        write_tps: write,
+        read_tps: read,
+        quality,
+        verdict: verdict.to_owned(),
+        error,
+    };
+    // Kept with the optimization (its own measures, date and engine stay as they were).
+    if let Ok(mut list) = load_store()
+        && let Some(o) = list.iter_mut().find(|o| o.model == kept.model && o.machine == kept.machine && o.strata == kept.strata)
+    {
+        o.check = Some(check.clone());
+        let _ = save_all(&list);
+    }
+    let label = t!("optimize.check_step", engine = check.engine_label.clone()).to_owned();
+    let step = OptimizeStep { label, settings: kept.best_label.clone().unwrap_or_default(), write_tps: check.write_tps, read_tps: check.read_tps, error: check.error.clone(), best: false, quality: check.quality.clone() };
+    update(|s| {
+        s.steps.push(step);
+        s.check = Some(check.clone());
+        if let Some(fresh) = saved(&s.model) {
+            s.stale = fresh.stale;
+            s.engine_back = fresh.engine_back;
+            s.engine_now = fresh.engine_now;
+        }
+    });
+    Ok(check)
+}
+
+/// The kept best of a llama.cpp model started as a session would, measured and checked.
+async fn check_llama(kept: &OptimizeInfo, prefs: &po_local::prefs::LocalPrefs) -> Result<((f64, f64), Option<QualityScore>), String> {
+    let located = po_local::llama::detect(&po_local::llama::Choice::from_prefs(prefs), &po_local::llama::Env::system(prefs)).located.ok_or_else(|| t!("optimize.no_llama").to_owned())?;
+    let hardware = po_local::Hardware::detect();
+    let catalog = po_local::catalog::scan(&hardware, &PlanRequest::default());
+    let entry = catalog.iter().find(|e| e.label() == kept.model).ok_or_else(|| t!("optimize.no_model", model = kept.model.clone()).to_owned())?;
+    let profile = po_local::prefs::ModelProfile {
+        context: Some(kept.context),
+        placement: kept.best_placement.as_deref().and_then(Placement::parse),
+        cache: kept.best_cache.clone(),
+        tuned: (!kept.best_tuned.is_empty()).then(|| kept.best_tuned.clone()),
+        vision: kept.best_vision.clone(),
+        ..Default::default()
+    };
+    let (plan, pin, options) = po_local::supervisor::profile_launch(&entry.info, &entry.path, &hardware, &profile, false);
+    let mut supervisor = po_local::Supervisor::with_binary(located.path.clone());
+    supervisor.set_env(pin);
+    let port = match supervisor.start_with(&entry.path, &plan, &options).await {
+        Ok(port) => port,
+        Err(e) => {
+            supervisor.stop().await;
+            return Err(e.to_string());
+        }
+    };
+    let measured = crate::bench::quick_measure(port).await;
+    let quality = if measured.is_ok() { crate::quality::probe(port).await.ok() } else { None };
+    supervisor.stop().await;
+    measured.map(|m| (m, quality))
+}
+
+/// The kept best of a Strata model on the Strata Po uses now, measured and checked.
+async fn check_strata(kept: &OptimizeInfo) -> Result<((f64, f64), Option<QualityScore>), String> {
+    let prefs = po_local::prefs::LocalPrefs::load();
+    let config = strata_model(&kept.model.to_lowercase(), &prefs).ok_or_else(|| t!("optimize.no_model", model = kept.model.clone()).to_owned())?;
+    let program = po_local::install::active_strata().ok_or_else(|| t!("optimize.strata_needs_po").to_owned())?;
+    let model = po_local::install::StrataModel::of(&config).ok_or_else(|| t!("engines.strata.missing").to_owned())?;
+    let (context_k, port) = ((kept.context / 1024).max(8), po_local::install::PO_STRATA_PORT);
+    let flags: Vec<String> = kept.best_tuned.split_whitespace().map(str::to_owned).collect();
+    crate::po_strata::begin(&kept.model, crate::po_strata::OPTIMIZING);
+    let launched = tokio::task::spawn_blocking({
+        let (program, model, flags) = (program.clone(), model.clone(), flags.clone());
+        move || po_local::install::launch_strata(&program, &model, context_k, port, &flags)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    let outcome = match launched {
+        Ok(_) => {
+            let m = crate::bench::quick_measure(port).await;
+            let q = if m.is_ok() { crate::quality::probe(port).await.ok() } else { None };
+            m.map(|m| (m, q))
+        }
+        Err(why) => Err(why.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect()),
+    };
+    let _ = tokio::task::spawn_blocking(move || po_local::install::stop_strata(&program, port)).await;
+    crate::po_strata::clear_if_mine();
+    outcome
 }
 
 /// Whether the model's settings now are the run's best (read from them: changed by hand since,
@@ -844,6 +1153,8 @@ fn finish(strata: bool, best: Option<(f64, f64)>) {
     update(|s| {
         s.date = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         s.machine = machine;
+        s.engine_label = engine_label(strata, &version);
+        s.engine_now = s.engine_label.clone();
         s.engine_version = version;
         s.best_write_tps = best.map(|b| b.0);
         s.best_read_tps = best.map(|b| b.1);
@@ -943,6 +1254,24 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             println!("{}", apply_saved(model)?);
             return Ok(());
         }
+        // The kept best measured again on the engine build used now (after an update).
+        ["check" | "verifier" | "vérifier", model] => {
+            let kept = saved(model).ok_or_else(|| t!("optimize.never", model = *model).to_owned())?;
+            if kept.other_machine || kept.best_label.is_none() {
+                return Err(t!("optimize.other_machine").to_owned());
+            }
+            println!("{}", t!("optimize.checking", engine = kept.engine_now.clone()));
+            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { saved: false, ..kept.clone() });
+            let check = check(&kept).await?;
+            for line in check_lines(&kept, &check) {
+                println!("{line}");
+            }
+            return Ok(());
+        }
+        ["back" | "retour", model] => {
+            println!("{}", engine_back(model)?);
+            return Ok(());
+        }
         _ => {}
     }
     let Some(model) = words.first().map(|w| (*w).to_owned()) else {
@@ -997,6 +1326,47 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn q(right: u32, missed: &[&str]) -> QualityScore {
+        QualityScore { right, total: 12, missed: missed.iter().map(|m| (*m).to_owned()).collect() }
+    }
+
+    #[test]
+    fn the_fastest_setting_that_answers_as_right_is_kept() {
+        let ranked: Vec<String> = ["cache q4_0", "experts 1", "plan"].iter().map(|s| (*s).to_owned()).collect();
+        let base = q(11, &["a"]);
+        // The fastest loses a fact of the long text: the next, checked and as right, wins.
+        let qualities = vec![("plan".to_owned(), base.clone()), ("cache q4_0".to_owned(), q(11, &["needle-end"])), ("experts 1".to_owned(), q(11, &["b"]))];
+        assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base)).as_deref(), Some("experts 1"));
+        // As right: the fastest.
+        let qualities = vec![("cache q4_0".to_owned(), q(10, &["a", "b"]))];
+        assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base)).as_deref(), Some("cache q4_0"));
+        // No baseline (it failed): the fastest.
+        assert_eq!(pick_by_quality(&ranked, &[], None).as_deref(), Some("cache q4_0"));
+    }
+
+    #[test]
+    fn an_engine_build_is_said_plainly() {
+        assert_eq!(engine_label(false, "1.1.0-dev (build 12973, commit 59b716523)"), "llama.cpp build 12973");
+        assert_eq!(engine_label(true, "0.2.27"), "Strata 0.2.27");
+        assert_eq!(engine_label(false, ""), "");
+        assert_eq!(build_number("b12973-cuda-13.5"), Some(12973));
+        assert_eq!(build_number("v1.1.0-b12774-cuda-13.5"), Some(12774));
+        assert_eq!(build_number("1.1.0-dev (build 13007, commit x)"), Some(13007));
+    }
+
+    #[test]
+    fn a_check_on_a_new_build_says_slower_worse_or_the_same() {
+        let kept = OptimizeInfo { best_write_tps: Some(60.0), best_quality: Some(q(11, &["a"])), ..Default::default() };
+        assert_eq!(verdict(Some(58.0), Some(&q(11, &["a"])), &kept, false), "same");
+        assert_eq!(verdict(Some(70.0), Some(&q(11, &["a"])), &kept, false), "faster");
+        assert_eq!(verdict(Some(50.0), Some(&q(11, &["a"])), &kept, false), "slower");
+        assert_eq!(verdict(Some(70.0), Some(&q(9, &["a", "b", "c"])), &kept, false), "worse");
+        assert_eq!(verdict(None, None, &kept, true), "failed");
+        // No reference of its answers (an older optimization): the speed alone.
+        let old = OptimizeInfo { best_write_tps: Some(60.0), ..Default::default() };
+        assert_eq!(verdict(Some(61.0), Some(&q(5, &[])), &old, false), "same");
+    }
 
     #[test]
     fn a_setting_measured_twice_is_judged_by_its_average() {

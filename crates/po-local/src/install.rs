@@ -261,6 +261,22 @@ async fn release(repo: &str, which: &str) -> Result<GhRelease, String> {
     response.json().await.map_err(|e| format!("GitHub: {e}"))
 }
 
+/// The newest release published, nightlies and pre-releases included (llama.cpp's `b13007`).
+pub async fn newest_tag(repo: &str) -> Result<String, String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=1");
+    let response = client().get(&url).send().await.map_err(|e| format!("GitHub: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub: {}", response.status()));
+    }
+    let list: Vec<GhRelease> = response.json().await.map_err(|e| format!("GitHub: {e}"))?;
+    list.into_iter().next().map(|r| r.tag_name).ok_or_else(|| format!("{repo}: no release"))
+}
+
+/// The latest stable release's tag (pre-releases and nightlies skipped).
+pub async fn latest_tag(repo: &str) -> Result<String, String> {
+    release(repo, "latest").await.map(|r| r.tag_name)
+}
+
 /// The llama.cpp build a stable release points at: its only asset, `nightly-tag.txt`, names it.
 async fn build_of_stable(repo: &str, stable: &GhRelease) -> Result<String, String> {
     let pointer = stable.assets.iter().find(|a| a.name == "nightly-tag.txt").ok_or("the stable release names no build")?;

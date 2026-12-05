@@ -544,7 +544,12 @@ impl PoCore {
 
     /// Po installs an engine itself (the version it checked, or the latest stable one).
     pub fn engine_install(&self, pc: String, kind: String, latest: bool) -> Result<String, CoreError> {
-        self.done(&pc, Request::EngineInstall { kind, latest }, 60)
+        self.done(&pc, Request::EngineInstall { kind, latest, newest: false }, 60)
+    }
+
+    /// Po installs llama.cpp's newest build (a nightly: the latest changes, checked by no one yet).
+    pub fn engine_install_newest(&self, pc: String, kind: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineInstall { kind, latest: false, newest: true }, 60)
     }
 
     /// Where the install of an engine stands (`None`: none ran since the PC started).
@@ -1060,6 +1065,16 @@ impl PoCore {
     /// Keeps the best setting of the optimization kept for this model.
     pub fn optimize_apply_saved(&self, pc: String, model: String) -> Result<String, CoreError> {
         self.done(&pc, Request::OptimizeApplySaved { model }, 20)
+    }
+
+    /// The kept best of `model` measured again on the engine build used now (after an update).
+    pub fn optimize_check(&self, pc: String, model: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::OptimizeCheck { model }, 30)
+    }
+
+    /// Back to the engine version `model` was optimized with.
+    pub fn optimize_engine_back(&self, pc: String, model: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::OptimizeEngineBack { model }, 20)
     }
 
     pub fn optimize_cancel(&self, pc: String) -> Result<String, CoreError> {

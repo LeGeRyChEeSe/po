@@ -14,7 +14,7 @@ en = "Po uses the llama.cpp it finds on this PC; its own version only when there
 
 [installs.usage]
 fr = """  po engines                     les versions de llama.cpp installées par Po
-  po engines install [latest]    installe la version vérifiée avec Po (ou la dernière stable)
+  po engines install [latest|newest]  installe la version vérifiée avec Po (ou la dernière stable, ou le build le plus récent)
   po engines use <version>       utilise une version installée
   po engines back                revient à la version utilisée avant
   po engines remove <version>    supprime une version (pas celle utilisée)
@@ -22,12 +22,15 @@ fr = """  po engines                     les versions de llama.cpp installées p
   po engines auto on|off [comfyui]  suivre ou non la version recommandée par Po (activé par défaut)
   po engines versions            tous les llama.cpp de ce PC (les vôtres et ceux de Po)
   po engines pick <n>            utilise celui-là, sans rien changer d'autre
-  po engines strata install      installe Strata (version recommandée) à part, dans le dossier de Po
+  po engines strata install [latest|<version>]  installe Strata (version recommandée, la dernière, ou celle-là) à part, dans le dossier de Po
+  po engines strata versions     les versions de Strata installées par Po
+  po engines strata use <version>  démarre les modèles Strata avec cette version de Po
+  po engines strata back         revient à la version de Strata utilisée avant
   po engines strata use po|mine  démarre les modèles Strata avec celui de Po, ou avec le vôtre
   po engines strata data [dossier]   où le Strata de Po télécharge et prépare ses modèles
   po engines strata add <taille> [famille]   télécharge et prépare un modèle de Strata (ex. Compact : Qwen4)"""
 en = """  po engines                     the llama.cpp versions Po installed
-  po engines install [latest]    installs the version checked with Po (or the latest stable)
+  po engines install [latest|newest]  installs the version checked with Po (or the latest stable, or the newest build)
   po engines use <version>       uses an installed version
   po engines back                goes back to the version used before
   po engines remove <version>    removes a version (not the one in use)
@@ -35,7 +38,10 @@ en = """  po engines                     the llama.cpp versions Po installed
   po engines auto on|off [comfyui]  follow Po's recommended version or not (on by default)
   po engines versions            every llama.cpp of this PC (yours and Po's)
   po engines pick <n>            uses that one, nothing else changed
-  po engines strata install      installs Strata (the recommended version) on its own, in Po's folder
+  po engines strata install [latest|<version>]  installs Strata (the recommended version, the latest, or that one) on its own, in Po's folder
+  po engines strata versions     the Strata versions Po installed
+  po engines strata use <version>  starts Strata models with that version of Po's
+  po engines strata back         goes back to the Strata version used before
   po engines strata use po|mine  starts Strata models with Po's, or with yours
   po engines strata data [folder]    where Po's Strata downloads and prepares its models
   po engines strata add <size> [family]   downloads and prepares a Strata model (e.g. Compact: Qwen4)"""
@@ -371,8 +377,8 @@ fr = "/optimize apply garde le meilleur pour ce modèle."
 en = "/optimize apply keeps the best for this model."
 
 [optimize.usage]
-fr = "po optimize <modèle> [contexte, ex. 64k] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle>"
-en = "po optimize <model> [context, e.g. 64k] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model>"
+fr = "po optimize <modèle> [contexte, ex. 64k] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle> · po optimize check <modèle> (après une mise à jour du moteur) · po optimize back <modèle>"
+en = "po optimize <model> [context, e.g. 64k] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model> · po optimize check <model> (after an engine update) · po optimize back <model>"
 
 [installs.strata.started]
 fr = "Installation de Strata (version recommandée par Po) en arrière-plan : /engines strata montre où elle en est."
@@ -507,3 +513,67 @@ End of the engine's log when it happened:
 [diagnose.empty]
 fr = "Le modèle n'a rien répondu : essayez avec un autre modèle local (/model)."
 en = "The model answered nothing: try another local model (/model)."
+
+[installs.not_installed]
+fr = "{version} : cette version n'est pas installée par Po (po engines strata versions)."
+en = "{version}: Po did not install that version (po engines strata versions)."
+
+[optimize.no_back]
+fr = "La version avec laquelle il a été optimisé ({engine}) n'est plus installée par Po, ou c'est déjà celle utilisée."
+en = "The version it was optimized with ({engine}) is no longer installed by Po, or it is already the one used."
+
+[optimize.back_done]
+fr = "Po utilise de nouveau {engine}, la version avec laquelle {model} a été optimisé. Un modèle chargé la prend à son prochain démarrage."
+en = "Po uses {engine} again, the version {model} was optimized with. A loaded model takes it at its next start."
+
+[optimize.checking]
+fr = "Vérification du réglage gardé avec {engine} : vitesse et justesse des réponses (quelques minutes)…"
+en = "Checking the kept setting with {engine}: speed and right answers (a few minutes)…"
+
+[optimize.check_step]
+fr = "Vérification avec {engine}"
+en = "Check with {engine}"
+
+[optimize.quality_line]
+fr = "Réponses justes : {best} avec ce réglage, {plain} avec le réglage de base."
+en = "Right answers: {best} with this setting, {plain} with the plain setting."
+
+[optimize.engine_changed]
+fr = "Optimisé avec {then} ; Po utilise maintenant {now} : pas encore optimisé sur cette version. Vérifier : po optimize check {model}"
+en = "Optimized with {then}; Po now uses {now}: not optimized on this version yet. Check it: po optimize check {model}"
+
+[optimize.check_result]
+fr = "Avec {engine} : écrit {write} (avant {was} avec {then}), réponses justes {quality} (avant {was_quality})."
+en = "With {engine}: writes {write} (was {was} with {then}), right answers {quality} (was {was_quality})."
+
+[optimize.verdict.same]
+fr = "Même vitesse, réponses aussi justes : le réglage gardé vaut pour cette version."
+en = "Same speed, answers as right: the kept setting holds for this version."
+
+[optimize.verdict.faster]
+fr = "Plus rapide, réponses aussi justes : cette version est meilleure, le réglage gardé vaut pour elle."
+en = "Faster, answers as right: this version is better, the kept setting holds for it."
+
+[optimize.verdict.slower]
+fr = "Plus lent avec cette version (plus de 10 %)."
+en = "Slower with this version (more than 10 %)."
+
+[optimize.verdict.worse]
+fr = "Réponses moins justes avec cette version."
+en = "Answers less right with this version."
+
+[optimize.verdict.failed]
+fr = "Le réglage gardé ne démarre plus avec cette version."
+en = "The kept setting no longer starts with this version."
+
+[optimize.back_hint]
+fr = "Revenir à {engine} : po optimize back {model}"
+en = "Go back to {engine}: po optimize back {model}"
+
+[optimize.again_hint]
+fr = "Ou optimiser de nouveau sur cette version : po optimize {model}"
+en = "Or optimize again on this version: po optimize {model}"
+
+[optimize.check_started]
+fr = "Vérification lancée (quelques minutes) : /optimize pour suivre."
+en = "Check started (a few minutes): /optimize to follow it."

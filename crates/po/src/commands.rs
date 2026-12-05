@@ -491,6 +491,22 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                     reply.dim(line);
                 }
             }
+            // The kept best measured again on the engine build used now (in the background,
+            // followed with `/optimize`), or back to the build it was optimized with.
+            Some("check" | "verifier" | "vérifier") => match rest.first().map(|m| (*m).to_owned()) {
+                Some(model) => match tokio::task::spawn_blocking(move || crate::optimize::start_check(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                    Ok(()) => reply.dim(po_i18n::t!("optimize.check_started")),
+                    Err(e) => reply.warn(e),
+                },
+                None => reply.warn(po_i18n::t!("optimize.usage")),
+            },
+            Some("back" | "retour") => match rest.first().map(|m| (*m).to_owned()) {
+                Some(model) => match tokio::task::spawn_blocking(move || crate::optimize::engine_back(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                    Ok(text) => reply.accent(text),
+                    Err(e) => reply.warn(e),
+                },
+                None => reply.warn(po_i18n::t!("optimize.usage")),
+            },
             Some("show" | "voir") => match show_saved(rest.first().copied()).await {
                 Some(s) => {
                     for line in crate::optimize::describe(&s) {

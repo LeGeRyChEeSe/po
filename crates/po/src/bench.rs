@@ -75,7 +75,7 @@ pub fn import(file: &str) -> Result<usize, String> {
 }
 
 /// A prompt of about `tokens` tokens of the corpus, from `start` (characters).
-fn slice(tokens: usize, start: usize) -> String {
+pub(crate) fn slice(tokens: usize, start: usize) -> String {
     let want = tokens * CHARS_PER_TOKEN;
     let mut text = String::with_capacity(want);
     let mut at = start % CORPUS.len();
@@ -90,14 +90,14 @@ fn slice(tokens: usize, start: usize) -> String {
 }
 
 /// One answer: tokens read and written, and the server's own speeds (or the clock's).
-struct Measure {
+pub(crate) struct Measure {
     read: u64,
     read_tps: f64,
     write_tps: f64,
-    text: String,
+    pub(crate) text: String,
 }
 
-async fn ask(client: &reqwest::Client, port: u16, prompt: &str, max_tokens: u32) -> Result<Measure, String> {
+pub(crate) async fn ask(client: &reqwest::Client, port: u16, prompt: &str, max_tokens: u32) -> Result<Measure, String> {
     let body = json!({
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens, "temperature": 0, "reasoning_effort": "off",

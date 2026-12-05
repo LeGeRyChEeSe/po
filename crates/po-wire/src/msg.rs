@@ -228,6 +228,8 @@ pub struct EngineInfo {
     pub certified_ok: bool,
     /// The latest stable release published (GitHub), when known.
     pub latest: Option<String>,
+    /// llama.cpp's newest build published (a nightly, `b13007`), when known.
+    pub newest: Option<String>,
     /// The models the engine itself recommends (Strata's README): "Qwen3.8-Flash-Next · ISTA-DASLab:
     /// Q2_0, IQ2_XS, IQ3_XXS, IQ3_S".
     pub suggested: Vec<String>,
@@ -344,6 +346,44 @@ pub struct OptimizeInfo {
     /// Measured on another machine (other cards, memory): shown, never applied here.
     pub other_machine: bool,
     pub error: Option<String>,
+    /// How right the best setting answers (Po's short check), and the plainest setting's for
+    /// comparison: a faster setting that answers worse is not kept.
+    pub best_quality: Option<QualityScore>,
+    pub baseline_quality: Option<QualityScore>,
+    /// The engine and build it was optimized with, said plainly ("llama.cpp build 12973",
+    /// "Strata 0.2.27"); the one Po uses now; the version Po installed that it can go back to
+    /// (its folder), when the run's is still there and is not the one used. Read when shown.
+    pub engine_label: String,
+    pub engine_now: String,
+    pub engine_back: Option<String>,
+    /// The kept best measured again with the engine used now (after an update), and what it says.
+    pub check: Option<EngineCheck>,
+}
+
+/// How a right answer check went.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QualityScore {
+    pub right: u32,
+    pub total: u32,
+    /// The questions missed, by name (`needle-end`: a fact of the long text).
+    pub missed: Vec<String>,
+}
+
+/// A kept optimization's best setting measured again on another engine build.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineCheck {
+    /// The build measured (`llama-server --version`, Strata's release) and said plainly.
+    pub engine_version: String,
+    pub engine_label: String,
+    pub date: String,
+    pub write_tps: Option<f64>,
+    pub read_tps: Option<f64>,
+    pub quality: Option<QualityScore>,
+    /// `same`, `faster`, `slower`, `worse` (answers worse), `failed` (did not start).
+    pub verdict: String,
+    pub error: Option<String>,
 }
 
 /// One setting tried.
@@ -357,6 +397,8 @@ pub struct OptimizeStep {
     /// It did not start (too big, ...).
     pub error: Option<String>,
     pub best: bool,
+    /// Its answers checked (the plainest setting and the last ones in the running).
+    pub quality: Option<QualityScore>,
 }
 
 /// One long prompt of a benchmark.
@@ -698,6 +740,9 @@ pub enum Request {
         kind: String,
         #[serde(default)]
         latest: bool,
+        /// llama.cpp's newest build (a nightly), rather than a release.
+        #[serde(default)]
+        newest: bool,
     },
     /// Where the install of an engine stands ([`Reply::EngineTask`]).
     EngineTask { kind: String },
@@ -946,6 +991,12 @@ pub enum Request {
     OptimizeSaved { model: String },
     /// Keeps the best setting of the optimization kept for this model as its own.
     OptimizeApplySaved { model: String },
+    /// Measures the kept best setting of this model again with the engine build used now (after
+    /// an update): its speed and its answers, against the optimization's. Followed with
+    /// [`Request::OptimizeState`].
+    OptimizeCheck { model: String },
+    /// Goes back to the engine version this model was optimized with (still installed by Po).
+    OptimizeEngineBack { model: String },
     /// Every optimization kept on this PC.
     Optimizations,
     /// Measures the speed of the local model loaded now (in the background: follow it with

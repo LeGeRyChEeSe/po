@@ -1260,15 +1260,21 @@ impl Backend for Service {
                     Err(message) => Reply::Error { message },
                 }
             }
-            Request::EngineInstall { kind, latest } if kind == "llama.cpp" => {
-                let which = if latest { crate::engine_installs::Which::Latest } else { crate::engine_installs::Which::Checked };
+            Request::EngineInstall { kind, latest, newest } if kind == "llama.cpp" => {
+                let which = if newest {
+                    crate::engine_installs::Which::Newest
+                } else if latest {
+                    crate::engine_installs::Which::Latest
+                } else {
+                    crate::engine_installs::Which::Checked
+                };
                 match crate::engine_installs::start(which) {
                     Ok(()) => Reply::Done { text: String::new() },
                     Err(message) => Reply::Error { message },
                 }
             }
             // ComfyUI: the release checked with Po, or the latest stable one.
-            Request::EngineInstall { kind, latest } if kind == "comfyui" => {
+            Request::EngineInstall { kind, latest, .. } if kind == "comfyui" => {
                 let release = if latest { None } else { crate::engines_survey::certified_release("comfyui").map(|c| c.release) };
                 match crate::engine_installs::start_comfy_release(release) {
                     Ok(()) => Reply::Done { text: String::new() },
@@ -1276,7 +1282,8 @@ impl Backend for Service {
                 }
             }
             // Strata: the release checked with Po, in Po's folder; the user's own is left as it is.
-            Request::EngineInstall { kind, .. } if kind == "strata" => match crate::engine_installs::start_strata_install(None) {
+            // Strata: the release checked with Po, or the latest stable one.
+            Request::EngineInstall { kind, latest, .. } if kind == "strata" => match crate::engine_installs::start_strata_install(latest.then(|| "latest".to_owned())) {
                 Ok(()) => Reply::Done { text: String::new() },
                 Err(message) => Reply::Error { message },
             },
@@ -1423,6 +1430,11 @@ impl Backend for Service {
                 Ok(()) => Reply::Done { text: t!("installs.removed", folder = folder).to_owned() },
                 Err(message) => Reply::Error { message },
             },
+            // A Strata Po installed (its versions are switched like llama.cpp's).
+            Request::EngineUse { kind, folder: Some(folder) } if kind == "strata" => match crate::engine_installs::use_strata_version(&folder) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineUse { folder, .. } => match crate::engine_installs::use_from_phone(folder.as_deref()) {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
@@ -1544,6 +1556,14 @@ impl Backend for Service {
                 Reply::Optimize { state: state.map(Box::new) }
             }
             Request::OptimizeApplySaved { model } => match tokio::task::spawn_blocking(move || crate::optimize::apply_saved(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
+            Request::OptimizeCheck { model } => match tokio::task::spawn_blocking(move || crate::optimize::start_check(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::OptimizeEngineBack { model } => match tokio::task::spawn_blocking(move || crate::optimize::engine_back(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },

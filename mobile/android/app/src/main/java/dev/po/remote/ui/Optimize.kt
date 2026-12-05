@@ -85,6 +85,8 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
                         item { Setup(state, screen, mine?.error) }
                     } else {
                         item { Progress(state, pc, mine) { state.optimizeSaved(pc, screen.model) { kept = it } } }
+                        // After an engine update: is the kept setting still right on the new version?
+                        if (!mine.running && !mine.otherMachine && mine.bestLabel != null) item { EngineCard(state, pc, mine) { fresh = true; state.optimizeForget(pc) } }
                         val fastest = mine.steps.mapNotNull { it.writeTps }.maxOrNull() ?: 1.0
                         // Keyed by position: two steps may share a name (a setting measured again).
                         val n = mine.steps.size
@@ -148,9 +150,9 @@ private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRe
             }
             LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
             o.current?.let { Text(stringResource(R.string.op_current, it), fontSize = 13.sp) }
-            // Kept from an earlier run: when, with which engine, whether it still holds.
-            if (o.saved) Text(stringResource(R.string.op_saved_on, o.date, o.engineVersion.ifBlank { "?" }), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (o.stale) Text(stringResource(R.string.op_stale), fontSize = 13.sp, color = po.warn)
+            // Kept from an earlier run: when, with which engine build exactly, whether it still holds.
+            if (o.saved || o.engineLabel.isNotBlank()) Text(stringResource(R.string.op_saved_on, o.date, o.engineLabel.ifBlank { o.engineVersion.ifBlank { "?" } }), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (o.stale && o.otherMachine) Text(stringResource(R.string.op_stale), fontSize = 13.sp, color = po.warn)
             val time = buildString {
                 append(stringResource(R.string.op_elapsed, minutes(o.elapsedSecs)))
                 if (o.running && o.etaSecs > 0u) append(" · " + stringResource(R.string.op_eta, minutes(o.etaSecs)))
@@ -158,6 +160,8 @@ private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRe
             Text(time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             o.bestLabel?.let { Text(stringResource(R.string.op_best, it), fontSize = 14.sp, color = po.ok, fontWeight = FontWeight.Bold) }
             o.bestWriteTps?.let { w -> Text(stringResource(R.string.op_speeds, w.toInt(), (o.bestReadTps ?: 0.0).toInt()), fontSize = 13.sp, color = po.ok) }
+            // How right its answers are, against the plain setting's: a faster setting that answers worse is not kept.
+            o.bestQuality?.let { q -> Text(stringResource(R.string.op_quality, q, o.baselineQuality ?: "-"), fontSize = 13.sp) }
             if (o.error != null) Text(o.error!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             when {
                 o.running -> ActionPill(stringResource(R.string.op_cancel)) { state.optimizeCancel(pc) }
@@ -189,8 +193,52 @@ private fun StepCard(step: OptimizeStepRec, fastest: Double) {
             }
             Text(stringResource(R.string.op_speeds, w.toInt(), (step.readTps ?: 0.0).toInt()), fontSize = 13.sp)
         }
+        step.quality?.let { Text(stringResource(R.string.op_step_quality, it), fontSize = 12.sp) }
         step.error?.let { Text(it.take(160), fontSize = 12.sp, color = po.warn) }
         if (step.settings.isNotBlank()) Text(step.settings, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * The engine it was optimized with against the one Po uses now: a new version not checked yet
+ * (measure the kept setting on it), what the check found, and, when it is slower or answers worse,
+ * the way back to the version it was optimized with or a new optimization on this one.
+ */
+@Composable
+private fun EngineCard(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRec, again: () -> Unit) {
+    val po = LocalPo.current
+    val changed = o.engineNow.isNotBlank() && o.engineLabel.isNotBlank() && o.engineNow != o.engineLabel
+    val check = o.check?.takeIf { it.engineLabel == o.engineNow }
+    if (!changed && check == null) return
+    val bad = check != null && check.verdict in listOf("slower", "worse", "failed")
+    CutCard(if (check == null) po.warn else if (bad) po.warn else po.ok) {
+        Overline(stringResource(R.string.op_engine_title))
+        if (check == null) {
+            Text(stringResource(R.string.op_engine_changed, o.engineLabel, o.engineNow), fontSize = 14.sp)
+            Text(stringResource(R.string.op_check_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ActionPill(stringResource(R.string.op_check, o.engineNow), on = true) { state.optimizeCheck(pc, o.model) }
+        } else {
+            val now = check.writeTps?.toInt()?.toString() ?: "-"
+            val was = o.bestWriteTps?.toInt()?.toString() ?: "-"
+            Text(stringResource(R.string.op_check_result, check.engineLabel, now, was, check.quality ?: "-", o.bestQuality ?: "-"), fontSize = 14.sp)
+            Text(
+                stringResource(
+                    when (check.verdict) {
+                        "faster" -> R.string.op_verdict_faster
+                        "slower" -> R.string.op_verdict_slower
+                        "worse" -> R.string.op_verdict_worse
+                        "failed" -> R.string.op_verdict_failed
+                        else -> R.string.op_verdict_same
+                    },
+                ),
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (bad) po.warn else po.ok,
+            )
+            check.error?.let { Text(it.take(200), fontSize = 12.sp, color = po.warn) }
+        }
+        if (bad || check == null) {
+            o.engineBack?.let { ActionPill(stringResource(R.string.op_back, o.engineLabel)) { state.optimizeEngineBack(pc, o.model) { state.loadOptimize(pc) } } }
+        }
+        if (bad) ActionPill(stringResource(R.string.op_reoptimize, o.engineNow)) { again() }
     }
 }
 

@@ -8,6 +8,7 @@ mod bench;
 mod optimize;
 mod po_strata;
 mod diagnose;
+mod quality;
 
 /// Held by every test that points `PO_LOCAL_PREFS` at a temporary file: the variable is global
 /// to the process, and a test clearing it while another writes sent that write to the user's

@@ -11,6 +11,8 @@ use po_local::install::{self, LLAMA, Stage};
 pub enum Which {
     Checked,
     Latest,
+    /// The newest build published (a nightly): the latest changes, not checked by anyone yet.
+    Newest,
     Build(String),
 }
 
@@ -18,6 +20,7 @@ impl Which {
     pub fn parse(word: Option<&str>) -> Self {
         match word.map(str::to_lowercase).as_deref() {
             Some("latest" | "derniere" | "dernière" | "last") => Which::Latest,
+            Some("newest" | "nightly" | "recente" | "récente" | "plus-recente") => Which::Newest,
             Some(tag) if install::is_build_tag(tag) => Which::Build(tag.to_owned()),
             _ => Which::Checked,
         }
@@ -31,6 +34,10 @@ pub async fn plan(which: Which) -> Result<install::Plan, String> {
     match which {
         Which::Checked => install::plan_llama(&certified.repo, Some(&certified.release), backend, &certified.sha256).await,
         Which::Latest => install::plan_llama(&certified.repo, None, backend, &[]).await,
+        Which::Newest => {
+            let tag = install::newest_tag(&certified.repo).await?;
+            install::plan_llama(&certified.repo, Some(&tag), backend, &[]).await
+        }
         Which::Build(tag) => install::plan_llama(&certified.repo, Some(&tag), backend, &[]).await,
     }
 }
@@ -169,6 +176,22 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         // Qwen4 tiers): started once to prepare it, stopped, then in Po's list of models.
         ["strata", "add" | "ajouter", size, rest @ ..] => add_strata_model(size, rest.first().copied()).await,
         // Which Strata Po starts: the one it installed, or the user's own.
+        ["strata", "versions"] => {
+            for i in install::installs(install::STRATA) {
+                let mark = if i.active { "●" } else { " " };
+                println!("{mark} {:<34} Strata {} · {} Mo", i.folder, i.receipt.release, i.bytes >> 20);
+            }
+            Ok(())
+        }
+        ["strata", "back" | "retour" | "rollback"] => {
+            let folder = install::rollback(install::STRATA)?;
+            println!("{}", use_strata_version(&folder)?);
+            Ok(())
+        }
+        ["strata", "use" | "utiliser", which] if !matches!(*which, "po" | "mine" | "moi") => {
+            println!("{}", use_strata_version(which)?);
+            Ok(())
+        }
         ["strata", "use" | "utiliser", which] => {
             let path = match *which {
                 "po" => install::installs(install::STRATA).into_iter().find(|i| i.active).map(|i| i.path.display().to_string()).ok_or_else(|| t!("installs.none").to_owned())?,
@@ -517,6 +540,7 @@ pub fn start_strata_install(release: Option<String>) -> Result<(), String> {
     let repo = certified.repo;
     tokio::spawn(async move {
         let outcome = async {
+            let release = strata_release(&crate::engines_survey::certified_release("strata").ok_or("no Strata release checked in this Po")?, Some(release)).await?;
             let plan = install::plan_strata(&repo, &release).await?;
             if let Some(t) = STRATA_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 t.total_bytes = plan.bytes();
@@ -550,7 +574,7 @@ pub fn start_strata_install(release: Option<String>) -> Result<(), String> {
 /// `po engines strata install [version]`: installs Strata in Po's folder, in the foreground.
 async fn install_strata_now(release: Option<&str>) -> Result<(), String> {
     let certified = crate::engines_survey::certified_release("strata").ok_or("no Strata release checked in this Po")?;
-    let release = release.map(str::to_owned).unwrap_or(certified.release);
+    let release = strata_release(&certified, release.map(str::to_owned)).await?;
     let plan = install::plan_strata(&certified.repo, &release).await?;
     println!("{}", t!("installs.planned", folder = format!("Strata {release} ({})", plan.build), size = mib(plan.bytes())));
     let last = std::sync::Mutex::new(None::<Stage>);
@@ -706,6 +730,33 @@ pub fn strata_versions(user_dir: Option<&std::path::Path>, user_version: Option<
 }
 
 /// Uses this Strata: a version Po installed (made the one used) or the user's own.
+/// The Strata release asked: the one checked with Po (none), the latest stable one (`latest`),
+/// or a release by its number (`0.2.28`, `v0.2.28`).
+async fn strata_release(certified: &crate::engines_survey::Certified, asked: Option<String>) -> Result<String, String> {
+    match asked.as_deref().map(str::to_lowercase).as_deref() {
+        None | Some("") => Ok(certified.release.clone()),
+        Some("latest" | "derniere" | "dernière" | "last") => install::latest_tag(&certified.repo).await.map(|t| t.trim_start_matches('v').to_owned()),
+        Some(other) => Ok(other.trim_start_matches('v').to_owned()),
+    }
+}
+
+/// The installed Strata asked by its folder or its release (`0.2.27`).
+fn strata_folder(asked: &str) -> Option<String> {
+    let asked = asked.trim_start_matches('v');
+    let installs = install::installs(install::STRATA);
+    installs.iter().find(|i| i.folder == asked).or_else(|| installs.iter().find(|i| i.receipt.release == asked)).map(|i| i.folder.clone())
+}
+
+/// Uses a Strata Po installed (folder or release), the Strata of Po then started for its models.
+pub fn use_strata_version(asked: &str) -> Result<String, String> {
+    let folder = strata_folder(asked).ok_or_else(|| t!("installs.not_installed", version = asked).to_owned())?;
+    install::use_version(install::STRATA, &folder)?;
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    prefs.engine_mut("strata").source = Some("po".into());
+    prefs.save().map_err(|e| e.to_string())?;
+    Ok(t!("installs.now_used", folder = folder).to_owned())
+}
+
 pub fn select_strata(path: &str) -> Result<String, String> {
     let dir = std::path::Path::new(path);
     let mut prefs = po_local::prefs::LocalPrefs::load();
