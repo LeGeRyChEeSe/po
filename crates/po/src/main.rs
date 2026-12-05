@@ -7,6 +7,7 @@ mod background;
 mod bench;
 mod optimize;
 mod po_strata;
+mod diagnose;
 
 /// Held by every test that points `PO_LOCAL_PREFS` at a temporary file: the variable is global
 /// to the process, and a test clearing it while another writes sent that write to the user's
@@ -242,7 +243,15 @@ async fn run(args: &[String]) -> Result<(), String> {
             let mut terminal = Terminal::detect(forced);
             chat::run(&mut terminal, budget, assume_yes, prompt, resume, false).await
         }
-        Some("load" | "charger" | "start") => crate::background::load(extra.as_deref()).await,
+        Some("load" | "charger" | "start") => {
+            let result = crate::background::load(extra.as_deref()).await;
+            // Kept for a local model to look at, when the user asks (`/diagnose` in a session).
+            if let Err(e) = &result {
+                crate::diagnose::record(format!("po load {}", extra.as_deref().unwrap_or("")), e.clone());
+                eprintln!("{}", po_i18n::t!("diagnose.hint"));
+            }
+            result
+        }
         Some("unload" | "decharger" | "décharger" | "stop") => crate::background::unload().await,
         // A script takes the local engine's card for a while (a video generation), then gives it back.
         Some("hold" | "suspendre") => crate::background::hold(extra.as_deref()).await,

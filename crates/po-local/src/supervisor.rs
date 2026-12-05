@@ -253,79 +253,139 @@ pub fn profile_overrides(profile: &crate::prefs::ModelProfile, game: bool, cpu_t
     out
 }
 
-/// The picture reader beside a model (`mmproj-*.gguf` in its folder), if it has one.
+/// The picture reader of a model (`mmproj-*.gguf` in its folder): the only one there when the
+/// folder holds one model; among several models, only one whose name shares the model's own first
+/// word (`mmproj-Qwen4-…` for `Qwen4-35B-…`) - never another model's reader.
 pub fn mmproj_beside(model: &Path) -> Option<PathBuf> {
     let dir = model.parent()?;
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+    let names: Vec<(PathBuf, String)> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().is_some_and(|n| {
-                let n = n.to_string_lossy().to_lowercase();
-                n.starts_with("mmproj") && n.ends_with(".gguf")
-            })
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gguf")))
+        .map(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            (p, n)
         })
         .collect();
-    found.sort();
-    found.into_iter().next()
-}
-
-/// The flags that make a llama.cpp server read pictures as the profile asks (`vision`): its
-/// reader, and where it runs - `cpu`, the model's cards, or one card given by its number, named
-/// as the server numbers the cards it sees (`env`: the cards made visible, in their order).
-pub fn vision_overrides(profile: &crate::prefs::ModelProfile, model: &Path, env: &[(String, String)]) -> Vec<(String, Option<String>)> {
-    let Some(vision) = profile.vision.as_deref() else { return Vec::new() };
-    let Some(mmproj) = mmproj_beside(model) else { return Vec::new() };
-    let mut out = vec![("--mmproj".to_owned(), Some(mmproj.display().to_string()))];
-    match vision {
-        "cpu" => out.push(("--no-mmproj-offload".to_owned(), None)),
-        "on" => {}
-        card => {
-            // The card's place among those made visible (CUDA_VISIBLE_DEVICES=1,0: card 1 is the
-            // server's CUDA0); none set: all visible, its own number.
-            let set = env.iter().find(|(k, _)| k.ends_with("VISIBLE_DEVICES"));
-            let prefix = match set.map(|(k, _)| k.as_str()) {
-                Some("HIP_VISIBLE_DEVICES") => "ROCm",
-                Some("GGML_VK_VISIBLE_DEVICES") => "Vulkan",
-                _ => "CUDA",
-            };
-            let index = match set {
-                Some((_, list)) => list.split(',').map(str::trim).position(|c| c == card),
-                None => card.parse::<usize>().ok(),
-            };
-            // A card the server does not see: the reader goes with the model.
-            if let Some(i) = index {
-                out.push(("--mmproj-device".to_owned(), Some(format!("{prefix}{i}"))));
-            }
-        }
+    let mut readers: Vec<&(PathBuf, String)> = names.iter().filter(|(_, n)| n.starts_with("mmproj")).collect();
+    readers.sort_by(|a, b| a.0.cmp(&b.0));
+    // The models of the folder, a model in several shards counted once.
+    let models: std::collections::BTreeSet<String> = names
+        .iter()
+        .filter(|(_, n)| !n.starts_with("mmproj") && !n.starts_with("mtp-") && !n.contains("-mtp") && !n.starts_with("imatrix"))
+        .map(|(_, n)| n.split("-0000").next().unwrap_or(n).to_owned())
+        .collect();
+    if models.len() <= 1 {
+        return readers.first().map(|r| r.0.clone());
     }
-    out
+    let own = model.file_name()?.to_string_lossy().to_lowercase();
+    let word = own.split(['-', '_', '.']).next().unwrap_or("").to_owned();
+    readers.into_iter().find(|(_, n)| word.len() >= 3 && n.contains(&word)).map(|r| r.0.clone())
 }
 
-/// The cards as the plan should see them when the model reads pictures: the reader's file and its
-/// working memory taken off the card that holds it (the model's main card - the roomiest - or the
-/// one chosen). Without it the plan filled the cards and the start failed (2026-12-05: Qwen4 IQ3_S
-/// with its 0.9 GB reader, "does not fit").
-pub fn hardware_with_vision(hardware: &crate::Hardware, vision: Option<&str>, model: &Path) -> crate::Hardware {
+/// Where a model's picture reader runs, decided once for its plan and its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VisionTarget {
+    /// On the processor: the cards kept for the model.
+    Cpu,
+    /// On this card (its own number), counted on it and named to the server.
+    Card(u32),
+    /// Where the server puts it by itself (no card to name: Metal, the processor only).
+    Follow,
+}
+
+/// What `vision` asks for this model on these cards: `on` is the model's first card (its placed
+/// cards' first, else the roomiest - the one a single-card plan pins); a card number, that card.
+pub fn vision_target(hardware: &crate::Hardware, vision: Option<&str>, placement: &crate::placement::Placement) -> Option<VisionTarget> {
+    let cards: Vec<u32> = hardware.gpus.iter().filter_map(|g| g.index).collect();
+    Some(match vision? {
+        "off" => return None,
+        "cpu" => VisionTarget::Cpu,
+        "on" => {
+            let first = if placement.is_auto() { hardware.gpus.iter().filter(|g| g.index.is_some()).max_by_key(|g| g.vram_free_mib).and_then(|g| g.index) } else { placement.gpus.first().copied() };
+            first.map_or(VisionTarget::Follow, VisionTarget::Card)
+        }
+        card => match card.parse::<u32>() {
+            Ok(n) if cards.contains(&n) => VisionTarget::Card(n),
+            _ => VisionTarget::Follow,
+        },
+    })
+}
+
+/// The cards as the plan should see them: the reader's file and its working memory taken off the
+/// card that will hold it. Without it the plan filled the cards and the start failed (2026-12-05:
+/// Qwen4 IQ3_S with its 0.9 GB reader).
+pub fn hardware_for_vision(hardware: &crate::Hardware, target: Option<VisionTarget>, reader: Option<&Path>) -> crate::Hardware {
     let mut out = hardware.clone();
-    let Some(vision) = vision.filter(|v| *v != "cpu") else { return out };
-    let Some(size) = mmproj_beside(model).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()) else { return out };
-    // Its weights, and room for an image's work (a few hundred MB).
+    let (Some(VisionTarget::Card(card)), Some(size)) = (target, reader.and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len())) else { return out };
     let need = (size >> 20) + 512;
-    let target = match vision.parse::<u32>() {
-        Ok(card) => out.gpus.iter_mut().find(|g| g.index == Some(card)),
-        Err(_) => out.gpus.iter_mut().filter(|g| g.index.is_some()).max_by_key(|g| g.vram_free_mib),
-    };
-    if let Some(gpu) = target {
+    if let Some(gpu) = out.gpus.iter_mut().find(|g| g.index == Some(card)) {
         gpu.vram_free_mib = gpu.vram_free_mib.saturating_sub(need);
     }
     out
 }
 
+/// The flags that start the reader where `target` says, and the cards made visible so that it is
+/// really there: the card added after the model's own (their numbers unchanged) and the model
+/// kept on its own (`--device`) - else a single-card model would spread over the card added, or
+/// the reader land on the model's full card.
+pub fn vision_args(target: VisionTarget, reader: &Path, env: &mut Vec<(String, String)>, hardware: &crate::Hardware) -> Vec<(String, Option<String>)> {
+    let mut out = vec![("--mmproj".to_owned(), Some(reader.display().to_string()))];
+    let card = match target {
+        VisionTarget::Cpu => {
+            out.push(("--no-mmproj-offload".to_owned(), None));
+            return out;
+        }
+        VisionTarget::Follow => return out,
+        VisionTarget::Card(card) => card,
+    };
+    let key = env.iter().find(|(k, _)| k.ends_with("VISIBLE_DEVICES")).map(|(k, _)| k.clone());
+    let backend = hardware.best_gpu().map(|g| g.backend);
+    let (prefix, key) = match (key.as_deref(), backend) {
+        (Some("HIP_VISIBLE_DEVICES"), _) | (None, Some(crate::GpuBackend::Rocm)) => ("ROCm", "HIP_VISIBLE_DEVICES"),
+        (Some("GGML_VK_VISIBLE_DEVICES"), _) | (None, Some(crate::GpuBackend::Vulkan)) => ("Vulkan", "GGML_VK_VISIBLE_DEVICES"),
+        (Some("CUDA_VISIBLE_DEVICES"), _) | (None, Some(crate::GpuBackend::Cuda)) => ("CUDA", "CUDA_VISIBLE_DEVICES"),
+        // No card to name (Metal, the processor): the server puts it.
+        _ => return out,
+    };
+    let indexed = hardware.gpus.iter().filter(|g| g.index.is_some()).count();
+    let mut visible: Vec<String> = match env.iter().find(|(k, _)| k == key) {
+        Some((_, list)) => list.split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect(),
+        // Nothing pinned: one card on the machine, the server's first.
+        None if indexed <= 1 => {
+            out.push(("--mmproj-device".to_owned(), Some(format!("{prefix}0"))));
+            return out;
+        }
+        // Several and none pinned: the model's devices are not known here; the reader follows.
+        None => return out,
+    };
+    let model_devices = visible.len();
+    let position = match visible.iter().position(|c| *c == card.to_string()) {
+        Some(i) => i,
+        None => {
+            visible.push(card.to_string());
+            // The model on its own cards only, the added one for the reader.
+            let own: Vec<String> = (0..model_devices).map(|i| format!("{prefix}{i}")).collect();
+            out.push(("--device".to_owned(), Some(own.join(","))));
+            visible.len() - 1
+        }
+    };
+    let list = visible.join(",");
+    if let Some(slot) = env.iter_mut().find(|(k, _)| k == key) {
+        slot.1 = list;
+    }
+    if key == "CUDA_VISIBLE_DEVICES" && !env.iter().any(|(k, _)| k == "CUDA_DEVICE_ORDER") {
+        env.insert(0, ("CUDA_DEVICE_ORDER".into(), "PCI_BUS_ID".into()));
+    }
+    out.push(("--mmproj-device".to_owned(), Some(format!("{prefix}{position}"))));
+    out
+}
+
 /// What a llama.cpp model starts with as its profile says: its plan for the cards chosen and the
-/// context asked, the cards made visible, and the profile's flags (cache, sampling, kept
-/// optimization, pictures). One recipe for a session and `po load` alike.
+/// context asked (the picture reader counted on its card), the cards made visible, and the
+/// profile's flags (cache, sampling, kept optimization, pictures). One recipe for a session, `po
+/// load` and the start of the default model alike.
 pub fn profile_launch(
     info: &crate::gguf::GgufInfo,
     model: &Path,
@@ -335,12 +395,15 @@ pub fn profile_launch(
 ) -> (crate::plan::LaunchPlan, Vec<(String, String)>, LaunchOptions) {
     let request = crate::plan::PlanRequest { desired_context: profile.context.unwrap_or(crate::plan::PlanRequest::default().desired_context), ..Default::default() };
     let placement = profile.placement.clone().unwrap_or_default();
-    // Planned with the pictures' reader counted where it goes.
-    let planned = hardware_with_vision(hardware, profile.vision.as_deref(), model);
+    let reader = profile.vision.as_ref().and_then(|_| mmproj_beside(model));
+    let target = reader.as_ref().and_then(|_| vision_target(hardware, profile.vision.as_deref(), &placement));
+    let planned = hardware_for_vision(hardware, target, reader.as_deref());
     let plan = crate::plan::plan_placed(info, &planned, &request, &placement);
-    let env = plan.device_env(hardware);
+    let mut env = plan.device_env(&planned);
     let mut overrides = profile_overrides(profile, game, hardware.cpu_threads);
-    overrides.extend(vision_overrides(profile, model, &env));
+    if let (Some(target), Some(reader)) = (target, reader.as_deref()) {
+        overrides.extend(vision_args(target, reader, &mut env, hardware));
+    }
     (plan, env, LaunchOptions { overrides, low_priority: game, ..Default::default() })
 }
 
@@ -766,7 +829,13 @@ impl Supervisor {
             .ok_or(SupervisorError::NoFreePort)?;
         // A server too old for the draft head: started without it rather than refused.
         let plan = if plan.mtp && plan.draft_layers > 0 && !knows_mtp(&self.binary) { std::borrow::Cow::Owned(plan.without_mtp()) } else { std::borrow::Cow::Borrowed(plan) };
-        let args = override_args(command_args(&self.launcher.path_for(model_path), &plan, port), &options.overrides);
+        // The picture reader's path, as the server sees it too (a WSL server: /mnt/e/...).
+        let overrides: Vec<(String, Option<String>)> = options
+            .overrides
+            .iter()
+            .map(|(f, v)| if f == "--mmproj" { (f.clone(), v.as_ref().map(|p| self.launcher.path_for(Path::new(p)).display().to_string())) } else { (f.clone(), v.clone()) })
+            .collect();
+        let args = override_args(command_args(&self.launcher.path_for(model_path), &plan, port), &overrides);
 
         let mut command = self.command();
         command.args(&args).envs(options.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -1469,28 +1538,54 @@ mod tests {
         assert!(joined.contains("-m m.gguf"), "the model stays");
     }
 
+    fn two_cards() -> crate::Hardware {
+        let card = |name: &str, index: u32, total: u64, free: u64| crate::Gpu { name: name.into(), backend: crate::GpuBackend::Cuda, vram_total_mib: total, vram_free_mib: free, index: Some(index) };
+        crate::Hardware { gpus: vec![card("RTX 3070 Ti", 0, 8192, 7800), card("RTX 4070 SUPER", 1, 12282, 11500)], ram_total_mib: 65536, ram_free_mib: 50000, cpu_threads: 12, ..Default::default() }
+    }
+
     #[test]
-    fn pictures_are_read_where_the_profile_asks() {
+    fn the_picture_reader_runs_on_the_card_it_is_counted_on() {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf");
         std::fs::write(&model, b"m").unwrap();
-        let with = |vision: &str| crate::prefs::ModelProfile { vision: Some(vision.into()), ..Default::default() };
-        let pinned = vec![("CUDA_DEVICE_ORDER".to_owned(), "PCI_BUS_ID".to_owned()), ("CUDA_VISIBLE_DEVICES".to_owned(), "1,0".to_owned())];
-        // No reader beside the model: nothing, whatever the profile says.
-        assert!(vision_overrides(&with("on"), &model, &pinned).is_empty());
-        let mmproj = dir.path().join("mmproj-BF16.gguf");
-        std::fs::write(&mmproj, b"v").unwrap();
-        let reader = ("--mmproj".to_owned(), Some(mmproj.display().to_string()));
-        assert!(vision_overrides(&crate::prefs::ModelProfile::default(), &model, &pinned).is_empty(), "off unless asked");
-        assert_eq!(vision_overrides(&with("on"), &model, &pinned), std::slice::from_ref(&reader));
-        assert_eq!(vision_overrides(&with("cpu"), &model, &pinned), [reader.clone(), ("--no-mmproj-offload".to_owned(), None)]);
-        // Card 0 is the server's second (CUDA_VISIBLE_DEVICES=1,0): CUDA1; card 1: CUDA0.
-        assert_eq!(vision_overrides(&with("0"), &model, &pinned)[1], ("--mmproj-device".to_owned(), Some("CUDA1".to_owned())));
-        assert_eq!(vision_overrides(&with("1"), &model, &pinned)[1], ("--mmproj-device".to_owned(), Some("CUDA0".to_owned())));
-        // A card the server does not see: the reader follows the model.
-        assert_eq!(vision_overrides(&with("3"), &model, &pinned), [reader]);
-        // Nothing pinned: every card visible, by its own number.
-        assert_eq!(vision_overrides(&with("1"), &model, &[])[1].1.as_deref(), Some("CUDA1"));
+        std::fs::write(dir.path().join("Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf"), b"m").unwrap();
+        assert_eq!(mmproj_beside(&model), None, "no reader yet");
+        let reader = dir.path().join("mmproj-BF16.gguf");
+        std::fs::write(&reader, vec![0u8; 3 << 20]).unwrap();
+        assert_eq!(mmproj_beside(&model), Some(reader.clone()), "one model in the folder (two shards): its reader");
+        let hw = two_cards();
+        let auto = crate::placement::Placement::default();
+        // `on`: the model's first card - the roomiest with no placement, the first placed one else.
+        assert_eq!(vision_target(&hw, Some("on"), &auto), Some(VisionTarget::Card(1)));
+        assert_eq!(vision_target(&hw, Some("on"), &crate::placement::Placement::parse("0").unwrap()), Some(VisionTarget::Card(0)));
+        assert_eq!(vision_target(&hw, Some("cpu"), &auto), Some(VisionTarget::Cpu));
+        assert_eq!(vision_target(&hw, Some("7"), &auto), Some(VisionTarget::Follow), "a card not there: it follows the model");
+        assert_eq!(vision_target(&hw, None, &auto), None);
+        // Counted on that card only: 3 MiB + 512 of work.
+        let planned = hardware_for_vision(&hw, Some(VisionTarget::Card(0)), Some(&reader));
+        assert_eq!((planned.gpus[0].vram_free_mib, planned.gpus[1].vram_free_mib), (7800 - 515, 11500));
+        // A single-card model on card 1, the reader on card 0: card 0 made visible after it, the
+        // model kept on its own card, the reader named on the added one.
+        let mut env = vec![("CUDA_DEVICE_ORDER".to_owned(), "PCI_BUS_ID".to_owned()), ("CUDA_VISIBLE_DEVICES".to_owned(), "1".to_owned())];
+        let args = vision_args(VisionTarget::Card(0), &reader, &mut env, &hw);
+        assert_eq!(env[1].1, "1,0");
+        assert!(args.contains(&("--device".to_owned(), Some("CUDA0".to_owned()))), "{args:?}");
+        assert!(args.contains(&("--mmproj-device".to_owned(), Some("CUDA1".to_owned()))), "{args:?}");
+        // Already visible (a model on both cards, the roomiest first): named by its place.
+        let mut both = vec![("CUDA_VISIBLE_DEVICES".to_owned(), "1,0".to_owned())];
+        let args = vision_args(VisionTarget::Card(1), &reader, &mut both, &hw);
+        assert_eq!(both, [("CUDA_DEVICE_ORDER".to_owned(), "PCI_BUS_ID".to_owned()), ("CUDA_VISIBLE_DEVICES".to_owned(), "1,0".to_owned())]);
+        assert!(args.contains(&("--mmproj-device".to_owned(), Some("CUDA0".to_owned()))) && !args.iter().any(|(f, _)| f == "--device"));
+        // On the processor, or a card the server cannot be told of: no device named.
+        assert_eq!(vision_args(VisionTarget::Cpu, &reader, &mut Vec::new(), &hw)[1], ("--no-mmproj-offload".to_owned(), None));
+        assert_eq!(vision_args(VisionTarget::Follow, &reader, &mut Vec::new(), &hw).len(), 1);
+        // A folder of several models: only a reader that names this one.
+        let other = dir.path().join("Gemma-4-E4B-Q4_K_M.gguf");
+        std::fs::write(&other, b"g").unwrap();
+        assert_eq!(mmproj_beside(&model), None, "mmproj-BF16 could be Gemma's");
+        let named = dir.path().join("mmproj-qwen4-35b-BF16.gguf");
+        std::fs::write(&named, b"v").unwrap();
+        assert_eq!(mmproj_beside(&model), Some(named));
     }
 
     #[test]

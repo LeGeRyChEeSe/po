@@ -762,7 +762,9 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
                     detect(local, engines).await;
                 }
                 Err(error) => {
+                    crate::diagnose::record("install llama.cpp", error.clone());
                     reply.warn(error);
+                    reply.dim(t!("diagnose.hint"));
                     if let Some(report) = engines.report.as_ref() {
                         install_lines(kind, report, reply);
                     }
@@ -1067,7 +1069,11 @@ pub(crate) async fn start_model(model: &crate::engines_ops::Model, agent: &mut A
             drop(progress);
             match result {
                 Ok(message) => reply.accent(message),
-                Err(err) => reply.warn(err),
+                Err(err) => {
+                    crate::diagnose::record(format!("start {label} (llama.cpp)"), err.clone());
+                    reply.warn(err);
+                    reply.dim(t!("diagnose.hint"));
+                }
             }
         }
         crate::engines_ops::Model::Strata(index, _) => start_strata(agent, engines, &(index + 1).to_string(), &profile, game, reply).await,
@@ -1259,7 +1265,9 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
         }
         Err(why) => {
             crate::po_strata::clear_if_mine();
+            crate::diagnose::record(format!("start {} (Strata installed by Po)", config.model_name), why.clone());
             reply.warn(t!("engines.strata.po_failed", why = why));
+            reply.dim(t!("diagnose.hint"));
         }
     }
 }

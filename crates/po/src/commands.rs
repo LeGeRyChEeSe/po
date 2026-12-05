@@ -513,6 +513,25 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 }
             }
         },
+        // `/diagnose`: the last problem met (a start, an install), the PC and the engine's log given
+        // to the session's model - local, unless `/diagnose cloud` says otherwise: asked by the user,
+        // never sent by itself.
+        "/diagnose" | "/diagnostic" => match crate::diagnose::last() {
+            None => reply.dim(po_i18n::t!("diagnose.none")),
+            Some(problem) => match agent.session_model() {
+                None => reply.warn(po_i18n::t!("diagnose.no_model")),
+                Some(model) => {
+                    let local = matches!(model.origin, po_core::Origin::Local { .. });
+                    if !local && argument != Some("cloud") {
+                        reply.warn(po_i18n::t!("diagnose.not_local", model = model.id.clone()));
+                    } else {
+                        reply.dim(po_i18n::t!("diagnose.sending", doing = problem.doing.clone(), model = model.id.clone()));
+                        let text = tokio::task::spawn_blocking(move || crate::diagnose::prompt(&problem)).await.unwrap_or_default();
+                        po_tui::send_after_command(text);
+                    }
+                }
+            },
+        },
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/rewind" | "/retour" if argument == Some("to") => rewind_to(agent, &rest, &mut reply),
@@ -2509,7 +2528,7 @@ mod tests {
         let commands = [
             "/statusline", "/verbosity", "/effort", "/temperature", "/context", "/state", "/frictions", "/cache", "/new", "/mcp", "/skills",
             "/tools", "/delegation", "/agents", "/local", "/mode", "/model", "/cost", "/quit", "/exit", "/voice", "/criteria", "/server",
-            "/engines", "/studio", "/bench", "/optimize",
+            "/engines", "/studio", "/bench", "/optimize", "/diagnose",
         ];
         let names = |lang| po_tui::complete::commands_from_help(po_i18n::text_in("cmd.help.text", lang).unwrap());
         let (fr, en) = (names(Lang::Fr), names(Lang::En));

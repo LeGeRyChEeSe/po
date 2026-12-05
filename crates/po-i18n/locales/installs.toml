@@ -457,3 +457,49 @@ en = "{label} · vision on the processor"
 [optimize.v.card]
 fr = "{label} · vision sur la {card} seule"
 en = "{label} · vision on the {card} alone"
+
+[diagnose.hint]
+fr = "/diagnose : faire analyser ce problème par un modèle local (dans une session, avec le modèle de votre choix)."
+en = "/diagnose: have a local model look at this problem (in a session, with the model of your choice)."
+
+[diagnose.none]
+fr = "Aucun problème récent à analyser."
+en = "No recent problem to look at."
+
+[diagnose.no_model]
+fr = "Aucun modèle dans cette session : choisissez-en un (/model), puis /diagnose."
+en = "No model in this session: choose one (/model), then /diagnose."
+
+[diagnose.not_local]
+fr = "Le modèle de la session ({model}) n'est pas local : le problème et vos journaux quitteraient le PC. Choisissez un modèle local (/model), ou /diagnose cloud pour l'envoyer quand même."
+en = "The session's model ({model}) is not local: the problem and your logs would leave the PC. Choose a local model (/model), or /diagnose cloud to send it anyway."
+
+[diagnose.sending]
+fr = "Analyse de « {doing} » par {model}…"
+en = "{model} looks at \"{doing}\"…"
+
+[diagnose.prompt]
+fr = """Po (un assistant de code qui fait tourner des modèles en local) a rencontré un problème. Trouve la cause la plus probable et dis précisément quoi faire, étape par étape, sans rien inventer : si les éléments ne suffisent pas, dis ce qu'il faut vérifier.
+
+Ce que Po faisait : {doing}
+Ce qu'il a obtenu : {error}
+Quand : {date}
+
+Le PC : {os}, cartes : {cards}, mémoire vive : {ram}
+llama.cpp : {llama}
+Strata installé par Po : {strata}
+
+Fin du journal du moteur le plus récent :
+{log}"""
+en = """Po (a coding assistant that runs models locally) met a problem. Find the most likely cause and say precisely what to do, step by step, inventing nothing: if the facts do not suffice, say what to check.
+
+What Po was doing: {doing}
+What it got: {error}
+When: {date}
+
+The PC: {os}, cards: {cards}, memory: {ram}
+llama.cpp: {llama}
+Strata installed by Po: {strata}
+
+End of the newest engine log:
+{log}"""

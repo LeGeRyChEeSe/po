@@ -794,11 +794,8 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         if placement.check(&scanned.hardware).is_err() {
             return scanned;
         }
-        let request = po_local::PlanRequest {
-            desired_context: profile.context.unwrap_or(po_local::PlanRequest::default().desired_context),
-            ..Default::default()
-        };
-        let plan = po_local::plan::plan_placed(&entry.info, &scanned.hardware, &request, &placement);
+        // As a session and `po load` start it: its settings, pictures included.
+        let (plan, pin, options) = po_local::supervisor::profile_launch(&entry.info, &entry.path, &scanned.hardware, &profile, scanned.prefs.game_mode);
         if !plan.viable {
             return scanned;
         }
@@ -813,14 +810,7 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms }));
 
         let mut supervisor = po_local::Supervisor::with_binary(located.path.clone());
-        let threads = scanned.hardware.cpu_threads;
-        let pin = plan.device_env(&scanned.hardware);
         supervisor.set_env(pin);
-        let options = po_local::supervisor::LaunchOptions {
-            overrides: po_local::supervisor::profile_overrides(&profile, scanned.prefs.game_mode, threads),
-            low_priority: scanned.prefs.game_mode,
-            ..Default::default()
-        };
         let cancel_wait = cancel.clone();
         tokio::select! {
             result = supervisor.start_with(&entry.path, &plan, &options) => {

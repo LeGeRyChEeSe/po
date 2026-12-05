@@ -68,10 +68,15 @@ fn flags_text(flags: &[(String, Option<String>)]) -> String {
 }
 
 /// The settings worth trying for this model on this PC, the likely ones first.
-fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, ask: &Ask) -> Vec<Candidate> {
+fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, ask: &Ask, vision: Option<(&str, &std::path::Path)>) -> Vec<Candidate> {
+    // Each placement planned with the picture reader counted on the card that will hold it.
+    let hw_for = |placement: &Placement| {
+        let target = vision.and_then(|(v, _)| po_local::supervisor::vision_target(hardware, Some(v), placement));
+        po_local::supervisor::hardware_for_vision(hardware, target, vision.map(|(_, r)| r))
+    };
     let request = PlanRequest { desired_context: ask.context, ..Default::default() };
     let mut out = Vec::new();
-    let base = po_local::plan::plan(info, hardware, &request);
+    let base = po_local::plan::plan(info, &hw_for(&Placement::default()), &request);
     let cards: Vec<&po_local::Gpu> = hardware.gpus.iter().filter(|g| g.index.is_some()).collect();
     // 1. Po's own plan: where every other is compared from.
     out.push(Candidate { vision: None, label: t!("optimize.c.auto").to_owned(), plan: base.clone(), flags: Vec::new(), placement: None, cache: None, tuned: String::new() });
@@ -80,7 +85,7 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
     if cards.len() >= 2 {
         let all = cards.iter().map(|g| g.index.unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");
         if let Some(placement) = Placement::parse(&all) {
-            let mut plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
+            let mut plan = po_local::plan::plan_placed(info, &hw_for(&placement), &request, &placement);
             plan.n_gpu_layers = info.block_count;
             plan.n_cpu_moe = 0;
             // What it forces over the plan of these cards is kept with it: applied, the next start
@@ -111,7 +116,7 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
     for card in single.iter().take(if ask.full { 4 } else { 1 }) {
         let index = card.index.unwrap_or(0).to_string();
         if let Some(placement) = Placement::parse(&index) {
-            let plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
+            let plan = po_local::plan::plan_placed(info, &hw_for(&placement), &request, &placement);
             let mut name = card.name.replace("NVIDIA ", "").replace("GeForce ", "");
             // Two cards of the same model: told apart by their number (a label names one try).
             if cards.iter().filter(|g| g.name == card.name).count() > 1 {
@@ -176,13 +181,18 @@ fn newest_llama_log() -> Option<std::path::PathBuf> {
 /// Starts a candidate and measures it: writing (two answers), reading (a 6k prompt).
 async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &po_local::Hardware, c: &Candidate) -> Result<(f64, f64), String> {
     let mut supervisor = po_local::Supervisor::with_binary(binary.to_path_buf());
-    let env = c.plan.device_env(hardware);
-    supervisor.set_env(env.clone());
     // The plan carries the placement (cards, layers, experts on the processor); the flags, the
-    // rest; the pictures' reader, where this try puts it.
+    // rest; the pictures' reader, where this try puts it - as a start of the model will.
+    let placement = c.placement.as_deref().and_then(Placement::parse).unwrap_or_default();
+    let reader = c.vision.as_ref().and_then(|_| po_local::supervisor::mmproj_beside(model));
+    let target = reader.as_ref().and_then(|_| po_local::supervisor::vision_target(hardware, c.vision.as_deref(), &placement));
+    let planned = po_local::supervisor::hardware_for_vision(hardware, target, reader.as_deref());
+    let mut env = c.plan.device_env(&planned);
     let mut overrides = c.flags.clone();
-    let vision = po_local::prefs::ModelProfile { vision: c.vision.clone(), ..Default::default() };
-    overrides.extend(po_local::supervisor::vision_overrides(&vision, model, &env));
+    if let (Some(target), Some(reader)) = (target, reader.as_deref()) {
+        overrides.extend(po_local::supervisor::vision_args(target, reader, &mut env, hardware));
+    }
+    supervisor.set_env(env);
     let options = po_local::supervisor::LaunchOptions { overrides, ..Default::default() };
     let started = supervisor.start_with(model, &c.plan, &options).await;
     let port = match started {
@@ -453,16 +463,16 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     if prefs.game_mode || at_start.iter().any(|used| *used > 2048) {
         return Err(t!("optimize.cards_busy").to_owned());
     }
-    // Pictures kept (asked, and the model has its reader): every try loads them, on its cards.
-    let vision = ask.vision && po_local::supervisor::mmproj_beside(&entry.path).is_some();
-    // Planned with the reader counted on the main card when pictures are kept.
-    let planned = if vision { po_local::supervisor::hardware_with_vision(&hardware, Some("on"), &entry.path) } else { hardware.clone() };
-    let mut todo: Vec<(Candidate, bool)> = candidates(&entry.info, &planned, &ask)
+    // Pictures kept (asked, or the model already reads them: what it will start with is what is
+    // measured), when it has its reader: every try loads them, where its settings put them.
+    let reader = po_local::supervisor::mmproj_beside(&entry.path);
+    let kept_vision = prefs.model(&ask.model).vision.clone();
+    let seed = if ask.vision || kept_vision.is_some() { reader.as_ref().map(|_| kept_vision.clone().unwrap_or_else(|| "on".into())) } else { None };
+    let vision = seed.is_some();
+    let mut todo: Vec<(Candidate, bool)> = candidates(&entry.info, &hardware, &ask, seed.as_deref().zip(reader.as_deref()))
         .into_iter()
         .map(|mut c| {
-            if vision {
-                c.vision = Some("on".into());
-            }
+            c.vision = seed.clone();
             (c, false)
         })
         .collect();

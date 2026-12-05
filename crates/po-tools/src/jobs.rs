@@ -335,7 +335,9 @@ pub fn stop(id: &str) -> Result<String, String> {
     // kill is quick).
     job.stopped = true;
     job.ended = Some(now());
-    save(&dir, &job).map_err(|e| e.to_string())?;
+    // A record that cannot be written never keeps a runaway job running: the kill comes anyway,
+    // the record tried again once the process is down.
+    let saved = save(&dir, &job);
     #[cfg(windows)]
     {
         if !win::terminate(&job.id) {
@@ -350,6 +352,9 @@ pub fn stop(id: &str) -> Result<String, String> {
     #[cfg(unix)]
     {
         let _ = std::process::Command::new("kill").args(["-TERM", "--", &format!("-{}", job.pid)]).status();
+    }
+    if saved.is_err() {
+        save(&dir, &job).map_err(|e| e.to_string())?;
     }
     Ok(job.label)
 }
