@@ -810,10 +810,12 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms }));
 
         let mut supervisor = po_local::Supervisor::with_binary(located.path.clone());
-        supervisor.set_env(pin);
+        let _ = (pin, options, &plan);
         let cancel_wait = cancel.clone();
         tokio::select! {
-            result = supervisor.start_with(&entry.path, &plan, &options) => {
+            // Its kept layer counts too tight for the memory free now: Po's own plan instead.
+            result = po_local::supervisor::start_profile(&mut supervisor, &entry.info, &entry.path, &scanned.hardware, &profile, scanned.prefs.game_mode) => {
+                let result = result.map(|(port, _, _)| port);
                 mirror.loading(None);
                 po_tui::set_progress(None);
                 if let Ok(port) = result {

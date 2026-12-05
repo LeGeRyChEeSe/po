@@ -577,3 +577,7 @@ en = "Or optimize again on this version: po optimize {model}"
 [optimize.check_started]
 fr = "Vérification lancée (quelques minutes) : /optimize pour suivre."
 en = "Check started (a few minutes): /optimize to follow it."
+
+[optimize.kept_too_tight]
+fr = "Le réglage optimisé de {model} ne tient plus dans la mémoire libre des cartes : démarré avec le plan de Po. Optimisez-le de nouveau (po optimize {model})."
+en = "The optimized setting of {model} no longer fits the cards' free memory: started with Po's plan. Optimize it again (po optimize {model})."

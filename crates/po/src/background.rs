@@ -493,15 +493,17 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 profile.tuned = profile.tuned.as_deref().and_then(po_local::prefs::tuned_without_layers);
                 hardware = po_local::Hardware::detect();
             }
-            let (plan, env, options) = po_local::supervisor::profile_launch(&entry.info, &entry.path, &hardware, &profile, prefs.game_mode);
+            let (plan, _, _) = po_local::supervisor::profile_launch(&entry.info, &entry.path, &hardware, &profile, prefs.game_mode);
             if !plan.viable {
                 return Err(po_i18n::t!("chat.localui.does_not_fit_now", label = label).to_owned());
             }
             let Some(supervisor) = local.supervisor.as_mut() else {
                 return Err(po_i18n::t!("chat.localui.server_missing_install").to_owned());
             };
-            supervisor.set_env(env);
-            let port = supervisor.start_with(&entry.path, &plan, &options).await.map_err(|e| format!("{label}: {e}"))?;
+            let (port, _, fell_back) = po_local::supervisor::start_profile(supervisor, &entry.info, &entry.path, &hardware, &profile, prefs.game_mode).await.map_err(|e| format!("{label}: {e}"))?;
+            if fell_back {
+                println!("{}", po_i18n::t!("optimize.kept_too_tight", model = label.clone()));
+            }
             let pid = supervisor.running().and_then(|r| r.pid());
             supervisor.detach();
             let info = BackgroundServerInfo {

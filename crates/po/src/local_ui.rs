@@ -328,9 +328,11 @@ impl LocalManager {
         let Some(supervisor) = self.supervisor.as_mut() else {
             return Err(po_i18n::t!("chat.localui.server_missing_install").to_owned());
         };
-        supervisor.set_env(pin);
+        let _ = (pin, options);
         let previous_port = supervisor.running().map(|s| s.port);
-        let port = supervisor.start_with(&entry.path, &plan, &options).await.map_err(|err| format!("{label}: {err}"))?;
+        // The layer counts an optimization kept, too tight for the memory free now: Po's own plan.
+        let (port, plan, fell_back) = po_local::supervisor::start_profile(supervisor, &entry.info, &entry.path, &self.hardware, profile, game).await.map_err(|err| format!("{label}: {err}"))?;
+        let note = fell_back.then(|| po_i18n::t!("optimize.kept_too_tight", model = label.clone()).to_owned());
         // The server it replaced is gone, with every model it served.
         if let Some(old) = previous_port {
             let gone: Vec<String> = agent
@@ -364,6 +366,10 @@ impl LocalManager {
         self.usage_clock += 1;
         self.last_used.insert(label.clone(), self.usage_clock);
         let mut message = po_i18n::t!("chat.localui.served", label = label, port = port, summary = plan.summary());
+        if let Some(note) = note {
+            message.push_str(&format!("
+    · {note}"));
+        }
         if !placement.is_auto() {
             message.push_str(&format!("
     · {}", placement.describe(&self.hardware)));

@@ -295,15 +295,18 @@ pub enum VisionTarget {
     Follow,
 }
 
-/// What `vision` asks for this model on these cards: `on` is the model's first card (its placed
-/// cards' first, else the roomiest - the one a single-card plan pins); a card number, that card.
+/// What `vision` asks for this model on these cards: `on` is the roomiest of the model's cards (of
+/// its placed ones, else of all - the one a single-card plan pins); a card number, that card.
+/// The roomiest, not the first: the reader taken off a small card pushes the model's layers onto
+/// the other, which then ran out by a compute buffer (2026-12-05: Qwen4 IQ3_S on a 3070 Ti and a
+/// 4070 SUPER, the reader on the 3070 Ti: 187 MiB short on the 4070 SUPER; on the 4070 SUPER: fine).
 pub fn vision_target(hardware: &crate::Hardware, vision: Option<&str>, placement: &crate::placement::Placement) -> Option<VisionTarget> {
     let cards: Vec<u32> = hardware.gpus.iter().filter_map(|g| g.index).collect();
     Some(match vision? {
         "off" => return None,
         "cpu" => VisionTarget::Cpu,
         "on" => {
-            let first = if placement.is_auto() { hardware.gpus.iter().filter(|g| g.index.is_some()).max_by_key(|g| g.vram_free_mib).and_then(|g| g.index) } else { placement.gpus.first().copied() };
+            let first = hardware.gpus.iter().filter(|g| g.index.is_some_and(|i| placement.is_auto() || placement.gpus.contains(&i))).max_by_key(|g| g.vram_free_mib).and_then(|g| g.index);
             first.map_or(VisionTarget::Follow, VisionTarget::Card)
         }
         card => match card.parse::<u32>() {
@@ -405,6 +408,48 @@ pub fn profile_launch(
         overrides.extend(vision_args(target, reader, &mut env, hardware));
     }
     (plan, env, LaunchOptions { overrides, low_priority: game, ..Default::default() })
+}
+
+/// Whether a start failed for want of memory on a card (its error carries the log's end).
+pub fn out_of_memory(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    ["out of memory", "failed to allocate", "failed to create context", "failed to create_context", "unable to allocate"].iter().any(|w| lower.contains(w))
+}
+
+/// Starts a model as its profile says ([`profile_launch`]); when the layer counts an optimization
+/// kept no longer fit the memory free now (another program took some, the cards changed, the
+/// setting was measured with a Po that placed pictures otherwise), started again with Po's own
+/// plan for its cards - its other settings kept - rather than not at all. Says which with its
+/// last value (`true`: the kept counts were set aside).
+pub async fn start_profile(
+    supervisor: &mut Supervisor,
+    info: &crate::gguf::GgufInfo,
+    model: &Path,
+    hardware: &crate::Hardware,
+    profile: &crate::prefs::ModelProfile,
+    game: bool,
+) -> Result<(u16, crate::plan::LaunchPlan, bool), String> {
+    let (plan, env, options) = profile_launch(info, model, hardware, profile, game);
+    if !plan.viable {
+        return Err(po_i18n::t!("local.plan.no_viable_config").to_owned());
+    }
+    supervisor.set_env(env);
+    let error = match supervisor.start_with(model, &plan, &options).await {
+        Ok(port) => return Ok((port, plan, false)),
+        Err(e) => e.to_string(),
+    };
+    let without = profile.tuned.as_deref().and_then(crate::prefs::tuned_without_layers);
+    let kept_layers = profile.tuned.as_deref().is_some_and(|t| without.as_deref().unwrap_or("") != t.trim());
+    if !out_of_memory(&error) || !kept_layers {
+        return Err(error);
+    }
+    let fallback = crate::prefs::ModelProfile { tuned: without, ..profile.clone() };
+    let (plan, env, options) = profile_launch(info, model, hardware, &fallback, game);
+    supervisor.set_env(env);
+    match supervisor.start_with(model, &plan, &options).await {
+        Ok(port) => Ok((port, plan, true)),
+        Err(_) => Err(error),
+    }
 }
 
 /// Where a server started on `port` writes its output.
@@ -1555,9 +1600,10 @@ mod tests {
         assert_eq!(mmproj_beside(&model), Some(reader.clone()), "one model in the folder (two shards): its reader");
         let hw = two_cards();
         let auto = crate::placement::Placement::default();
-        // `on`: the model's first card - the roomiest with no placement, the first placed one else.
+        // `on`: the roomiest of the model's cards - of all with no placement, of the placed ones else.
         assert_eq!(vision_target(&hw, Some("on"), &auto), Some(VisionTarget::Card(1)));
         assert_eq!(vision_target(&hw, Some("on"), &crate::placement::Placement::parse("0").unwrap()), Some(VisionTarget::Card(0)));
+        assert_eq!(vision_target(&hw, Some("on"), &crate::placement::Placement::parse("0,1").unwrap()), Some(VisionTarget::Card(1)));
         assert_eq!(vision_target(&hw, Some("cpu"), &auto), Some(VisionTarget::Cpu));
         assert_eq!(vision_target(&hw, Some("7"), &auto), Some(VisionTarget::Follow), "a card not there: it follows the model");
         assert_eq!(vision_target(&hw, None, &auto), None);
