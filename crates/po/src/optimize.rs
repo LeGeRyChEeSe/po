@@ -42,6 +42,7 @@ pub fn cancel() {
 }
 
 /// One setting to try: what it is, the plan and the flags it starts with.
+#[derive(Clone)]
 struct Candidate {
     label: String,
     plan: LaunchPlan,
@@ -375,18 +376,19 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     if prefs.game_mode || at_start.iter().any(|used| *used > 2048) {
         return Err(t!("optimize.cards_busy").to_owned());
     }
-    let mut todo = candidates(&entry.info, &hardware, &ask);
+    let mut todo: Vec<(Candidate, bool)> = candidates(&entry.info, &hardware, &ask).into_iter().map(|c| (c, false)).collect();
     let started = Instant::now();
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo {
         model: ask.model.clone(),
         running: true,
-        total: todo.len() as u32 + if ask.full { 5 } else { 3 },
+        total: todo.len() as u32 + if ask.full { 5 } else { 3 } + 2,
         context: ask.context,
         ..Default::default()
     });
     let mut done: Vec<(Candidate, Option<(f64, f64)>)> = Vec::new();
     let mut refined = false;
-    while let Some(c) = (!todo.is_empty()).then(|| todo.remove(0)) {
+    let mut confirmed = false;
+    while let Some((c, again)) = (!todo.is_empty()).then(|| todo.remove(0)) {
         if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
@@ -396,8 +398,9 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             break;
         }
         // A heavier setting of a kind already too big is not tried.
+        let shown = if again { t!("optimize.again", label = c.label.clone()).to_owned() } else { c.label.clone() };
         update(|s| {
-            s.current = Some(c.label.clone());
+            s.current = Some(shown.clone());
             s.elapsed_secs = started.elapsed().as_secs();
         });
         let outcome = measure(&located.path, &entry.path, &hardware, &c).await;
@@ -411,11 +414,11 @@ pub async fn run(ask: Ask) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join(" · ");
         done.push((c, outcome.ok()));
-        let best = done.iter().enumerate().filter_map(|(i, (_, m))| m.map(|m| (i, m))).max_by(|a, b| score(a.1).total_cmp(&score(b.1))).map(|(i, _)| i);
+        let best = best_candidate(&done).map(|i| done[i].0.label.clone());
         update(|s| {
-            s.steps.push(OptimizeStep { label: done.last().map(|(c, _)| c.label.clone()).unwrap_or_default(), settings, write_tps: write, read_tps: read, error, best: false });
-            for (i, step) in s.steps.iter_mut().enumerate() {
-                step.best = Some(i) == best;
+            s.steps.push(OptimizeStep { label: shown.clone(), settings, write_tps: write, read_tps: read, error, best: false });
+            for step in s.steps.iter_mut() {
+                step.best = Some(&step.label) == best.as_ref();
             }
             s.done = s.steps.len() as u32;
             s.current = None;
@@ -426,13 +429,21 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         // The placements measured: the engine's own settings, tried on the best of them.
         if todo.is_empty() && !refined {
             refined = true;
-            if let Some(i) = best {
-                todo = refinements(&done[i].0, ask.full);
-                update(|s| s.total = s.done + todo.len() as u32);
+            if let Some(i) = best_candidate(&done) {
+                todo = refinements(&done[i].0, ask.full).into_iter().map(|c| (c, false)).collect();
+                update(|s| s.total = s.done + todo.len() as u32 + 2);
             }
         }
+        // Everything measured once: the two best, once more (one start can be a quarter faster
+        // or slower than the next), each judged by its average.
+        if todo.is_empty() && refined && !confirmed {
+            confirmed = true;
+            let ranked = ranked_candidates(&done);
+            todo = ranked.into_iter().take(2).map(|i| (done[i].0.clone(), true)).collect();
+            update(|s| s.total = s.done + todo.len() as u32);
+        }
     }
-    let best = done.iter().filter_map(|(c, m)| m.map(|m| (c, m))).max_by(|a, b| score(a.1).total_cmp(&score(b.1)));
+    let best = best_candidate(&done).map(|i| (&done[i].0, averaged_of(&done, &done[i].0.label)));
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -465,6 +476,29 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// The average of a setting's measures (a setting measured twice: both count).
+fn averaged_of(done: &[(Candidate, Option<(f64, f64)>)], label: &str) -> (f64, f64) {
+    let all: Vec<(f64, f64)> = done.iter().filter(|(c, _)| c.label == label).filter_map(|(_, m)| *m).collect();
+    let n = all.len().max(1) as f64;
+    (all.iter().map(|m| m.0).sum::<f64>() / n, all.iter().map(|m| m.1).sum::<f64>() / n)
+}
+
+/// The settings measured, best first by their average: the index of each one's first try.
+fn ranked_candidates(done: &[(Candidate, Option<(f64, f64)>)]) -> Vec<usize> {
+    let mut firsts: Vec<usize> = Vec::new();
+    for (i, (c, m)) in done.iter().enumerate() {
+        if m.is_some() && !firsts.iter().any(|&f| done[f].0.label == c.label) {
+            firsts.push(i);
+        }
+    }
+    firsts.sort_by(|&a, &b| score(averaged_of(done, &done[b].0.label)).total_cmp(&score(averaged_of(done, &done[a].0.label))));
+    firsts
+}
+
+fn best_candidate(done: &[(Candidate, Option<(f64, f64)>)]) -> Option<usize> {
+    ranked_candidates(done).first().copied()
 }
 
 /// The memory used on each card now (no model of Po's on them between two tries).
