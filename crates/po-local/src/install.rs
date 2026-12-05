@@ -1046,7 +1046,7 @@ mod tests {
         let engines = dir.path().join("John Doe").join("engines");
         // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
         unsafe { std::env::set_var("PO_ENGINES_DIR", &engines) };
-        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", &engines.join("strata-data-of-the-test")) };
+        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", engines.join("strata-data-of-the-test")) };
         let first = dir.path().join("models").join("R&D %PATH%");
         let second = dir.path().join("other").join("R&D %PATH%");
         for (folder, text) in [(&first, "one"), (&second, "two")] {
