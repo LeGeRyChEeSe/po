@@ -1058,6 +1058,11 @@ pub async fn check(kept: &OptimizeInfo) -> Result<EngineCheck, String> {
     if let Ok(mut list) = load_store()
         && let Some(o) = list.iter_mut().find(|o| o.model == kept.model && o.machine == kept.machine && o.strata == kept.strata)
     {
+        // On the very build it was optimized with, an optimization older than the answers check
+        // gets its reference: a check on another build then compares them.
+        if o.best_quality.is_none() && check.engine_version == o.engine_version && check.quality.is_some() {
+            o.best_quality = check.quality.clone();
+        }
         o.check = Some(check.clone());
         let _ = save_all(&list);
     }
