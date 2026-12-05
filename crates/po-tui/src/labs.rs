@@ -268,6 +268,9 @@ pub fn test_session() -> bool {
 
 /// Set in the environment of a test window: the `head` of the change tried there.
 pub const TEST_MARK: &str = "PO_LABS_TEST";
+/// The file holding what a test window's model is told (the change, how to try it), written by
+/// the Po that opens it: a trial's build, older than the notebook, may not read the notebook.
+pub const TEST_BRIEF: &str = "PO_LABS_TEST_BRIEF";
 
 /// Where the builds of the changes on trial are set apart, each in a folder of its own.
 pub fn trials_dir() -> Option<PathBuf> {

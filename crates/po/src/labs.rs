@@ -68,11 +68,14 @@ pub(crate) fn open_in_tmux(trial: &po_tui::labs::Trial, resume: Option<&str>, sh
     let sandbox = dir.join("sandbox");
     std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
     let script = dir.join("start-test.cmd");
+    let brief = write_brief(trial)?;
     let resume = resume.map(|id| format!(" --resume {id}")).unwrap_or_default();
     let text = format!(
-        "@echo off\r\nset {}={}\r\ncd /d \"{}\"\r\n\"{}\"{resume}\r\n",
+        "@echo off\r\nset {}={}\r\nset {}={}\r\ncd /d \"{}\"\r\n\"{}\"{resume}\r\n",
         po_tui::labs::TEST_MARK,
         trial.head,
+        po_tui::labs::TEST_BRIEF,
+        brief.display(),
         sandbox.display(),
         binary
     );
@@ -115,21 +118,26 @@ pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<String, String> {
     }
     if tmux {
         open_in_tmux(trial, None, true)?;
+        start_when_open(sandbox.clone(), brief_text(trial));
         return Ok(t!("labs.test.shown").to_owned());
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // `start` opens a console of its own; the change's build runs in it, told which change.
-        std::process::Command::new("cmd")
+        let brief = write_brief(trial)?;
+        let opened = std::process::Command::new("cmd")
             .args(["/C", "start", "Po Labs - test", "/D"])
             .arg(&sandbox)
             .arg(binary)
             .env(po_tui::labs::TEST_MARK, &trial.head)
+            .env(po_tui::labs::TEST_BRIEF, &brief)
             .creation_flags(0x0800_0000)
             .spawn()
             .map(|_| t!("labs.test.window").to_owned())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        start_when_open(sandbox.clone(), brief_text(trial));
+        Ok(opened)
     }
     #[cfg(not(windows))]
     {
@@ -138,21 +146,68 @@ pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<String, String> {
     }
 }
 
-/// In a test window: what the session's model is told, the change and its test plan.
+/// In a test window: what the session's model is told, the change and its test plan - from the
+/// brief the opening Po wrote, else from the notebook.
 pub fn test_context() -> Option<String> {
     let head = std::env::var(po_tui::labs::TEST_MARK).ok()?;
+    if let Some(brief) = std::env::var_os(po_tui::labs::TEST_BRIEF).and_then(|p| std::fs::read_to_string(p).ok()) {
+        return Some(brief);
+    }
     let book = po_tui::labs::Notebook::load();
     let trial = book.trial.filter(|t| t.head == head)?;
-    Some(format!(
+    Some(brief_of(&trial))
+}
+
+/// Whether the Po that opened this test window starts the test itself (it sends the brief as
+/// the first message): the window then does not send one of its own.
+pub fn started_by_opener() -> bool {
+    std::env::var_os(po_tui::labs::TEST_BRIEF).is_some()
+}
+
+/// The brief written beside the trial's build, for its window to read (path returned).
+pub(crate) fn write_brief(trial: &po_tui::labs::Trial) -> Result<PathBuf, String> {
+    let dir = trial_dir(&trial.head).ok_or("no folder for Po Labs")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("test-brief.txt");
+    std::fs::write(&path, brief_of(trial)).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// The first message of a test window: what to test, how, and to start now. Sent by the Po that
+/// opens it, whatever the age of the trial's build.
+pub(crate) fn brief_text(trial: &po_tui::labs::Trial) -> String {
+    format!("{}\n\n{}", t!("labs.test.start"), brief_of(trial))
+}
+
+/// Once the test's session is open in `sandbox` (a window, a console), its first message: the
+/// change and how to try it - the test starts by itself.
+pub(crate) fn start_when_open(sandbox: PathBuf, text: String) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+    handle.spawn(async move {
+        for _ in 0..240 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if let Some(live) = running_test(&sandbox) {
+                // The screen up and its model chosen: the message is taken as a first turn.
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let _ = crate::service::send_prompt(&live, &text).await;
+                return;
+            }
+        }
+    });
+}
+
+fn brief_of(trial: &po_tui::labs::Trial) -> String {
+    format!(
         "[Po Labs test window] You run the build of a change Po Labs made, set apart: the user's own Po is untouched. \
          The change: {}\nHow to try it:\n{}\n\
-         First, present the plan in a few lines. Then propose to run yourself what you can check (commands, a \
-         demonstration), and run it once the user agrees. Then tell the user precisely what to do for what only they \
-         can judge, one step at a time, and look at what they report. The verdict (keep, undo, revise) is given in \
+         Test this change, and only this one: the workspace here is an empty sandbox, not the user's project. \
+         Say the plan in a few lines, then run yourself, now, what you can check (commands, a demonstration with \
+         this build) without waiting to be asked. Then tell the user precisely what to do for what only they can \
+         judge, one step at a time, and look at what they report. The verdict (keep, undo, revise) is given in \
          their main Po session, on the Po Labs card. Speak to the user in the language of their messages.",
         trial.summary,
         if trial.test_plan.trim().is_empty() { "(no plan was written: find how to try it from the change)" } else { trial.test_plan.trim() }
-    ))
+    )
 }
 
 /// The change on trial is kept: its build, set apart until now, replaces the installed Po, and

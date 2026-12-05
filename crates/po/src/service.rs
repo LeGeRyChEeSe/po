@@ -642,6 +642,18 @@ impl Live {
     }
 }
 
+/// Sends `text` to an open session as if typed there (its first message, for a test window).
+pub(crate) async fn send_prompt(live: &Live, text: &str) -> Result<(), String> {
+    reqwest::Client::new()
+        .post(format!("{}/input", live.url))
+        .json(&json!({"kind": "prompt", "text": text}))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub(crate) fn live_sessions() -> Vec<Live> {
     let Some(dir) = po_tui::control::live_dir() else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -992,23 +1004,30 @@ impl Service {
         }
         // With tmux, in a window of its own there: seen from the terminal too (Termius), and
         // from here as a session in a terminal. It starts the test by itself.
+        // Its first message, sent from here: the change and how to try it (a trial's build, older
+        // than the notebook, may not read it - it then had nothing to test, 2026-12-05).
+        let first = crate::labs::brief_text(&trial);
         if crate::labs::tmux_running() {
             crate::labs::open_in_tmux(&trial, None, false)?;
             for _ in 0..120 {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 if let Some(live) = crate::labs::running_test(&sandbox) {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let _ = send_prompt(&live, &first).await;
                     return Ok(format!("live:{}", live.pid));
                 }
             }
             return Err(t!("service.open_timeout").to_owned());
         }
-        let pid = spawn_program_with(Path::new(&binary), &["--headless"], Some(&sandbox), "labs-test.log", &[(po_tui::labs::TEST_MARK, &trial.head)])?;
+        let brief = crate::labs::write_brief(&trial)?;
+        let brief = brief.display().to_string();
+        let pid = spawn_program_with(Path::new(&binary), &["--headless"], Some(&sandbox), "labs-test.log", &[(po_tui::labs::TEST_MARK, &trial.head), (po_tui::labs::TEST_BRIEF, &brief)])?;
         for _ in 0..120 {
             tokio::time::sleep(Duration::from_millis(250)).await;
             if live_sessions().iter().any(|l| l.pid == pid) {
                 let key = format!("live:{pid}");
                 if let Some(live) = self.find(&key).await {
-                    let _ = self.post(&live, "input", json!({"kind": "prompt", "text": t!("labs.test.start")})).await;
+                    let _ = send_prompt(&live, &first).await;
                 }
                 return Ok(key);
             }
