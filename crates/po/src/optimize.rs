@@ -647,6 +647,10 @@ fn store_path() -> Option<std::path::PathBuf> {
 pub fn saved_all() -> Vec<OptimizeInfo> {
     let mut list: Vec<OptimizeInfo> = store_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     list.sort_by(|a, b| b.date.cmp(&a.date));
+    let prefs = po_local::prefs::LocalPrefs::load();
+    for o in &mut list {
+        o.applied = is_applied(o, &prefs);
+    }
     list
 }
 
@@ -704,6 +708,18 @@ pub fn saved(model: &str) -> Option<OptimizeInfo> {
     let found = find_saved(&all, model, &machine)?.clone();
     let stale = found.machine != machine || found.engine_version != engine_version(found.strata);
     Some(OptimizeInfo { saved: true, stale, ..found })
+}
+
+/// Whether the model's settings now are the run's best (read from them: changed by hand since,
+/// the run is no longer applied).
+fn is_applied(o: &OptimizeInfo, prefs: &po_local::prefs::LocalPrefs) -> bool {
+    if o.best_label.is_none() {
+        return false;
+    }
+    let p = prefs.model(&o.model);
+    let tuned = (!o.best_tuned.is_empty()).then(|| o.best_tuned.clone());
+    let same_cards = o.strata || (p.placement == o.best_placement.as_deref().and_then(Placement::parse) && p.cache == o.best_cache);
+    p.tuned == tuned && p.context == Some(o.context) && same_cards
 }
 
 /// Marks the kept run of `model` as applied.
