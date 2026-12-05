@@ -146,8 +146,18 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             println!("{}", t!("installs.strata.data_is", dir = install::strata_data_dir().display()));
             Ok(())
         }
-        ["strata", "data" | "donnees" | "données", dir @ ..] => {
-            let dir = std::path::PathBuf::from(dir.join(" "));
+        ["strata", "data" | "donnees" | "données", _, ..] => {
+            // The folder as typed (spaces kept, nothing dropped), made absolute: a relative one
+            // would land in whatever folder each process of Po runs from.
+            let raw = argument.unwrap_or("").trim_start();
+            let raw = raw.split_once(char::is_whitespace).map(|(_, r)| r.trim_start()).unwrap_or("");
+            let raw = raw.split_once(char::is_whitespace).map(|(_, r)| r.trim()).unwrap_or("");
+            let dir = std::path::absolute(raw.trim_matches('"')).map_err(|e| format!("{raw}: {e}"))?;
+            // Never the user's own Strata (its folder, its data): Po's Strata writes its packs,
+            // engines and checks there.
+            if let Some(theirs) = user_strata_folders().into_iter().find(|t| dir.starts_with(t) || t.starts_with(&dir)) {
+                return Err(t!("installs.strata.data_theirs", dir = theirs.display()).to_owned());
+            }
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let mut prefs = po_local::prefs::LocalPrefs::load();
             prefs.engine_mut("strata").po_data_dir = Some(dir.clone());
@@ -625,6 +635,19 @@ pub fn uses_po_strata() -> bool {
     po_local::prefs::LocalPrefs::load().engine("strata").source.as_deref() == Some("po") && install::active_strata().is_some()
 }
 
+/// The user's own Strata's folders (its install, its data): never Po's Strata's data folder.
+fn user_strata_folders() -> Vec<std::path::PathBuf> {
+    let prefs = po_local::prefs::LocalPrefs::load();
+    let detection = po_local::strata::detect(&crate::engines_ui::strata_choice(&prefs), &po_local::strata::Places::system());
+    let mut out = Vec::new();
+    if let Some(i) = detection.install.filter(|i| i.origin != po_local::strata::Origin::Po) {
+        out.push(i.dir);
+        out.extend(i.data_dir);
+    }
+    out.extend(dirs::data_local_dir().map(|d| d.join("Strata")));
+    out
+}
+
 /// Downloads and prepares `size` of `family` with the Strata Po installed (Qwen4's tiers name their
 /// family by themselves), then stops it: the model is then one of Po's.
 async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String> {
@@ -637,9 +660,13 @@ async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String
     };
     let data_dir = install::strata_data_dir();
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    // Never while another of Po's processes holds its port (a session's model, an optimization).
-    if let Some(busy) = crate::po_strata::busy() {
-        return Err(format!("{busy:?}"));
+    // Never over a model served there (a session's, one kept by `po load`), another model loaded,
+    // a game, or cards taken: the preparation loads the model.
+    if !po_local::supervisor::port_is_free(install::PO_STRATA_PORT) || crate::po_strata::read().is_some() {
+        return Err(t!("installs.strata.add_busy").to_owned());
+    }
+    if !crate::running::loaded_with(&[]).await.is_empty() || po_local::prefs::LocalPrefs::load().game_mode {
+        return Err(t!("optimize.unload_first").to_owned());
     }
     println!("{}", t!("installs.strata.adding", size = size, family = family.clone(), dir = data_dir.display()));
     let model = install::StrataModel::Own(po_local::strata::PoLaunch { family: family.clone(), size: size.to_owned(), data_dir });
@@ -651,7 +678,10 @@ async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String
     })
     .await
     .map_err(|e| e.to_string())?;
-    let _ = tokio::task::spawn_blocking(move || install::stop_strata(&program, port)).await;
+    // The port was free before: what serves there now is this command's own, stopped.
+    if launched.is_ok() || !po_local::supervisor::port_is_free(port) {
+        let _ = tokio::task::spawn_blocking(move || install::stop_strata(&program, port)).await;
+    }
     crate::po_strata::clear_if_mine();
     launched?;
     let added = install::po_strata_configs().into_iter().find(|c| c.po_launch.as_ref().is_some_and(|l| l.size.eq_ignore_ascii_case(size) && l.family == family));

@@ -339,6 +339,7 @@ fn strata_origin(origin: strata::Origin) -> &'static str {
         strata::Origin::EnvVar => t!("engines.origin.env"),
         strata::Origin::StrataSettings => t!("engines.origin.strata_settings"),
         strata::Origin::App => t!("engines.origin.strata_app"),
+        strata::Origin::Po => t!("engines.origin.strata_po"),
     }
 }
 
@@ -1130,7 +1131,22 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
         return;
     }
     let Some(report) = engines.report.as_ref() else { return };
-    if !install.launchable() {
+    // A model the Strata Po installed prepared itself: only it starts that one (its program
+    // missing: said, never handed to the user's Strata).
+    if config.po_launch.is_some() {
+        if po_local::install::active_strata().is_none() {
+            reply.warn(t!("optimize.strata_needs_po"));
+            return;
+        }
+        let hardware = po_local::Hardware::detect();
+        if let Err(why) = config.check_resources(&hardware) {
+            reply.warn(why.to_string());
+            return;
+        }
+        start_po_strata(agent, engines, &config, profile, reply).await;
+        return;
+    }
+    if !install.launchable() && !crate::engine_installs::uses_po_strata() {
         reply.warn(t!("engines.strata.not_launchable"));
         return;
     }
@@ -1202,7 +1218,10 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
 /// user's config details (a preset, a control vector) are theirs: this Strata starts the model
 /// as its makers set it.
 async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &strata::RunConfig, profile: &po_local::prefs::ModelProfile, reply: &mut Reply) {
-    let Some(program) = po_local::install::active_strata() else { return };
+    let Some(program) = po_local::install::active_strata() else {
+        reply.warn(t!("optimize.strata_needs_po"));
+        return;
+    };
     // The user's files (by the size Strata knows them by), or a model it prepared itself.
     let Some(model) = po_local::install::StrataModel::of(config) else {
         reply.warn(t!("engines.strata.missing"));
@@ -1384,6 +1403,12 @@ async fn ensure_strata_profile(agent: &mut Agent, engines: &mut Engines, model: 
     let Some(report) = engines.report.as_ref() else { return true };
     let Some(config) = report.strata_install().and_then(|i| i.configs.iter().find(|c| c.model_name == model)).cloned() else { return true };
     let Some(live) = report.strata_live.iter().find(|l| l.model == model).cloned() else { return true };
+    // The Strata Po installed: started with the profile's context and kept flags by Po itself, and
+    // it writes no config copy to check against - restarting it at every session would be for
+    // nothing (and would cut another session's answers).
+    if live.port == po_local::install::PO_STRATA_PORT {
+        return true;
+    }
     let overrides = match crate::engines_ops::strata_start_overrides(&profile, prefs.game_mode) {
         Ok(overrides) => overrides,
         Err(why) => {

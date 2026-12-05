@@ -441,3 +441,11 @@ en = "Downloading and preparing {size} ({family}) in {dir}: it can be long (tens
 [installs.strata.added]
 fr = "{model} est prêt : il est dans la liste des modèles de Po (po load, sessions, app)."
 en = "{model} is ready: it is in Po's list of models (po load, sessions, app)."
+
+[installs.strata.data_theirs]
+fr = "Ce dossier est celui de votre Strata ({dir}) : le Strata de Po y écrirait parmi vos fichiers. Choisissez un autre dossier."
+en = "This folder is your Strata's ({dir}): Po's Strata would write among your files there. Choose another folder."
+
+[installs.strata.add_busy]
+fr = "Un modèle est servi par le Strata de Po : déchargez-le d'abord (po unload), la préparation le chargerait par-dessus."
+en = "A model is served by Po's Strata: unload it first (po unload), the preparation would load over it."

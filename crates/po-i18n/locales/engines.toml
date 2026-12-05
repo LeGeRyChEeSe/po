@@ -1207,3 +1207,7 @@ en = "{model} is loading on the Strata Po installed (another session): it is not
 [engines.strata.po_not_stopped]
 fr = "Le Strata installé par Po (port {port}) n'a pas pu être arrêté : il est gardé en mémoire de Po, réessayez po unload."
 en = "The Strata Po installed (port {port}) could not be stopped: Po keeps track of it, try po unload again."
+
+[engines.origin.strata_po]
+fr = "Strata installé par Po"
+en = "Strata installed by Po"

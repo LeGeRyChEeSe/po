@@ -49,6 +49,8 @@ pub enum Origin {
     StrataSettings,
     /// The desktop app's install folder.
     App,
+    /// No Strata of the user's: the one Po installed, with the models it prepared itself.
+    Po,
 }
 
 /// A model Strata was set up for: one run config.
@@ -574,6 +576,27 @@ pub fn detect(choice: &Choice, places: &Places) -> Detection {
             dir,
             origin,
         });
+    }
+    // No Strata of the user's, but the one Po installed has models of its own: those are listed,
+    // started by it (no Python server of the user's is needed).
+    #[cfg(not(test))]
+    if detection.install.is_none()
+        && let Some(program) = crate::install::active_strata()
+    {
+        let configs = crate::install::po_strata_configs();
+        if !configs.is_empty() {
+            let dir = program.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default();
+            detection.install = Some(Install {
+                python: None,
+                server: None,
+                version: None,
+                product: dir.file_name().map(|n| n.to_string_lossy().into_owned()),
+                configs,
+                data_dir: Some(crate::install::strata_data_dir()),
+                dir,
+                origin: Origin::Po,
+            });
+        }
     }
     detection
 }

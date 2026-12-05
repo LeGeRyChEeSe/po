@@ -516,6 +516,10 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
             let prefs = po_local::prefs::LocalPrefs::load();
             let profile = prefs.model(name);
             // The Strata Po installed, chosen by the user: the same files, started by it on its port.
+            // A model the Strata Po installed prepared itself never goes to the user's Strata.
+            if config.po_launch.is_some() && po_local::install::active_strata().is_none() {
+                return Err(po_i18n::t!("optimize.strata_needs_po").to_owned());
+            }
             if (crate::engine_installs::uses_po_strata() || config.po_launch.is_some())
                 && let Some(program) = po_local::install::active_strata()
             {

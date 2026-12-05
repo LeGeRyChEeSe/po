@@ -423,6 +423,10 @@ pub const STRATA: &str = "strata";
 /// Where a Strata Po installed keeps its engine, its drafter and its settings (`STRATA_DATA_DIR`):
 /// its own, never the user's `%LOCALAPPDATA%\Strata` nor their own install.
 pub fn strata_data_dir() -> PathBuf {
+    // Tests: their own folder, never the user's (whose prefs may name one on their disk).
+    if let Some(dir) = std::env::var_os("PO_STRATA_DATA_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     // Chosen by the user (a disk with room: a model and its prepared files take tens of GB).
     crate::prefs::LocalPrefs::load().engine("strata").po_data_dir.clone().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| engine_dir(STRATA).join("data"))
 }
@@ -435,6 +439,10 @@ fn strata_launch_dir() -> PathBuf {
 /// The models the Strata Po installed downloaded and prepared itself, read from its launch records:
 /// those it started from its own download (no `model_path`), with their files.
 pub fn po_strata_configs() -> Vec<crate::strata::RunConfig> {
+    // Only the Strata Po installed starts them: without it, they are not models to offer.
+    if active_strata().is_none() {
+        return Vec::new();
+    }
     let Ok(dir) = std::fs::read_dir(strata_launch_dir()) else { return Vec::new() };
     let mut out: Vec<crate::strata::RunConfig> = Vec::new();
     for entry in dir.flatten() {
@@ -582,7 +590,16 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
     let port = port.to_string();
     let (path, size, family, data) = match model {
         StrataModel::Files { dir, size } => (Some(strata_model_link(dir)?.display().to_string()), size.clone(), None, strata_data_dir()),
-        StrataModel::Own(own) => (None, own.size.to_lowercase(), Some(own.family.clone()), own.data_dir.clone()),
+        StrataModel::Own(own) => {
+            // Strata prepares it in `<data>/models/<family>`: a link of that name to the user's
+            // files (made for one of their models) would have it write among them - removed first
+            // (only the link; it is made again, elsewhere, for their model's next start).
+            let folder = own.data_dir.join("models").join(&own.family);
+            if std::fs::symlink_metadata(&folder).is_ok_and(|m| is_reparse_point(&m)) {
+                remove_link(&folder)?;
+            }
+            (None, own.size.to_lowercase(), Some(own.family.clone()), own.data_dir.clone())
+        }
     };
     let data = data.display().to_string();
     let mut args: Vec<&str> = vec!["launch"];
@@ -1029,6 +1046,7 @@ mod tests {
         let engines = dir.path().join("John Doe").join("engines");
         // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
         unsafe { std::env::set_var("PO_ENGINES_DIR", &engines) };
+        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", &engines.join("strata-data-of-the-test")) };
         let first = dir.path().join("models").join("R&D %PATH%");
         let second = dir.path().join("other").join("R&D %PATH%");
         for (folder, text) in [(&first, "one"), (&second, "two")] {
@@ -1064,7 +1082,10 @@ mod tests {
         std::fs::create_dir_all(&mine).unwrap();
         assert!(strata_model_link(&mine).is_err());
         assert!(real.is_dir());
-        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        unsafe {
+            std::env::remove_var("PO_ENGINES_DIR");
+            std::env::remove_var("PO_STRATA_DATA_DIR");
+        }
     }
 
     /// Strata's `.cmd` gets every argument whole: a space in a path, a `&` or `%` in a name.
@@ -1075,12 +1096,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
         unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path().join("e")) };
+        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", dir.path().join("strata-data-of-the-test")) };
         let bin = dir.path().join("John Doe").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let program = bin.join("strata.cmd");
         std::fs::write(&program, "@echo off\r\necho [%1] [%2] [%3]\r\n").unwrap();
         let out = run_strata(&program, &[r"C:\Users\John Doe\m", "R&D", "100%"]).unwrap();
-        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        unsafe {
+            std::env::remove_var("PO_ENGINES_DIR");
+            std::env::remove_var("PO_STRATA_DATA_DIR");
+        }
         assert!(out.contains("John Doe"), "{out}");
         assert!(out.contains("R&D"), "{out}");
         assert!(out.contains("100%"), "{out}");
@@ -1092,6 +1117,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
         unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path().join("engines")) };
+        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", dir.path().join("strata-data-of-the-test")) };
+        // The Strata Po installed: its models are only listed when it is there.
+        assert!(po_strata_configs().is_empty(), "no Strata of Po's: none");
+        let version = engine_dir(STRATA).join("0.2.27-control");
+        std::fs::create_dir_all(strata_program(&version).parent().unwrap()).unwrap();
+        std::fs::write(strata_program(&version), "@echo off").unwrap();
+        std::fs::write(version.join("receipt.json"), serde_json::to_string(&Receipt { release: "0.2.27".into(), ..Receipt::default() }).unwrap()).unwrap();
+        use_version(STRATA, "0.2.27-control").unwrap();
         let launch = strata_launch_dir();
         std::fs::create_dir_all(&launch).unwrap();
         let data = dir.path().join("po-strata-data");
@@ -1106,7 +1139,10 @@ mod tests {
         std::fs::write(launch.join("iq3_xxs-64k.choices.json"), json(serde_json::json!({"family": "qwen", "model": "IQ3_XXS", "model_path": r"C:\x\IQ3_XXS"}))).unwrap();
         std::fs::write(launch.join("iq3_xxs-64k.json"), json(serde_json::json!({"model_name": "qwen3.8-flash-next-iq3_xxs", "args": []}))).unwrap();
         let configs = po_strata_configs();
-        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        unsafe {
+            std::env::remove_var("PO_ENGINES_DIR");
+            std::env::remove_var("PO_STRATA_DATA_DIR");
+        }
         assert_eq!(configs.len(), 1, "{configs:?}");
         let c = &configs[0];
         assert_eq!(c.model_name, "qwen4-35b-a3b-compact");
@@ -1123,6 +1159,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
         unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path()) };
+        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", dir.path().join("strata-data-of-the-test")) };
         for folder in ["v1.0.0-b1-cpu", "v1.1.0-b2-cpu"] {
             let path = dir.path().join(LLAMA).join(folder);
             std::fs::create_dir_all(path.join("bin")).unwrap();
@@ -1137,7 +1174,10 @@ mod tests {
         remove(LLAMA, "v1.1.0-b2-cpu").unwrap();
         assert_eq!(installs(LLAMA).len(), 1);
         assert!(use_version(LLAMA, "nope").is_err());
-        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        unsafe {
+            std::env::remove_var("PO_ENGINES_DIR");
+            std::env::remove_var("PO_STRATA_DATA_DIR");
+        }
     }
 
     #[test]
@@ -1174,11 +1214,15 @@ mod tests {
         let _one = ROOT.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path()) };
+        unsafe { std::env::set_var("PO_STRATA_DATA_DIR", dir.path().join("strata-data-of-the-test")) };
         let backend = backend_for(nvidia_driver(), false);
         let plan = plan_llama("ggml-org/llama.cpp", Some("v1.1.0"), backend, &[]).await.unwrap();
         assert_eq!(plan.build, "b12774");
         let installed = install_llama(&plan, &|_, _, _| {}).await.unwrap();
         assert!(installed.active && active_server(LLAMA).is_some());
-        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        unsafe {
+            std::env::remove_var("PO_ENGINES_DIR");
+            std::env::remove_var("PO_STRATA_DATA_DIR");
+        }
     }
 }
