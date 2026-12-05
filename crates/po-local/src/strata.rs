@@ -80,6 +80,17 @@ pub struct RunConfig {
     /// the behaviour: nothing to switch by hand, and the variant follows every change of the
     /// config it comes from (a copy written by hand drifted from it within three days).
     pub variant: Option<Variant>,
+    /// A model the Strata Po installed downloaded and prepared itself (no files of the user's):
+    /// only that Strata starts it, by its family and size.
+    pub po_launch: Option<PoLaunch>,
+}
+
+/// How the Strata Po installed names a model it prepared: `--family`, `--model`, `--data-dir`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoLaunch {
+    pub family: String,
+    pub size: String,
+    pub data_dir: PathBuf,
 }
 
 /// A config's variant: the preset it runs with, and the preset's name.
@@ -302,6 +313,7 @@ pub fn parse_run_config(path: &Path, value: &Value) -> Option<RunConfig> {
         engine_exe: value["exe"].as_str().map(PathBuf::from),
         mtp: args.iter().any(|a| a == "--mtp") && value["mtp"].as_bool() != Some(false),
         variant: None,
+        po_launch: None,
     })
 }
 
@@ -537,7 +549,14 @@ pub fn detect(choice: &Choice, places: &Places) -> Detection {
         // The variants the user's presets declare (their files: not read by this crate's tests,
         // which `with_variants` has of its own).
         #[cfg(not(test))]
-        let configs = with_variants(configs, &presets());
+        let mut configs = with_variants(configs, &presets());
+        // The models the Strata Po installed prepared itself, beside the user's.
+        #[cfg(not(test))]
+        for config in crate::install::po_strata_configs() {
+            if !configs.iter().any(|c| c.model_name == config.model_name) {
+                configs.push(config);
+            }
+        }
         let server = Some(dir.join("serve").join("server.py")).filter(|p| p.is_file());
         let data_dir = settings
             .as_ref()

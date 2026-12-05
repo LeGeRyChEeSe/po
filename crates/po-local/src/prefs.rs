@@ -24,6 +24,9 @@ pub const STRATA: &str = "strata";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnginePrefs {
+    /// Strata Po installed: where it downloads and prepares models (a disk with room).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub po_data_dir: Option<PathBuf>,
     /// A folder to search the engine in, before the usual places.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_dir: Option<String>,

@@ -23,7 +23,9 @@ fr = """  po engines                     les versions de llama.cpp installées p
   po engines versions            tous les llama.cpp de ce PC (les vôtres et ceux de Po)
   po engines pick <n>            utilise celui-là, sans rien changer d'autre
   po engines strata install      installe Strata (version recommandée) à part, dans le dossier de Po
-  po engines strata use po|mine  démarre les modèles Strata avec celui de Po, ou avec le vôtre"""
+  po engines strata use po|mine  démarre les modèles Strata avec celui de Po, ou avec le vôtre
+  po engines strata data [dossier]   où le Strata de Po télécharge et prépare ses modèles
+  po engines strata add <taille> [famille]   télécharge et prépare un modèle de Strata (ex. Compact : Qwen4)"""
 en = """  po engines                     the llama.cpp versions Po installed
   po engines install [latest]    installs the version checked with Po (or the latest stable)
   po engines use <version>       uses an installed version
@@ -34,7 +36,9 @@ en = """  po engines                     the llama.cpp versions Po installed
   po engines versions            every llama.cpp of this PC (yours and Po's)
   po engines pick <n>            uses that one, nothing else changed
   po engines strata install      installs Strata (the recommended version) on its own, in Po's folder
-  po engines strata use po|mine  starts Strata models with Po's, or with yours"""
+  po engines strata use po|mine  starts Strata models with Po's, or with yours
+  po engines strata data [folder]    where Po's Strata downloads and prepares its models
+  po engines strata add <size> [family]   downloads and prepares a Strata model (e.g. Compact: Qwen4)"""
 
 [installs.planned]
 fr = "Installation de {folder} ({size} Mo à télécharger, sommes de contrôle vérifiées)…"
@@ -417,3 +421,23 @@ en = "po optimize apply {model} keeps this best setting."
 [optimize.other_machine]
 fr = "Cette optimisation a été mesurée sur un autre matériel : relancez-la sur celui-ci."
 en = "This optimization was measured on other hardware: run it again on this one."
+
+[installs.strata.data_is]
+fr = "Le Strata installé par Po télécharge et prépare ses modèles dans {dir}."
+en = "The Strata Po installed downloads and prepares its models in {dir}."
+
+[installs.strata.data_set]
+fr = "Les prochains modèles du Strata de Po iront dans {dir} (ceux déjà là restent où ils sont)."
+en = "Po's Strata's next models go to {dir} (those already there stay where they are)."
+
+[installs.strata.add_family]
+fr = "Précisez la famille du modèle (ex. qwen4-35b-a3b, qwen, coder) : po engines strata add <taille> <famille>."
+en = "Name the model's family (e.g. qwen4-35b-a3b, qwen, coder): po engines strata add <size> <family>."
+
+[installs.strata.adding]
+fr = "Téléchargement et préparation de {size} ({family}) dans {dir} : cela peut être long (dizaines de Go)."
+en = "Downloading and preparing {size} ({family}) in {dir}: it can be long (tens of GB)."
+
+[installs.strata.added]
+fr = "{model} est prêt : il est dans la liste des modèles de Po (po load, sessions, app)."
+en = "{model} is ready: it is in Po's list of models (po load, sessions, app)."

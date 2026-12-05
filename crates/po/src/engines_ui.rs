@@ -1146,8 +1146,9 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
         reply.dim(t!("engines.strata.engine_already_running_hint"));
         return;
     }
-    // The Strata Po installed, chosen by the user: the same model files, started by it.
-    if crate::engine_installs::uses_po_strata() {
+    // The Strata Po installed, chosen by the user (the same model files, started by it), or a
+    // model it prepared itself (only it can start that one).
+    if crate::engine_installs::uses_po_strata() || config.po_launch.is_some() {
         start_po_strata(agent, engines, &config, profile, reply).await;
         return;
     }
@@ -1202,12 +1203,11 @@ async fn start_strata(agent: &mut Agent, engines: &mut Engines, raw: &str, profi
 /// as its makers set it.
 async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &strata::RunConfig, profile: &po_local::prefs::ModelProfile, reply: &mut Reply) {
     let Some(program) = po_local::install::active_strata() else { return };
-    let Some(model_dir) = config.model_files.first().and_then(|f| f.parent()).map(std::path::Path::to_path_buf) else {
+    // The user's files (by the size Strata knows them by), or a model it prepared itself.
+    let Some(model) = po_local::install::StrataModel::of(config) else {
         reply.warn(t!("engines.strata.missing"));
         return;
     };
-    // The size Strata knows it by: the config's quantization (`IQ3_XXS` → `iq3_xxs`).
-    let size = config.quant.clone().unwrap_or_else(|| config.model_name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
     let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
     let port = po_local::install::PO_STRATA_PORT;
     if let Some(server) = engines.strata_server.take() {
@@ -1223,9 +1223,8 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
     let started = std::time::Instant::now();
     let result = tokio::task::spawn_blocking({
         let program = program.clone();
-        let size = size.clone();
         let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
-        move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &extra)
+        move || po_local::install::launch_strata(&program, &model, context_k, port, &extra)
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
@@ -1880,6 +1879,7 @@ mod tests {
                 engine_exe: None,
                 mtp: true,
                 variant: None,
+                po_launch: None,
             }],
             data_dir: None,
         }

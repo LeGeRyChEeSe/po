@@ -516,17 +516,16 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
             let prefs = po_local::prefs::LocalPrefs::load();
             let profile = prefs.model(name);
             // The Strata Po installed, chosen by the user: the same files, started by it on its port.
-            if crate::engine_installs::uses_po_strata()
+            if (crate::engine_installs::uses_po_strata() || config.po_launch.is_some())
                 && let Some(program) = po_local::install::active_strata()
             {
-                let model_dir = config.model_files.first().and_then(|f| f.parent()).map(std::path::Path::to_path_buf).ok_or_else(|| po_i18n::t!("engines.strata.missing").to_owned())?;
-                let size = config.quant.clone().unwrap_or_else(|| name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
+                let model = po_local::install::StrataModel::of(config).ok_or_else(|| po_i18n::t!("engines.strata.missing").to_owned())?;
                 let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
                 let port = po_local::install::PO_STRATA_PORT;
                 println!("{}", po_i18n::t!("engines.strata.po_starting", model = name, port = port));
                 let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
                 crate::po_strata::begin(name, crate::po_strata::LOADING);
-                let launched = tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &extra))
+                let launched = tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model, context_k, port, &extra))
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r.map_err(|why| po_i18n::t!("engines.strata.po_failed", why = why).to_owned()));

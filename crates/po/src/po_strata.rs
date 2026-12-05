@@ -28,8 +28,10 @@ pub const LOADING: &str = "loading";
 pub const READY: &str = "ready";
 pub const OPTIMIZING: &str = "optimizing";
 
+/// In Po's own engines folder, never beside the data folder (which the user may put on another
+/// disk, among their own folders).
 fn path() -> PathBuf {
-    po_local::install::strata_data_dir().with_file_name("serving.json")
+    po_local::install::root().join(po_local::install::STRATA).join("serving.json")
 }
 
 fn now() -> u64 {

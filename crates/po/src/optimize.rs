@@ -247,8 +247,7 @@ async fn wait_for_ram(baseline: u64) {
 /// may be serving): each try a start of the model on Po's port, a short measure, a stop.
 async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_local::Hardware) -> Result<(), String> {
     let program = po_local::install::active_strata().ok_or_else(|| t!("optimize.strata_needs_po").to_owned())?;
-    let model_dir = config.model_files.first().and_then(|f| f.parent()).map(std::path::Path::to_path_buf).ok_or_else(|| t!("engines.strata.missing").to_owned())?;
-    let size = config.quant.clone().unwrap_or_else(|| config.model_name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
+    let model = po_local::install::StrataModel::of(&config).ok_or_else(|| t!("engines.strata.missing").to_owned())?;
     let context_k = (ask.context / 1024).max(8);
     let port = po_local::install::PO_STRATA_PORT;
     let at_start = cards_used();
@@ -256,7 +255,7 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     // Held for the whole run, between two tries too (its port free then): every process of Po
     // reads it and starts nothing on it meanwhile.
     crate::po_strata::begin(&ask.model, crate::po_strata::OPTIMIZING);
-    let run = StrataRun { program, model_dir, size, context_k, port, at_start, ram_at_start };
+    let run = StrataRun { program, model, context_k, port, at_start, ram_at_start };
     let result = strata_tries_run(ask, &hardware, run).await;
     crate::po_strata::clear_if_mine();
     result
@@ -265,8 +264,7 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
 /// What every try of a Strata optimization starts with.
 struct StrataRun {
     program: std::path::PathBuf,
-    model_dir: std::path::PathBuf,
-    size: String,
+    model: po_local::install::StrataModel,
     context_k: u32,
     port: u16,
     at_start: Vec<u64>,
@@ -275,7 +273,7 @@ struct StrataRun {
 
 /// The tries of a Strata optimization, the Strata Po installed held meanwhile.
 async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRun) -> Result<(), String> {
-    let StrataRun { program, model_dir, size, context_k, port, at_start, ram_at_start } = run;
+    let StrataRun { program, model, context_k, port, at_start, ram_at_start } = run;
     let mut tries: Vec<(String, Vec<String>, bool)> = strata_tries(hardware, ask.full).into_iter().map(|(l, f)| (l, f, false)).collect();
     let started = Instant::now();
     // The two best are measured again at the end: one start of Strata can be 25 % faster or slower
@@ -302,8 +300,8 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             s.elapsed_secs = started.elapsed().as_secs();
         });
         let launched = tokio::task::spawn_blocking({
-            let (program, model_dir, size, flags) = (program.clone(), model_dir.clone(), size.clone(), flags.clone());
-            move || po_local::install::launch_strata(&program, &model_dir, &size, context_k, port, &flags)
+            let (program, model, flags) = (program.clone(), model.clone(), flags.clone());
+            move || po_local::install::launch_strata(&program, &model, context_k, port, &flags)
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));

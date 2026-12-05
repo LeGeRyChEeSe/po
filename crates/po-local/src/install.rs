@@ -423,7 +423,79 @@ pub const STRATA: &str = "strata";
 /// Where a Strata Po installed keeps its engine, its drafter and its settings (`STRATA_DATA_DIR`):
 /// its own, never the user's `%LOCALAPPDATA%\Strata` nor their own install.
 pub fn strata_data_dir() -> PathBuf {
-    engine_dir(STRATA).join("data")
+    // Chosen by the user (a disk with room: a model and its prepared files take tens of GB).
+    crate::prefs::LocalPrefs::load().engine("strata").po_data_dir.clone().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| engine_dir(STRATA).join("data"))
+}
+
+/// Where the Strata Po installed writes its launch records (`<size>-<context>.json`, `.choices.json`).
+fn strata_launch_dir() -> PathBuf {
+    engine_dir(STRATA).join("home").join("Local").join("Strata").join("launch")
+}
+
+/// The models the Strata Po installed downloaded and prepared itself, read from its launch records:
+/// those it started from its own download (no `model_path`), with their files.
+pub fn po_strata_configs() -> Vec<crate::strata::RunConfig> {
+    let Ok(dir) = std::fs::read_dir(strata_launch_dir()) else { return Vec::new() };
+    let mut out: Vec<crate::strata::RunConfig> = Vec::new();
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(tag) = name.strip_suffix(".choices.json") else { continue };
+        let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let (Some(choices), Some(run)) = (read(&entry.path()), read(&strata_launch_dir().join(format!("{tag}.json")))) else { continue };
+        // The user's own files (through Po's junction): their config lists them already.
+        if choices["model_path"].as_str().is_some_and(|p| !p.is_empty()) {
+            continue;
+        }
+        let (Some(family), Some(size), Some(model_name)) = (choices["family"].as_str(), choices["model"].as_str(), run["model_name"].as_str()) else { continue };
+        let data_dir = choices["data_dir"].as_str().map(PathBuf::from).unwrap_or_else(strata_data_dir);
+        // Its files: the paths among the engine's arguments.
+        let args: Vec<String> = run["args"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        let files: Vec<PathBuf> = args.iter().map(PathBuf::from).filter(|p| p.extension().is_some() && p.is_absolute()).collect();
+        let missing: Vec<PathBuf> = files.iter().filter(|f| !f.is_file()).cloned().collect();
+        let sizes: Vec<u64> = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).collect();
+        if out.iter().any(|c| c.model_name == model_name) {
+            continue;
+        }
+        out.push(crate::strata::RunConfig {
+            path: entry.path(),
+            tag: tag.to_owned(),
+            model_name: model_name.to_owned(),
+            port: PO_STRATA_PORT,
+            model_files: files,
+            missing,
+            shard1_bytes: sizes.iter().copied().max().unwrap_or(0),
+            size_bytes: sizes.iter().sum(),
+            quant: Some(size.to_owned()),
+            gpus: choices["gpus"].as_array().map(|g| g.iter().filter_map(|v| v.as_u64()).filter_map(|v| u32::try_from(v).ok()).collect()).unwrap_or_default(),
+            engine_exe: None,
+            mtp: false,
+            variant: None,
+            po_launch: Some(crate::strata::PoLaunch { family: family.to_owned(), size: size.to_owned(), data_dir }),
+        });
+    }
+    out.sort_by(|a, b| a.model_name.cmp(&b.model_name));
+    out
+}
+
+/// What the Strata Po installed starts: the user's files (seen through Po's folder), or a model
+/// it prepared itself.
+#[derive(Debug, Clone)]
+pub enum StrataModel {
+    /// The user's model folder, and the size Strata knows it by.
+    Files { dir: PathBuf, size: String },
+    /// Downloaded and prepared by it: its family, size and data folder.
+    Own(crate::strata::PoLaunch),
+}
+
+impl StrataModel {
+    pub fn of(config: &crate::strata::RunConfig) -> Option<Self> {
+        if let Some(own) = &config.po_launch {
+            return Some(Self::Own(own.clone()));
+        }
+        let dir = config.model_files.first().and_then(|f| f.parent())?.to_path_buf();
+        let size = config.quant.clone().unwrap_or_else(|| config.model_name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
+        Some(Self::Files { dir, size })
+    }
 }
 
 /// The environment of a Strata Po installed: every folder it would take in the user's profile
@@ -505,13 +577,23 @@ pub const PO_STRATA_PORT: u16 = 18090;
 ///
 /// `extra`: Strata's own flags an optimization kept (`--split-engine off --kv q4_0`); they replace
 /// Po's defaults of the same name.
-pub fn launch_strata(program: &Path, model_dir: &Path, size: &str, context_k: u32, port: u16, extra: &[String]) -> Result<String, String> {
-    let data = strata_data_dir();
-    let linked = strata_model_link(model_dir)?;
+pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: u16, extra: &[String]) -> Result<String, String> {
     let context = format!("{context_k}k");
     let port = port.to_string();
-    let (model_dir, data) = (linked.display().to_string(), data.display().to_string());
-    let mut args: Vec<&str> = vec!["launch", "--model-path", &model_dir, "--model", size, "--data-dir", &data, "--context", &context];
+    let (path, size, family, data) = match model {
+        StrataModel::Files { dir, size } => (Some(strata_model_link(dir)?.display().to_string()), size.clone(), None, strata_data_dir()),
+        StrataModel::Own(own) => (None, own.size.to_lowercase(), Some(own.family.clone()), own.data_dir.clone()),
+    };
+    let data = data.display().to_string();
+    let mut args: Vec<&str> = vec!["launch"];
+    if let Some(path) = &path {
+        args.extend(["--model-path", path.as_str()]);
+    }
+    args.extend(["--model", size.as_str()]);
+    if let Some(family) = &family {
+        args.extend(["--family", family.as_str()]);
+    }
+    args.extend(["--data-dir", &data, "--context", &context]);
     // Po's defaults, unless a kept flag says otherwise.
     for (flag, value) in [("--vision", "off"), ("--tune", "skip")] {
         if !extra.iter().any(|e| e == flag) {
@@ -1002,6 +1084,37 @@ mod tests {
         assert!(out.contains("John Doe"), "{out}");
         assert!(out.contains("R&D"), "{out}");
         assert!(out.contains("100%"), "{out}");
+    }
+
+    #[test]
+    fn the_models_po_s_strata_prepared_itself_are_po_s_models() {
+        let _one = ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests touching PO_ENGINES_DIR hold ROOT.
+        unsafe { std::env::set_var("PO_ENGINES_DIR", dir.path().join("engines")) };
+        let launch = strata_launch_dir();
+        std::fs::create_dir_all(&launch).unwrap();
+        let data = dir.path().join("po-strata-data");
+        let model = data.join("models").join("qwen4-35b-a3b").join("Qwen4-35B-A3B-Compact.strata");
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::write(&model, b"weights").unwrap();
+        let json = |v: serde_json::Value| serde_json::to_string(&v).unwrap();
+        // Downloaded by Strata itself: one of Po's models.
+        std::fs::write(launch.join("compact-64k.choices.json"), json(serde_json::json!({"family": "qwen4-35b-a3b", "model": "Compact", "model_path": null, "data_dir": data, "gpus": [1]}))).unwrap();
+        std::fs::write(launch.join("compact-64k.json"), json(serde_json::json!({"model_name": "qwen4-35b-a3b-compact", "args": ["--model", model, "--max-ctx", "65536"]}))).unwrap();
+        // Started from the user's files: their own config lists it already.
+        std::fs::write(launch.join("iq3_xxs-64k.choices.json"), json(serde_json::json!({"family": "qwen", "model": "IQ3_XXS", "model_path": r"C:\x\IQ3_XXS"}))).unwrap();
+        std::fs::write(launch.join("iq3_xxs-64k.json"), json(serde_json::json!({"model_name": "qwen3.8-flash-next-iq3_xxs", "args": []}))).unwrap();
+        let configs = po_strata_configs();
+        unsafe { std::env::remove_var("PO_ENGINES_DIR") };
+        assert_eq!(configs.len(), 1, "{configs:?}");
+        let c = &configs[0];
+        assert_eq!(c.model_name, "qwen4-35b-a3b-compact");
+        assert_eq!(c.port, PO_STRATA_PORT);
+        assert_eq!(c.gpus, [1]);
+        assert!(c.is_complete(), "its file is there");
+        assert_eq!(c.po_launch, Some(crate::strata::PoLaunch { family: "qwen4-35b-a3b".into(), size: "Compact".into(), data_dir: data }));
+        assert!(matches!(StrataModel::of(c), Some(StrataModel::Own(_))), "only Po's Strata starts it, by family and size");
     }
 
     #[test]

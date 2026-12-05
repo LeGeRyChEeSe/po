@@ -141,6 +141,23 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             Ok(())
         }
         ["strata", "install" | "installer", rest @ ..] => install_strata_now(rest.first().copied()).await,
+        // Where the Strata Po installed downloads and prepares models (a disk with room).
+        ["strata", "data" | "donnees" | "données"] => {
+            println!("{}", t!("installs.strata.data_is", dir = install::strata_data_dir().display()));
+            Ok(())
+        }
+        ["strata", "data" | "donnees" | "données", dir @ ..] => {
+            let dir = std::path::PathBuf::from(dir.join(" "));
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let mut prefs = po_local::prefs::LocalPrefs::load();
+            prefs.engine_mut("strata").po_data_dir = Some(dir.clone());
+            prefs.save().map_err(|e| e.to_string())?;
+            println!("{}", t!("installs.strata.data_set", dir = dir.display()));
+            Ok(())
+        }
+        // A model downloaded and prepared by the Strata Po installed (Strata's own builds, its
+        // Qwen4 tiers): started once to prepare it, stopped, then in Po's list of models.
+        ["strata", "add" | "ajouter", size, rest @ ..] => add_strata_model(size, rest.first().copied()).await,
         // Which Strata Po starts: the one it installed, or the user's own.
         ["strata", "use" | "utiliser", which] => {
             let path = match *which {
@@ -606,6 +623,43 @@ fn start_comfy_as(release: Option<String>, take_over: bool) -> Result<(), String
 /// The Strata Po installed is the one used (chosen by the user, and still there).
 pub fn uses_po_strata() -> bool {
     po_local::prefs::LocalPrefs::load().engine("strata").source.as_deref() == Some("po") && install::active_strata().is_some()
+}
+
+/// Downloads and prepares `size` of `family` with the Strata Po installed (Qwen4's tiers name their
+/// family by themselves), then stops it: the model is then one of Po's.
+async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String> {
+    let program = install::active_strata().ok_or_else(|| t!("optimize.strata_needs_po").to_owned())?;
+    let family = family.map(str::to_owned).or_else(|| {
+        matches!(size.to_lowercase().as_str(), "compact" | "balanced" | "ultra").then(|| "qwen4-35b-a3b".to_owned())
+    });
+    let Some(family) = family else {
+        return Err(t!("installs.strata.add_family").to_owned());
+    };
+    let data_dir = install::strata_data_dir();
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    // Never while another of Po's processes holds its port (a session's model, an optimization).
+    if let Some(busy) = crate::po_strata::busy() {
+        return Err(format!("{busy:?}"));
+    }
+    println!("{}", t!("installs.strata.adding", size = size, family = family.clone(), dir = data_dir.display()));
+    let model = install::StrataModel::Own(po_local::strata::PoLaunch { family: family.clone(), size: size.to_owned(), data_dir });
+    let port = install::PO_STRATA_PORT;
+    crate::po_strata::begin(size, crate::po_strata::LOADING);
+    let launched = tokio::task::spawn_blocking({
+        let program = program.clone();
+        move || install::launch_strata(&program, &model, 32, port, &[])
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = tokio::task::spawn_blocking(move || install::stop_strata(&program, port)).await;
+    crate::po_strata::clear_if_mine();
+    launched?;
+    let added = install::po_strata_configs().into_iter().find(|c| c.po_launch.as_ref().is_some_and(|l| l.size.eq_ignore_ascii_case(size) && l.family == family));
+    match added {
+        Some(c) => println!("{}", t!("installs.strata.added", model = c.model_name)),
+        None => println!("{}", t!("installs.strata.added", model = size)),
+    }
+    Ok(())
 }
 
 /// The Stratas of this PC: the user's own (where Po found it) and the versions Po installed.
