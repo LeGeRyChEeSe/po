@@ -1915,6 +1915,7 @@ impl po_tui::Host for PoHost {
     fn startup_notes(&mut self) -> Vec<String> {
         let mut notes: Vec<String> = crate::update::take_note().into_iter().collect();
         notes.append(&mut self.friction_notes);
+        notes.extend(crate::rc::account_note());
         notes
     }
 

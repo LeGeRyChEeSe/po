@@ -97,7 +97,9 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
         if let Some(placement) = Placement::parse(&index) {
             let plan = po_local::plan::plan_placed(info, hardware, &request, &placement);
             let name = card.name.replace("NVIDIA ", "").replace("GeForce ", "");
-            out.push(Candidate { label: t!("optimize.c.one_card", card = name).to_owned(), plan, flags: Vec::new(), placement: Some(index), cache: None, tuned: String::new() });
+            // Too big for the card alone: the rest of its layers on the processor, and said so.
+            let label = if plan.n_gpu_layers < info.block_count || plan.n_cpu_moe > 0 { t!("optimize.c.one_card_cpu", card = name) } else { t!("optimize.c.one_card", card = name) };
+            out.push(Candidate { label: label.to_owned(), plan, flags: Vec::new(), placement: Some(index), cache: None, tuned: String::new() });
         }
     }
     out
@@ -106,7 +108,7 @@ fn candidates(info: &po_local::gguf::GgufInfo, hardware: &po_local::Hardware, as
 /// The engine's own settings tried on the best placement: its batch, its cache.
 fn refinements(best: &Candidate, full: bool) -> Vec<Candidate> {
     let mut out = Vec::new();
-    let sizes: &[&str] = if full { &["256", "1024", "2048"] } else { &["1024"] };
+    let sizes: &[&str] = if full { &["256", "512", "1024", "2048"] } else { &["512", "1024"] };
     for ub in sizes {
         let mut flags = best.flags.clone();
         flags.push(("-ub".into(), Some((*ub).into())));
@@ -151,8 +153,10 @@ async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &p
         }
     };
     let result = crate::bench::quick_measure(port).await;
+    // Started, then fell during the measure: its memory grows with the work (a cache too big).
+    let fell = result.is_err() && po_local::supervisor::port_is_free(port);
     supervisor.stop().await;
-    result
+    result.map_err(|e| if fell { t!("optimize.fell").to_owned() } else { e })
 }
 
 /// Runs an optimization (in the background of the service, or in the terminal).
@@ -379,7 +383,19 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         && let Some(label) = s.best_label
     {
         println!("{}", t!("optimize.best", label = label));
-        println!("{}", apply()?);
+        // The user keeps it or not: asked when someone is at the terminal, never kept unasked.
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            print!("{} ", t!("optimize.keep_ask"));
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            if matches!(answer.trim().to_lowercase().as_str(), "o" | "oui" | "y" | "yes") {
+                println!("{}", apply()?);
+                return Ok(());
+            }
+        }
+        println!("{}", t!("optimize.not_kept"));
     }
     Ok(())
 }

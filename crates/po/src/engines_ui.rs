@@ -758,6 +758,17 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
                 }
             }
         }
+        // Strata: Po installs the version it recommends in its own folder, in the background; the
+        // user's own Strata, if any, is left as it is.
+        Some("installer" | "install" | "obtenir" | "get") if kind == Kind::Strata && cfg!(any(windows, target_os = "linux")) => {
+            match crate::engine_installs::start_strata_install(words.get(2).map(|w| (*w).to_owned())) {
+                Ok(()) => {
+                    reply.accent(t!("installs.strata.started"));
+                    reply.dim(t!("installs.strata.isolated"));
+                }
+                Err(error) => reply.warn(error),
+            }
+        }
         Some("installer" | "install" | "obtenir" | "get") => {
             if let Some(report) = engines.report.as_ref() {
                 install_lines(kind, report, reply);

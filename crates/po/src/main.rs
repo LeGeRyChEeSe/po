@@ -209,6 +209,16 @@ async fn run(args: &[String]) -> Result<(), String> {
         Some("update" | "mettre-a-jour") => update::command(extra.as_deref()).await,
         Some("bench" | "bancs") => crate::bench::command(extra.as_deref()).await,
         Some("optimize" | "optimiser") => crate::optimize::command(extra.as_deref()).await,
+        // `/rc` outside a session: connecting an account, then the app (its link and QR code).
+        Some("rc") => {
+            let words: Vec<&str> = extra.as_deref().unwrap_or("").split_whitespace().collect();
+            let reply = crate::rc::command(words.first().copied(), words.get(1..).unwrap_or(&[])).await;
+            for (_, line) in &reply.lines {
+                let (head, tail) = crate::commands::halves(line);
+                println!("{}", if tail.is_empty() { head.to_owned() } else { format!("{head} : {tail}") });
+            }
+            Ok(())
+        }
         // Development tool, absent from the help: a session against a built-in fake server
         // (fake sub-agents, no real model) to try out the interface.
         Some("dev") => {

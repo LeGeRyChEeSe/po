@@ -635,3 +635,15 @@ en = "{name} is not an image (PNG, JPEG, GIF, WebP or BMP)."
 [projects.image_too_big]
 fr = "Image trop lourde ({max} Mo au plus)."
 en = "Image too large ({max} MB at most)."
+
+[rc.mobile.scan]
+fr = "Scannez ce code avec l'appareil photo du téléphone pour télécharger l'app :"
+en = "Scan this code with the phone's camera to download the app:"
+
+[rc.mobile.page]
+fr = "Toutes les versions : {link}"
+en = "Every version: {link}"
+
+[rc.account_note]
+fr = "Astuce : suivez et continuez vos sessions depuis votre téléphone. /rc vous guide, une étape à la fois."
+en = "Tip: follow and continue your sessions from your phone. /rc walks you through it, one step at a time."

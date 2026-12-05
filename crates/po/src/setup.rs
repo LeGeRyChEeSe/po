@@ -326,6 +326,12 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
         let release = crate::engines_survey::certified_release("llama-cpp").map(|c| c.release).unwrap_or_default();
         items.push(Item::run(t!("setup.install_llama", release = release), "/engines llama install".to_owned()).detail(t!("setup.install_llama_detail")).then(cmd.to_owned()));
     }
+    // No Strata on this PC and the machine can hold its models (RAM for the experts): Po offers
+    // the version it recommends, installed in its own folder - nothing is installed unasked.
+    if report.strata.install.is_none() && po_local::install::active_strata().is_none() && cfg!(any(windows, target_os = "linux")) && hardware.ram_total_mib >= 48 * 1024 {
+        let release = crate::engines_survey::certified_release("strata").map(|c| c.release).unwrap_or_default();
+        items.push(Item::run(t!("setup.install_strata", release = release), "/engines strata install".to_owned()).detail(t!("setup.install_strata_detail")).then(cmd.to_owned()));
+    }
     // Worth downloading: the best the machine can run, when it is not on disk.
     let advice = crate::engines_ui::advice_for(local, report, None);
     if let Some(item) = advice.iter().find(|a| a.fit.usable() && !a.chosen_installed) {

@@ -1187,3 +1187,11 @@ en = "Starting {model} with the Strata Po installed (port {port}): your files ar
 [engines.strata.po_failed]
 fr = "Le Strata installé par Po n'a pas démarré le modèle : {why}"
 en = "The Strata Po installed did not start the model: {why}"
+
+[setup.install_strata]
+fr = "Installer Strata {release} (recommandé pour ce PC)"
+en = "Install Strata {release} (recommended for this PC)"
+
+[setup.install_strata_detail]
+fr = "dans le dossier de Po, sans toucher au reste · mis à jour quand Po recommande une nouvelle version (désactivable)"
+en = "in Po's folder, nothing else touched · updated when Po recommends a new version (can be turned off)"

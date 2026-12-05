@@ -238,6 +238,22 @@ en = "all on the cards, {n} layer(s)' experts on the processor"
 fr = "tout sur la {card}"
 en = "all on the {card}"
 
+[optimize.c.one_card_cpu]
+fr = "la {card} seule, le reste sur le processeur"
+en = "the {card} alone, the rest on the processor"
+
+[optimize.fell]
+fr = "a démarré puis s'est arrêté pendant la mesure (mémoire insuffisante en travaillant)"
+en = "started, then stopped during the measure (not enough memory while working)"
+
+[optimize.keep_ask]
+fr = "Utiliser ce réglage pour ce modèle ? [o/N]"
+en = "Use this setting for this model? [y/N]"
+
+[optimize.not_kept]
+fr = "Rien n'a été changé : les réglages du modèle restent les mêmes."
+en = "Nothing was changed: the model's settings stay the same."
+
 [optimize.too_big]
 fr = "ne tient pas en mémoire"
 en = "does not fit in memory"
@@ -305,3 +321,11 @@ en = "/optimize apply keeps the best for this model."
 [optimize.usage]
 fr = "po optimize <modèle> [contexte, ex. 64k] [complet]"
 en = "po optimize <model> [context, e.g. 64k] [full]"
+
+[installs.strata.started]
+fr = "Installation de Strata (version recommandée par Po) en arrière-plan : /engines strata montre où elle en est."
+en = "Installing Strata (the version Po recommends) in the background: /engines strata shows how far it is."
+
+[installs.strata.isolated]
+fr = "Elle va dans le dossier de Po et ne touche pas à un Strata déjà présent. Mise à jour automatique quand Po recommande une nouvelle version (désactivable : po engines auto off strata)."
+en = "It goes in Po's folder and leaves any Strata already there as it is. Updated automatically when Po recommends a new version (can be turned off: po engines auto off strata)."

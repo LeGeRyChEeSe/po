@@ -24,6 +24,56 @@ pub fn app_link() -> String {
     format!("https://github.com/{}/releases/latest", crate::github::Config::from_env().upstream)
 }
 
+/// The app itself, the latest version: the release publishes it under this fixed name too, so the
+/// link (and its QR code) never changes.
+pub fn apk_link() -> String {
+    format!("https://github.com/{}/releases/latest/download/po-android.apk", crate::github::Config::from_env().upstream)
+}
+
+/// A QR code of `text` for the terminal: two rows of modules per line (half blocks), a quiet zone
+/// around, dark modules drawn light-on-dark so a phone reads it from a dark terminal.
+pub fn qr_lines(text: &str) -> Vec<String> {
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::L) else { return Vec::new() };
+    let width = code.width();
+    let colors = code.to_colors();
+    let quiet = 2usize;
+    let size = width + 2 * quiet;
+    // Dark module at (x, y) of the framed square; the quiet zone is light.
+    let dark = |x: usize, y: usize| -> bool {
+        x >= quiet && y >= quiet && x < quiet + width && y < quiet + width && colors[(y - quiet) * width + (x - quiet)] == qrcode::Color::Dark
+    };
+    // Light modules are drawn (a full block), dark ones left blank: on a dark terminal the code
+    // reads as dark modules on a light ground, as scanners expect.
+    (0..size)
+        .step_by(2)
+        .map(|y| {
+            (0..size)
+                .map(|x| match (!dark(x, y), y + 1 < size && !dark(x, y + 1)) {
+                    (true, true) => '█',
+                    (true, false) => '▀',
+                    (false, true) => '▄',
+                    (false, false) => ' ',
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A discreet line at the start of a session while no account is connected: the sessions can be
+/// followed from the phone, `/rc` walks through it. Once a day at most, never once connected.
+pub fn account_note() -> Option<String> {
+    if service::token().is_some() {
+        return None;
+    }
+    let stamp = dirs::config_dir()?.join("po").join("account-note");
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    if std::fs::read_to_string(&stamp).is_ok_and(|d| d.trim() == today) {
+        return None;
+    }
+    let _ = std::fs::write(&stamp, &today);
+    Some(t!("rc.account_note").to_owned())
+}
+
 // ---------------------------------------------------------------------------------------------
 // The GitHub connection under way.
 
@@ -337,7 +387,12 @@ async fn login(reply: &mut Reply) {
 
 fn mobile_steps(reply: &mut Reply) {
     reply.section(t!("rc.mobile.title"));
-    reply.field(t!("rc.mobile.download"), app_link());
+    reply.field(t!("rc.mobile.download"), apk_link());
+    reply.dim(t!("rc.mobile.scan"));
+    for line in qr_lines(&apk_link()) {
+        reply.plain(line);
+    }
+    reply.dim(t!("rc.mobile.page", link = app_link()));
     for line in steps(None) {
         reply.plain(line);
     }
@@ -625,7 +680,10 @@ fn service_screen(cmd: &str) -> Menu {
 }
 
 fn mobile_screen(cmd: &str) -> Menu {
-    let mut note = vec![t!("rc.mobile.intro").to_owned(), String::new()];
+    let mut note = vec![t!("rc.mobile.intro").to_owned(), String::new(), t!("rc.mobile.scan").to_owned()];
+    note.extend(qr_lines(&apk_link()));
+    note.push(t!("rc.mobile.page", link = app_link()).to_owned());
+    note.push(String::new());
     note.extend(steps(None));
     let items = vec![
         Item::run(t!("rc.mobile.open"), format!("{cmd} download")).then(format!("{cmd} mobile")).detail(app_link()),
@@ -645,6 +703,18 @@ mod tests {
                 po_tui::menu::Action::Run(c) | po_tui::menu::Action::Show(c) | po_tui::menu::Action::Fill(c) => c.clone(),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_app_link_is_drawn_as_a_square_qr_code() {
+        let lines = qr_lines(&apk_link());
+        assert!(lines.len() > 10, "{lines:?}");
+        let width = lines[0].chars().count();
+        assert!(lines.iter().all(|l| l.chars().count() == width), "every line as wide");
+        // Two module rows per line: about half as many lines as columns.
+        assert!(lines.len() * 2 >= width && lines.len() * 2 <= width + 1, "{} lines for {width} columns", lines.len());
+        // The quiet zone: the first line is light all along.
+        assert!(lines[0].chars().all(|c| c == '█'), "{}", lines[0]);
     }
 
     #[test]
