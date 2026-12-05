@@ -114,9 +114,9 @@ internal fun ModelFacts(engine: String, quant: String?, origin: String?, params:
 
 /** A model the PC can start, as the choice shows it: its whole name, then its facts. */
 @Composable
-internal fun ModelChoiceCard(m: ModelChoiceRec, onClick: () -> Unit) {
+internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null, onClick: () -> Unit) {
     var details by remember { mutableStateOf(false) }
-    if (details) ModelDetails(m) { details = false }
+    if (details) ModelDetails(m, onOptimize?.let { go -> { details = false; go() } }) { details = false }
     val edge = when {
         m.loaded -> LocalPo.current.ok
         m.default -> MaterialTheme.colorScheme.primary
@@ -182,7 +182,9 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (Mo
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
             } else {
                 LazyColumn(Modifier.heightIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(list, key = { it.id }) { m -> ModelChoiceCard(m) { if (!m.loaded && (m.fit == "too_big" || m.fits == false)) risky = m else onPick(m) } }
+                    items(list, key = { it.id }) { m ->
+                        val optimize = { onClose(); state.go(dev.po.remote.Screen.Optimize(pc, m.id, m.label)) }
+                        ModelChoiceCard(m, onOptimize = optimize) { if (!m.loaded && (m.fit == "too_big" || m.fits == false)) risky = m else onPick(m) } }
                     item { ModelOffers(state, pc) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
@@ -426,7 +428,7 @@ internal fun ModelOffers(state: AppState, pc: String) {
 
 /** Everything Po knows of a model: what it is, how it would run, and what it measured here. */
 @Composable
-private fun ModelDetails(m: ModelChoiceRec, onClose: () -> Unit) {
+private fun ModelDetails(m: ModelChoiceRec, onOptimize: (() -> Unit)?, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(m.label, fontWeight = FontWeight.Bold) },
@@ -457,6 +459,8 @@ private fun ModelDetails(m: ModelChoiceRec, onClose: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },
+        // Po finds this model's best settings on this PC: placement on the cards, engine settings.
+        dismissButton = onOptimize?.let { go -> { TextButton(onClick = go) { Text(stringResource(R.string.op_short)) } } },
     )
 }
 

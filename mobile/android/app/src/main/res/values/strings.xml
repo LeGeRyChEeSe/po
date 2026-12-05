@@ -858,4 +858,5 @@
     <string name="op_again">Start over</string>
     <string name="op_speeds">writes %1$d t/s · reads %2$d t/s</string>
     <string name="op_open_hint_strata">With the Strata Po installed: Po tries the cards, the conversation memory and the drafter, measures each and keeps the best. It can take long.</string>
+    <string name="op_short">Optimize</string>
 </resources>

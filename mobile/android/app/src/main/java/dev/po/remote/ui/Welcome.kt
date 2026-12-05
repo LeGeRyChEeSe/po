@@ -98,7 +98,7 @@ internal fun WelcomeScreen(state: AppState) {
                                 Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
                             } else {
                                 list.forEach { m ->
-                                    ModelChoiceCard(m) {
+                                    ModelChoiceCard(m, onOptimize = { state.go(Screen.Optimize(pc, m.id, m.label)) }) {
                                         chosen = m.id
                                         state.loadModel(pc, m.id)
                                         step = 2
