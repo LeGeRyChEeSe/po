@@ -84,6 +84,14 @@ fun CockpitScreen(state: AppState) {
         state.offerWelcome(id)
         state.followCockpit(id)
     }
+    // An optimization under way on the PC: shown here, followed, its page a touch away.
+    LaunchedEffect(pc?.id) {
+        val id = pc?.id ?: return@LaunchedEffect
+        while (true) {
+            state.loadOptimize(id)
+            delay(if (state.optimize?.running == true) 3000 else 30000)
+        }
+    }
     BackHandler(enabled = menu) { menu = false }
 
     val live = state.allSessions.filter { it.live }
@@ -148,6 +156,18 @@ fun CockpitScreen(state: AppState) {
                 }
                 // The model: what runs, a load under way, or the default one a touch away.
                 if (pc != null) item(key = "model") { CockpitModelCard(state, pc.id) }
+                state.optimize?.takeIf { it.running && pc != null }?.let { o ->
+                    item(key = "optimize") {
+                        CutCard(MaterialTheme.colorScheme.primary, onClick = { state.go(Screen.Optimize(pc!!.id, o.model, o.model)) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LiveDot(MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Text(stringResource(R.string.op_cockpit, o.model), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
+                            Text(stringResource(R.string.op_running, o.done.toInt(), o.total.toInt()) + (o.current?.let { " · $it" } ?: ""), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
                 // 2. What works.
                 if (working.isNotEmpty() || labs?.state?.state in setOf("working", "front", "busy")) {
                     item { Overline(stringResource(R.string.cp_working), modifier = Modifier.padding(top = 8.dp)) }

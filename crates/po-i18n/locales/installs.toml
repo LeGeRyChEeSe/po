@@ -298,6 +298,10 @@ en = "memory being freed before the next try"
 fr = "{label} · 2e mesure"
 en = "{label} · 2nd measure"
 
+[optimize.preparing]
+fr = "préparation (modèle, cartes)"
+en = "getting ready (model, cards)"
+
 [optimize.too_big]
 fr = "ne tient pas en mémoire"
 en = "does not fit in memory"

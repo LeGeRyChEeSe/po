@@ -566,6 +566,10 @@ pub fn start(ask: Ask) -> Result<(), String> {
     if state().is_some_and(|s| s.running) {
         return Err(t!("optimize.still_running").to_owned());
     }
+    // Running from now on: a screen reading it right after sees it started (finding the model
+    // and the cards takes a few seconds before the first try).
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(OptimizeInfo { model: ask.model.clone(), running: true, context: ask.context, current: Some(t!("optimize.preparing").to_owned()), ..Default::default() });
     tokio::spawn(async move {
         if let Err(e) = run(ask.clone()).await {
             *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { model: ask.model, error: Some(e), ..Default::default() });
