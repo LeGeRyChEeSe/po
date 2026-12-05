@@ -531,25 +531,47 @@ pub fn strata_model_link(model_dir: &Path) -> Result<PathBuf, String> {
     let models = strata_data_dir().join("models");
     std::fs::create_dir_all(&models).map_err(|e| e.to_string())?;
     let link = models.join(tag);
-    // Already there and pointing at this folder: kept; pointing elsewhere: replaced.
-    #[cfg(windows)]
-    let current = junction::get_target(&link).ok();
-    #[cfg(unix)]
-    let current = std::fs::read_link(&link).ok();
-    if let Some(target) = current {
-        if same_dir(&target, model_dir) {
+    // Already there and pointing at this folder: kept; pointing elsewhere, or nowhere any more (the
+    // folder moved, a disk unplugged): replaced. Read without following it (`read_link` reads a
+    // junction whose target is gone; `exists` follows it and says no).
+    if let Ok(target) = std::fs::read_link(&link) {
+        if same_dir(&target, model_dir) && model_dir.is_dir() {
             return Ok(link);
         }
         remove_link(&link)?;
-    } else if link.exists() {
-        return Err(format!("{} exists and is not a link", link.display()));
+    } else if let Ok(meta) = std::fs::symlink_metadata(&link) {
+        if is_reparse_point(&meta) {
+            remove_link(&link)?;
+        } else if meta.is_dir() && std::fs::read_dir(&link).is_ok_and(|mut d| d.next().is_none()) {
+            // An empty folder left by a creation that failed half-way: never one with files.
+            std::fs::remove_dir(&link).map_err(|e| e.to_string())?;
+        } else {
+            return Err(format!("{} exists and is not a link", link.display()));
+        }
     }
-    // Made by the system call itself, no shell: nothing in a path is interpreted.
+    // Made by the system call itself, no shell: nothing in a path is interpreted. It makes the
+    // folder, then turns it into the link: a failure in between leaves the empty folder, removed.
     #[cfg(windows)]
-    junction::create(model_dir, &link).map_err(|e| format!("{}: {e}", link.display()))?;
+    if let Err(e) = junction::create(model_dir, &link) {
+        if std::fs::symlink_metadata(&link).is_ok_and(|m| m.is_dir() && !is_reparse_point(&m)) {
+            let _ = std::fs::remove_dir(&link);
+        }
+        return Err(format!("{}: {e}", link.display()));
+    }
     #[cfg(unix)]
     std::os::unix::fs::symlink(model_dir, &link).map_err(|e| e.to_string())?;
     Ok(link)
+}
+
+/// A link of any kind (a junction, a symbolic link), seen without following it.
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -939,9 +961,23 @@ mod tests {
         strata_model_link(&second).unwrap();
         assert_eq!(std::fs::read_to_string(link.join("model.gguf")).unwrap(), "two");
         assert_eq!(std::fs::read_to_string(first.join("model.gguf")).unwrap(), "one", "a link removed never empties its target");
+        // The folder it points to gone (moved, a disk unplugged): the link is replaced.
+        let third = dir.path().join("third").join("R&D %PATH%");
+        std::fs::create_dir_all(&third).unwrap();
+        std::fs::write(third.join("model.gguf"), "three").unwrap();
+        std::fs::remove_dir_all(&second).unwrap();
+        strata_model_link(&third).unwrap();
+        assert_eq!(std::fs::read_to_string(link.join("model.gguf")).unwrap(), "three");
+        // An empty folder left by a failed creation is replaced; one with files never is.
+        let leftover = strata_data_dir().join("models").join("empty");
+        std::fs::create_dir_all(&leftover).unwrap();
+        let empty = dir.path().join("y").join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        strata_model_link(&empty).unwrap();
         // A real folder in its place is never removed.
         let real = strata_data_dir().join("models").join("mine");
         std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("keep.txt"), "user's").unwrap();
         let mine = dir.path().join("x").join("mine");
         std::fs::create_dir_all(&mine).unwrap();
         assert!(strata_model_link(&mine).is_err());

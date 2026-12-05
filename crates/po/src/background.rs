@@ -163,9 +163,11 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
         // The Strata Po installed is stopped by itself (its server and engine together), else by
         // its port, Po's alone. The record goes only once the port is free: a stop that failed
         // leaves it, for a retry to find the server.
+        let mut keep_record = false;
         if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT {
             if !crate::engines_ui::stop_po_strata_port().await {
-                return true;
+                keep_record = true;
+                eprintln!("{}", po_i18n::t!("engines.strata.po_not_stopped", port = info.port));
             }
         } else if alive && info.engine == "strata" {
             // Asked to unload first, then stopped: only the tree Po started, never every
@@ -183,7 +185,12 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
             }
             stop_llama_on(info.port);
         }
-        BackgroundServerInfo::forget();
+        // Put back when the stop failed (a fallback may have forgotten it): a retry finds the server.
+        if keep_record {
+            let _ = info.save();
+        } else {
+            BackgroundServerInfo::forget();
+        }
     }
 
     if !probe_known_ports {
@@ -211,7 +218,8 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
 
     // The Strata Po installed, on its own port, even with its record lost (a session that
     // started it and ended without asking): `po unload` must free the machine.
-    if !po_local::supervisor::port_is_free(po_local::install::PO_STRATA_PORT) && crate::engines_ui::stop_po_strata_port().await {
+    let po_port = po_local::install::PO_STRATA_PORT;
+    if !po_local::supervisor::port_is_free(po_port) && !po_local::strata::probe(&[po_port]).await.is_empty() && crate::engines_ui::stop_po_strata_port().await {
         any = true;
     }
 
@@ -570,7 +578,10 @@ pub async fn handle_session_exit(
         engine = Some("strata");
         port = s.port;
         pid = s.pid();
-    } else if let Some(m) = local.engines.po_strata.clone() {
+    } else if let Some(m) = local.engines.po_strata.clone()
+        // Still the model served there (another session may have replaced it, or it stopped).
+        && po_local::strata::probe(&[po_local::install::PO_STRATA_PORT]).await.iter().any(|l| l.model == m)
+    {
         // Started by this session with the Strata Po installed, on its own port.
         model_name = Some(m);
         engine = Some("strata");
@@ -607,8 +618,8 @@ pub async fn handle_session_exit(
         if let Some(server) = local.engines.strata_server.take() {
             server.stop().await;
         }
-        if local.engines.po_strata.take().is_some() {
-            crate::engines_ui::stop_po_strata_port().await;
+        if let Some(model) = local.engines.po_strata.take() {
+            crate::engines_ui::stop_own_po_strata(&model).await;
         }
         return Ok(());
     }
@@ -668,8 +679,8 @@ pub async fn handle_session_exit(
         if let Some(server) = local.engines.strata_server.take() {
             server.stop().await;
         }
-        if local.engines.po_strata.take().is_some() {
-            crate::engines_ui::stop_po_strata_port().await;
+        if let Some(model) = local.engines.po_strata.take() {
+            crate::engines_ui::stop_own_po_strata(&model).await;
         }
         unload_internal(false).await;
         println!("  {}", po_i18n::t!("chat.exit.unloaded", model = &name));

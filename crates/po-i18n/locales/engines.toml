@@ -1195,3 +1195,15 @@ en = "Install Strata {release} (recommended for this PC)"
 [setup.install_strata_detail]
 fr = "dans le dossier de Po, sans toucher au reste · mis à jour quand Po recommande une nouvelle version (désactivable)"
 en = "in Po's folder, nothing else touched · updated when Po recommends a new version (can be turned off)"
+
+[engines.strata.po_optimizing]
+fr = "Une optimisation mesure avec le Strata installé par Po : rien n'y est arrêté avant sa fin (ou « Arrêter » sur sa page)."
+en = "An optimization is measuring with the Strata Po installed: nothing is stopped there before it ends (or \"Stop\" on its page)."
+
+[engines.strata.po_loading]
+fr = "{model} est en train de se charger sur le Strata installé par Po (une autre session) : il n'est pas arrêté en route."
+en = "{model} is loading on the Strata Po installed (another session): it is not stopped halfway."
+
+[engines.strata.po_not_stopped]
+fr = "Le Strata installé par Po (port {port}) n'a pas pu être arrêté : il est gardé en mémoire de Po, réessayez po unload."
+en = "The Strata Po installed (port {port}) could not be stopped: Po keeps track of it, try po unload again."

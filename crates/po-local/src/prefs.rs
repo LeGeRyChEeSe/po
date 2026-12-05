@@ -119,6 +119,12 @@ pub struct ModelProfile {
     pub tuned: Option<String>,
 }
 
+/// The engine flags a model's kept optimization may hold (llama.cpp's, then Strata's).
+pub const TUNED_FLAGS: &[&str] = &[
+    "-ngl", "--n-gpu-layers", "--gpu-layers", "--n-cpu-moe", "-ncmoe", "-ub", "--ubatch-size", "-b", "--batch-size",
+    "--split-engine", "--kv", "--drafting", "--gpu", "--mtp", "--parallel",
+];
+
 impl ModelProfile {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -249,7 +255,10 @@ impl ModelProfile {
                     return true;
                 }
                 let plain = value.split_whitespace().all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ',' | '=')));
-                if !plain || !value.trim_start().starts_with('-') {
+                // Only the flags an optimization tries: how the model is placed and computed, never
+                // where the server listens, which files it reads or writes, who may reach it.
+                let known = value.split_whitespace().filter(|w| w.starts_with('-')).all(|w| TUNED_FLAGS.contains(&w));
+                if !plain || !known || !value.trim_start().starts_with('-') {
                     return false;
                 }
                 self.tuned = Some(value.to_owned());
@@ -707,6 +716,18 @@ mod tests {
             assert!(p.set(key, "default"));
         }
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn a_kept_optimization_holds_only_placement_and_compute_flags() {
+        let mut p = ModelProfile::default();
+        assert!(p.set("tuned", "-ngl 41 --n-cpu-moe 0 -ub 1024"));
+        assert!(p.set("tuned", "--split-engine off --kv q4_0"));
+        for bad in ["--host 0.0.0.0", "--port 9", "-m other.gguf", "--slot-save-path x", "--access lan", "--data-dir x", "-ub 512 --api-key k", "rm -rf"] {
+            assert!(!p.set("tuned", bad), "{bad} refused");
+        }
+        assert_eq!(p.tuned.as_deref(), Some("--split-engine off --kv q4_0"), "a refused value changes nothing");
+        assert!(p.set("tuned", "default") && p.tuned.is_none());
     }
 
     #[test]
