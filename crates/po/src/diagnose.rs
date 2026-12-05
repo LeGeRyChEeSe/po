@@ -15,6 +15,9 @@ pub struct Problem {
     /// What it got back.
     pub error: String,
     pub date: String,
+    /// The end of the engine's log, read when the problem happened (later, the newest log may be
+    /// another server's - the session's own model).
+    pub log: Vec<String>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -24,7 +27,7 @@ fn path() -> Option<PathBuf> {
 /// Keeps the problem (the last one replaces the former): any process of Po records it, a session
 /// diagnoses it later.
 pub fn record(doing: impl Into<String>, error: impl Into<String>) {
-    let problem = Problem { doing: doing.into(), error: error.into(), date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string() };
+    let problem = Problem { doing: doing.into(), error: error.into(), date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(), log: engine_log_tail() };
     if let Some(path) = path()
         && let Ok(text) = serde_json::to_string_pretty(&problem)
     {
@@ -62,7 +65,7 @@ pub fn prompt(problem: &Problem) -> String {
     let prefs = po_local::prefs::LocalPrefs::load();
     let llama = po_local::llama::detect(&po_local::llama::Choice::from_prefs(&prefs), &po_local::llama::Env::system(&prefs)).located.map(|l| l.path.display().to_string());
     let strata = po_local::install::active_strata().map(|p| p.display().to_string());
-    let log = engine_log_tail();
+    let log = &problem.log;
     po_i18n::t!(
         "diagnose.prompt",
         doing = problem.doing.clone(),
@@ -78,13 +81,36 @@ pub fn prompt(problem: &Problem) -> String {
     .to_owned()
 }
 
+/// Asks a local model (an OpenAI-like endpoint) for the diagnosis: one answer, no tools, its
+/// thinking off where the server allows it.
+pub async fn ask(endpoint: &str, model: &str, prompt: &str) -> Result<String, String> {
+    let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 1200,
+        "temperature": 0.2,
+        "chat_template_kwargs": {"enable_thinking": false},
+    });
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
+    let response = client.post(&url).json(&body).send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("{}: {}", url, response.status()));
+    }
+    let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let text = value["choices"][0]["message"]["content"].as_str().unwrap_or("").trim();
+    // A reasoning block some templates leave in the text: only the answer.
+    let text = text.rsplit("</think>").next().unwrap_or(text).trim();
+    if text.is_empty() { Err(po_i18n::t!("diagnose.empty").to_owned()) } else { Ok(text.to_owned()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_prompt_holds_the_problem_and_asks_for_a_cause_and_steps() {
-        let problem = Problem { doing: "start Qwen4".into(), error: "failed to create context".into(), date: "2026-12-05 14:00".into() };
+        let problem = Problem { doing: "start Qwen4".into(), error: "failed to create context".into(), date: "2026-12-05 14:00".into(), log: vec!["load_model: failed".into()] };
         let text = prompt(&problem);
         assert!(text.contains("start Qwen4") && text.contains("failed to create context"), "{text}");
     }

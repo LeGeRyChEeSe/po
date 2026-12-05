@@ -80,16 +80,23 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The machine's signature, found aside (nvidia-smi takes a moment): until then nothing is learned.
     std::thread::spawn(|| po_agent::experience::set_machine(machine_signature()));
-    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            eprintln!("po: {}", po_i18n::t!("chat.main.runtime_failed", err = err));
-            return std::process::ExitCode::FAILURE;
-        }
+    // Po runs on a thread of its own with room on its stack: the main thread has 1 MB on Windows,
+    // and the session's futures, nested deep (a start of a model inside a command inside a turn),
+    // overflowed it in a debug build (2026-12-05) - the release one had little margin left.
+    let ran = std::thread::Builder::new().name("po".into()).stack_size(64 << 20).spawn(move || {
+        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(16 << 20).build() {
+            Ok(runtime) => runtime,
+            Err(err) => return Err(po_i18n::t!("chat.main.runtime_failed", err = err).to_owned()),
+        };
+        let outcome = runtime.block_on(run(&args));
+        // A folder copied from a server: what changed since the last sending goes before Po ends.
+        crate::remote_project::flush();
+        outcome
+    });
+    let outcome = match ran {
+        Ok(handle) => handle.join().unwrap_or_else(|_| Err("po: panicked".to_owned())),
+        Err(err) => Err(err.to_string()),
     };
-    let outcome = runtime.block_on(run(&args));
-    // A folder copied from a server: what changed since the last sending goes before Po ends.
-    crate::remote_project::flush();
     match outcome {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {

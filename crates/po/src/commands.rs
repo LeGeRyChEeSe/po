@@ -520,16 +520,28 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             None => reply.dim(po_i18n::t!("diagnose.none")),
             Some(problem) => match agent.session_model() {
                 None => reply.warn(po_i18n::t!("diagnose.no_model")),
-                Some(model) => {
-                    let local = matches!(model.origin, po_core::Origin::Local { .. });
-                    if !local && argument != Some("cloud") {
-                        reply.warn(po_i18n::t!("diagnose.not_local", model = model.id.clone()));
-                    } else {
+                Some(model) => match &model.origin {
+                    // A local model is asked directly, with no tools: a diagnosis is an answer, and a
+                    // small model lost itself in the agent's loop (tools tried, no end).
+                    po_core::Origin::Local { endpoint, .. } => {
+                        reply.dim(po_i18n::t!("diagnose.sending", doing = problem.doing.clone(), model = model.id.clone()));
+                        let text = tokio::task::spawn_blocking(move || crate::diagnose::prompt(&problem)).await.unwrap_or_default();
+                        match crate::diagnose::ask(endpoint, &model.id, &text).await {
+                            Ok(answer) => {
+                                for line in answer.lines() {
+                                    reply.plain(line.to_owned());
+                                }
+                            }
+                            Err(e) => reply.warn(e),
+                        }
+                    }
+                    _ if argument == Some("cloud") => {
                         reply.dim(po_i18n::t!("diagnose.sending", doing = problem.doing.clone(), model = model.id.clone()));
                         let text = tokio::task::spawn_blocking(move || crate::diagnose::prompt(&problem)).await.unwrap_or_default();
                         po_tui::send_after_command(text);
                     }
-                }
+                    _ => reply.warn(po_i18n::t!("diagnose.not_local", model = model.id.clone())),
+                },
             },
         },
         "/skills" | "/competences" | "/compétences" => skills(agent, extras, argument, &mut reply),

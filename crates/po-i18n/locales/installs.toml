@@ -479,7 +479,7 @@ fr = "Analyse de « {doing} » par {model}…"
 en = "{model} looks at \"{doing}\"…"
 
 [diagnose.prompt]
-fr = """Po (un assistant de code qui fait tourner des modèles en local) a rencontré un problème. Trouve la cause la plus probable et dis précisément quoi faire, étape par étape, sans rien inventer : si les éléments ne suffisent pas, dis ce qu'il faut vérifier.
+fr = """Po (un assistant de code qui fait tourner des modèles en local) a rencontré un problème avec un AUTRE modèle que toi. Trouve la cause la plus probable et dis précisément quoi faire, étape par étape, sans rien inventer : si les éléments ne suffisent pas, dis ce qu'il faut vérifier. Réponds en quelques lignes.
 
 Ce que Po faisait : {doing}
 Ce qu'il a obtenu : {error}
@@ -489,9 +489,9 @@ Le PC : {os}, cartes : {cards}, mémoire vive : {ram}
 llama.cpp : {llama}
 Strata installé par Po : {strata}
 
-Fin du journal du moteur le plus récent :
+Fin du journal du moteur au moment du problème :
 {log}"""
-en = """Po (a coding assistant that runs models locally) met a problem. Find the most likely cause and say precisely what to do, step by step, inventing nothing: if the facts do not suffice, say what to check.
+en = """Po (a coding assistant that runs models locally) met a problem with ANOTHER model than you. Find the most likely cause and say precisely what to do, step by step, inventing nothing: if the facts do not suffice, say what to check. Answer in a few lines.
 
 What Po was doing: {doing}
 What it got: {error}
@@ -501,5 +501,9 @@ The PC: {os}, cards: {cards}, memory: {ram}
 llama.cpp: {llama}
 Strata installed by Po: {strata}
 
-End of the newest engine log:
+End of the engine's log when it happened:
 {log}"""
+
+[diagnose.empty]
+fr = "Le modèle n'a rien répondu : essayez avec un autre modèle local (/model)."
+en = "The model answered nothing: try another local model (/model)."
