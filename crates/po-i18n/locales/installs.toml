@@ -294,6 +294,10 @@ en = "Optimizing a Strata model needs the Strata Po installed (never yours, whic
 fr = "mémoire en cours de libération avant l'essai suivant"
 en = "memory being freed before the next try"
 
+[optimize.again]
+fr = "{label} · 2e mesure"
+en = "{label} · 2nd measure"
+
 [optimize.too_big]
 fr = "ne tient pas en mémoire"
 en = "does not fit in memory"

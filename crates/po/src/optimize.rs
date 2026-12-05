@@ -191,6 +191,24 @@ fn strata_tries(hardware: &po_local::Hardware, full: bool) -> Vec<(String, Vec<S
     out
 }
 
+/// A setting measured: its name, its flags, its writing and reading speeds.
+type Measured = (String, Vec<String>, (f64, f64));
+
+/// Each setting with the average of its measures (a setting measured twice: both count).
+fn averaged(measured: &[Measured]) -> Vec<Measured> {
+    let mut out: Vec<(Measured, u32)> = Vec::new();
+    for (label, flags, (w, r)) in measured {
+        match out.iter_mut().find(|(o, _)| &o.0 == label) {
+            Some((o, n)) => {
+                o.2 = (o.2.0 + w, o.2.1 + r);
+                *n += 1;
+            }
+            None => out.push(((label.clone(), flags.clone(), (*w, *r)), 1)),
+        }
+    }
+    out.into_iter().map(|((l, f, (w, r)), n)| (l, f, (w / f64::from(n), r / f64::from(n)))).collect()
+}
+
 /// The memory free now, in MiB.
 fn ram_free() -> u64 {
     po_local::Hardware::detect().ram_free_mib
@@ -215,12 +233,16 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     let port = po_local::install::PO_STRATA_PORT;
     let at_start = cards_used();
     let ram_at_start = ram_free();
-    let tries = strata_tries(&hardware, ask.full);
+    let mut tries: Vec<(String, Vec<String>, bool)> = strata_tries(&hardware, ask.full).into_iter().map(|(l, f)| (l, f, false)).collect();
     let started = Instant::now();
+    // The two best are measured again at the end: one start of Strata can be 25 % faster or slower
+    // than the next with the same settings (2026-12-05: 54 then 73 t/s), and close settings
+    // are told apart by their average only.
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32, context: ask.context, ..Default::default() });
-    let mut measured: Vec<(String, Vec<String>, (f64, f64))> = Vec::new();
-    for (label, flags) in tries {
+        Some(OptimizeInfo { model: ask.model.clone(), running: true, total: tries.len() as u32 + 2, context: ask.context, ..Default::default() });
+    let mut measured: Vec<Measured> = Vec::new();
+    let mut confirmed = false;
+    while let Some((label, flags, again)) = (!tries.is_empty()).then(|| tries.remove(0)) {
         if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
@@ -229,8 +251,9 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
             CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
             break;
         }
+        let shown = if again { t!("optimize.again", label = label.clone()).to_owned() } else { label.clone() };
         update(|s| {
-            s.current = Some(label.clone());
+            s.current = Some(shown.clone());
             s.elapsed_secs = started.elapsed().as_secs();
         });
         let launched = tokio::task::spawn_blocking({
@@ -258,13 +281,13 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
         if let Ok(m) = &outcome {
             measured.push((label.clone(), flags.clone(), *m));
         }
-        let best = measured.iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).map(|b| b.0.clone());
+        let best = averaged(&measured).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).map(|b| b.0);
         update(|s| {
             let (write, read, error) = match &outcome {
                 Ok((w, r)) => (Some(*w), Some(*r), None),
                 Err(e) => (None, None, Some(e.clone())),
             };
-            s.steps.push(OptimizeStep { label: label.clone(), settings, write_tps: write, read_tps: read, error, best: false });
+            s.steps.push(OptimizeStep { label: shown.clone(), settings, write_tps: write, read_tps: read, error, best: false });
             for step in s.steps.iter_mut() {
                 step.best = Some(&step.label) == best.as_ref();
             }
@@ -274,8 +297,16 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
             s.elapsed_secs = started.elapsed().as_secs();
             s.eta_secs = per * u64::from(s.total.saturating_sub(s.done));
         });
+        // Every setting measured once: the two best, once more.
+        if tries.is_empty() && !confirmed {
+            confirmed = true;
+            let mut ranked = averaged(&measured);
+            ranked.sort_by(|a, b| score(b.2).total_cmp(&score(a.2)));
+            tries = ranked.into_iter().take(2).map(|(l, f, _)| (l, f, true)).collect();
+            update(|s| s.total = s.done + tries.len() as u32);
+        }
     }
-    let best = measured.into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2)));
+    let best = averaged(&measured).into_iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2)));
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -558,4 +589,21 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         println!("{}", t!("optimize.not_kept"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_measured_twice_is_judged_by_its_average() {
+        let m = |l: &str, w: f64| (l.to_owned(), Vec::new(), (w, 1000.0));
+        // q4_0 lucky once (73), then 54: Strata's own settings, steady at 70, win.
+        let measured = vec![m("strata", 70.0), m("q4_0", 73.0), m("q4_0", 54.0), m("strata", 70.0)];
+        let ranked = averaged(&measured);
+        assert_eq!(ranked.len(), 2, "one line per setting");
+        let best = ranked.iter().max_by(|a, b| score(a.2).total_cmp(&score(b.2))).unwrap();
+        assert_eq!(best.0, "strata");
+        assert!((ranked.iter().find(|r| r.0 == "q4_0").unwrap().2.0 - 63.5).abs() < 1e-9);
+    }
 }
