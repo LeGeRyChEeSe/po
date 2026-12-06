@@ -784,7 +784,7 @@ mod tests {
 }
 
 /// The settings a model can have of its own, in the order the phone shows them.
-pub const MODEL_KEYS: &[&str] = &["context", "reasoning", "cache", "temperature", "top_p", "top_k", "min_p", "repeat_penalty", "max_output", "placement", "tuned", "vision"];
+pub const MODEL_KEYS: &[&str] = &["name", "context", "reasoning", "cache", "temperature", "top_p", "top_k", "min_p", "repeat_penalty", "max_output", "placement", "tuned", "vision"];
 
 /// A model's settings as the user set them: each key with its value, none where Po decides.
 pub fn model_settings(model: &str) -> Vec<po_wire::ModelSetting> {
@@ -807,6 +807,7 @@ pub fn model_settings(model: &str) -> Vec<po_wire::ModelSetting> {
                 "placement" => p.placement.as_ref().map(ToString::to_string),
                 "tuned" => p.tuned.clone(),
                 "vision" => p.vision.clone(),
+                "name" => p.name.clone(),
                 _ => None,
             },
         })

@@ -125,6 +125,9 @@ pub struct ModelProfile {
     /// number (`1`: only the vision on that card, the rest of the model where its plan puts it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision: Option<String>,
+    /// The name the user gives it, shown in the lists instead of its file's or config's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// The engine flags a model's kept optimization may hold (llama.cpp's, then Strata's).
@@ -166,7 +169,8 @@ impl ModelProfile {
     }
 
     pub fn is_empty(&self) -> bool {
-        *self == Self::default()
+        // A name changes nothing of how it runs.
+        Self { name: None, ..self.clone() } == Self::default()
     }
 
     /// Sets one field from the words of a command (`context 32768`, `temperature 0.6`, `cache
@@ -177,6 +181,10 @@ impl ModelProfile {
         let clear = matches!(value.to_ascii_lowercase().as_str(), "defaut" | "défaut" | "default" | "auto-po" | "");
         let float = |range: std::ops::RangeInclusive<f32>| value.replace(',', ".").parse::<f32>().ok().filter(|v| range.contains(v));
         match key.to_ascii_lowercase().as_str() {
+            "name" | "nom" => {
+                self.name = (!clear).then(|| value.chars().take(80).collect());
+                return true;
+            }
             "contexte" | "context" | "ctx" | "c" => {
                 if clear {
                     self.context = None;
@@ -618,6 +626,16 @@ impl LocalPrefs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_model_takes_the_name_the_user_gives_it_and_runs_the_same() {
+        let mut p = ModelProfile::default();
+        assert!(p.set("name", "Mon Qwen"));
+        assert_eq!(p.name.as_deref(), Some("Mon Qwen"));
+        assert!(p.is_empty(), "a name alone changes nothing of how it runs");
+        assert!(p.set("nom", "défaut"));
+        assert_eq!(p.name, None);
+    }
+
     use super::*;
 
 

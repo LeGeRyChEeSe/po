@@ -66,6 +66,9 @@ internal fun ModelSettingsSheet(state: AppState, pc: String, model: String, labe
             val po = stringResource(R.string.mt_po)
             val number = { s: String -> s.replace(',', '.').toDoubleOrNull() != null }
             val k = { s: String -> s.toIntOrNull()?.let { if (it >= 1024 && it % 1024 == 0) "${it / 1024}k" else "$it" } ?: s }
+            // Its name in the lists: the user's own, else its file's or config's.
+            OptionRow(state, "model.name", stringResource(R.string.mt_name), null, emptyList(), v["name"], label,
+                numeric = false, ownLabel = stringResource(R.string.mt_name_file)) { set("name", it) }
             OptionRow(state, "model.context", stringResource(R.string.mt_context), null, listOf("8192", "32768", "65536", "131072"), v["context"], "49152",
                 valid = { s -> s.trim().lowercase().removeSuffix("k").toIntOrNull() != null }, shown = k, ownLabel = po) { set("context", it) }
             OptionRow(state, "model.reasoning", stringResource(R.string.mt_reasoning), null, listOf("off", "low", "medium", "high"), v["reasoning"], "auto",
