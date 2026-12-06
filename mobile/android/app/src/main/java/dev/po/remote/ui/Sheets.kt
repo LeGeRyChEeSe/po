@@ -595,7 +595,9 @@ fun PcPage(state: AppState) {
 private fun PcModelsTab(state: AppState, pc: String?, pcId: String?, loaded: List<LoadedModelRec>) {
     LaunchedEffect(pc) { pc?.let { state.loadModelChoices(it) } }
     var tuning by remember { mutableStateOf<uniffi.po_mobile.ModelChoiceRec?>(null) }
-    LoadedModels(state, pcId, loaded, sessionModel = null)
+    // The open session's model (on this PC) unloads through the session, which saves first.
+    val sessionModel = state.open?.takeIf { it.first == pc }?.let { state.status?.pinned ?: state.status?.model?.ifBlank { null } }
+    LoadedModels(state, pcId, loaded, sessionModel = sessionModel)
     val list = state.modelChoices
     Overline(stringResource(R.string.pc_models_here), modifier = Modifier.padding(top = 4.dp))
     if (list == null) {
@@ -1218,8 +1220,8 @@ private fun LoadedModels(state: AppState, pcId: String?, models: List<LoadedMode
                     }
                     // The session's own model unloads through its card above (the conversation
                     // is saved first); the others directly.
-                    if (model.unloadable && !mine) {
-                        TextButton(onClick = { state.unloadLoaded(pcId, model) }) {
+                    if (model.unloadable) {
+                        TextButton(onClick = { if (mine) state.unloadModel(pcId) else state.unloadLoaded(pcId, model) }) {
                             Text(stringResource(R.string.model_unload), color = MaterialTheme.colorScheme.error)
                         }
                     }

@@ -1452,6 +1452,10 @@ impl Backend for Service {
                     Err(message) => Reply::Error { message },
                 }
             }
+            Request::EngineRemove { kind, folder } if kind == "strata" => match po_local::install::remove(po_local::install::STRATA, &folder) {
+                Ok(()) => Reply::Done { text: t!("installs.removed", folder = folder).to_owned() },
+                Err(message) => Reply::Error { message },
+            },
             Request::EngineRemove { kind, folder } if kind == "comfyui" => match po_local::install::remove(po_local::install::COMFY, &folder) {
                 Ok(()) => Reply::Done { text: t!("installs.removed", folder = folder).to_owned() },
                 Err(message) => Reply::Error { message },

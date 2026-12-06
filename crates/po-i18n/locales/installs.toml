@@ -589,3 +589,7 @@ en = "with Po's Strata: its experts in memory, the rest on the card"
 [installs.strata.offer_about]
 fr = "Préparé par Strata lui-même (téléchargé puis optimisé pour cette machine) dans le dossier de données de Po."
 en = "Prepared by Strata itself (downloaded, then optimized for this machine) in Po's data folder."
+
+[optimize.no_answer]
+fr = "Le serveur n'a répondu à aucune question du contrôle de justesse."
+en = "The server answered none of the answers check's questions."

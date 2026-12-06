@@ -133,8 +133,10 @@ fun CockpitScreen(state: AppState) {
                 }
             }
             // A session opened or one waiting for the user: the list back at its top, where they are.
-            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(live.size, waiting.size, tab) { listState.scrollToItem(0) }
+            val nowList = androidx.compose.foundation.lazy.rememberLazyListState()
+            val pastList = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(live.size, waiting.size) { if (tab == 0) nowList.scrollToItem(0) }
+            val listState = if (tab == 0) nowList else pastList
             LazyColumn(
                 Modifier.weight(1f),
                 state = listState,

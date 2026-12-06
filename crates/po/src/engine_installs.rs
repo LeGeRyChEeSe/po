@@ -27,6 +27,16 @@ impl Which {
     }
 }
 
+/// `Newest` as the build it is now (`b13007`): asked once, so that what is announced and what is
+/// installed are the same build (they are published several times a day).
+async fn resolve_newest(which: Which) -> Result<Which, String> {
+    if !matches!(which, Which::Newest) {
+        return Ok(which);
+    }
+    let certified = crate::engines_survey::certified_release("llama-cpp").ok_or("no checked release in this Po")?;
+    install::newest_tag(&certified.repo).await.map(Which::Build)
+}
+
 /// The plan for this machine: files, sizes, checksums.
 pub async fn plan(which: Which) -> Result<install::Plan, String> {
     let certified = crate::engines_survey::certified_release("llama-cpp").ok_or("no checked release in this Po")?;
@@ -103,7 +113,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
             Ok(())
         }
         ["install" | "installer", rest @ ..] => {
-            let which = Which::parse(rest.first().copied());
+            let which = resolve_newest(Which::parse(rest.first().copied())).await?;
             let plan = plan(which.clone()).await?;
             if install::installs(LLAMA).iter().any(|i| i.folder == plan.folder()) {
                 println!("{}", t!("installs.already", folder = plan.folder()));
@@ -259,6 +269,8 @@ fn start_as(which: Which, take_over: bool) -> Result<(), String> {
     }
     tokio::spawn(async move {
         let outcome = async {
+            // The newest build named once: the task and the install are the same build.
+            let which = resolve_newest(which).await?;
             let plan = plan(which.clone()).await?;
             if let Some(t) = TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 t.folder = plan.folder();

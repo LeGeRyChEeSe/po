@@ -129,7 +129,8 @@ fun App(state: AppState) {
         }
         // The side menu, over every page but the sign-in: from any page to any other.
         if (state.screen != Screen.SignIn) {
-            androidx.activity.compose.BackHandler(enabled = state.menuOpen) { state.menuOpen = false }
+            // Composed only while open: added after the page's own, it takes Back first.
+            if (state.menuOpen) androidx.activity.compose.BackHandler { state.menuOpen = false }
             SideMenu(state, state.menuOpen, onClose = { state.menuOpen = false }, onLabs = { state.menuOpen = false; state.go(Screen.Labs) })
         }
         (state.error ?: state.toast)?.let { text ->

@@ -77,24 +77,31 @@ fn right(reply: &str, answer: &str) -> bool {
 pub async fn probe(port: u16) -> Result<QualityScore, String> {
     let client = reqwest::Client::new();
     let mut score = QualityScore::default();
+    // A question the server fails on (an error, a crash on the long text) is a missed one, not
+    // the end of the check; no answer at all is an error.
+    let mut answered = 0;
     for q in QUESTIONS {
         // Room to work it out: an answer cut before its end is not a wrong one.
-        let reply = crate::bench::ask(&client, port, q.prompt, 384).await?;
+        let reply = crate::bench::ask(&client, port, q.prompt, 384).await;
         score.total += 1;
-        if right(&reply.text, q.answer) {
+        answered += usize::from(reply.is_ok());
+        if reply.is_ok_and(|r| right(&r.text, q.answer)) {
             score.right += 1;
         } else {
             score.missed.push(q.name.to_owned());
         }
+    }
+    if answered == 0 {
+        return Err(po_i18n::t!("optimize.no_answer").to_owned());
     }
     // The facts near the start and near the end of a long text, asked one at a time.
     let haystack = format!("{}\n{}\n{}\n{}\n{}", crate::bench::slice(400, 0), NEEDLES[0].1, crate::bench::slice(9_000, 3_000), NEEDLES[1].1, crate::bench::slice(400, 60_000));
     for (name, fact, answer) in NEEDLES {
         let what = fact.split(" is ").next().unwrap_or(fact).to_lowercase();
         let prompt = format!("{haystack}\n\nIn the text above, what is {what}? Reply with the number only.");
-        let reply = crate::bench::ask(&client, port, &prompt, 64).await?;
+        let reply = crate::bench::ask(&client, port, &prompt, 64).await;
         score.total += 1;
-        if right(&reply.text, answer) {
+        if reply.is_ok_and(|r| right(&r.text, answer)) {
             score.right += 1;
         } else {
             score.missed.push((*name).to_owned());

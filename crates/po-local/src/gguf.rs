@@ -411,6 +411,11 @@ fn sane_size_label(label: Option<String>, name: &str) -> Option<String> {
     let parts: Vec<&str> = name.split(['-', '_', ' ', '.']).collect();
     let is_size = |p: &str| p.len() > 1 && p.ends_with(['B', 'b']) && p[..p.len() - 1].chars().all(|c| c.is_ascii_digit());
     let total = parts.iter().position(|p| is_size(p))?;
+    // "Llama-4-Maverick-17B-128E": that size is the active one, its experts counted after it -
+    // the converter's "128x17B" says more than "17B".
+    if parts.get(total + 1).is_some_and(|n| n.len() > 1 && n.ends_with(['E', 'e']) && n[..n.len() - 1].chars().all(|c| c.is_ascii_digit())) {
+        return Some(label);
+    }
     match parts.get(total + 1) {
         Some(active) if active.len() > 2 && active.starts_with(['A', 'a']) && is_size(&active[1..]) => Some(format!("{}-{}", parts[total], active)),
         _ => Some(parts[total].to_owned()),
@@ -426,6 +431,7 @@ mod tests {
         assert_eq!(l(Some("128x10B".into()), "Some Model 120B"), Some("120B".into()));
         assert_eq!(l(Some("256x23B".into()), "qwen4"), None);
         assert_eq!(l(Some("8x7B".into()), "Mixtral"), Some("8x7B".into()));
+        assert_eq!(l(Some("128x17B".into()), "Llama-4-Maverick-17B-128E-Instruct"), Some("128x17B".into()));
         assert_eq!(l(Some("9B".into()), "Qwen3.5-9B"), Some("9B".into()));
     }
 

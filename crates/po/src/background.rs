@@ -713,6 +713,14 @@ pub async fn handle_session_exit(
         if engine == Some("strata") && port == po_local::install::PO_STRATA_PORT {
             crate::po_strata::keep_in_background(&name);
         }
+        // One record of a model kept in the background: another server it names (kept before,
+        // `po load`) is stopped first - written over, it ran on with no one to unload it.
+        if let Some(old) = BackgroundServerInfo::load()
+            && old.port != port
+            && old.is_alive().await
+        {
+            unload_internal(false).await;
+        }
         let info = BackgroundServerInfo {
             pid,
             port,

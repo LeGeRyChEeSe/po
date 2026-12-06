@@ -254,19 +254,22 @@ internal fun EnginePage(state: AppState, kind: String) {
                         CutCard(MaterialTheme.colorScheme.outlineVariant) {
                             Overline(stringResource(R.string.en_po_title))
                             e.installs.forEach { i ->
+                                // Po's Strata runs its active version (which Strata starts the user's own
+                                // models is set apart): the active one is in use.
+                                val inUse = i.active && (e.usesPo || kind == "strata")
                                 Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(i.release + if (i.active && e.usesPo) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = if (i.active && e.usesPo) po.ok else MaterialTheme.colorScheme.onSurface)
+                                        Text(i.release + if (inUse) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = if (inUse) po.ok else MaterialTheme.colorScheme.onSurface)
                                         Text("${i.backend} · ${(i.bytes / 1_048_576u)} Mo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (!(i.active && e.usesPo)) ActionPill(stringResource(R.string.en_po_use)) { state.engineUse(pc, kind, i.folder) }
+                                    if (!inUse) ActionPill(stringResource(R.string.en_po_use)) { state.engineUse(pc, kind, i.folder) }
                                     if (!i.active) {
                                         Spacer(Modifier.width(6.dp))
                                         ActionPill(stringResource(R.string.en_po_remove), color = MaterialTheme.colorScheme.error) { state.engineRemove(pc, kind, i.folder) }
                                     }
                                 }
                             }
-                            if (e.usesPo) ActionPill(stringResource(R.string.eg_use_yours)) { state.engineUse(pc, kind, null) }
+                            if (e.usesPo && kind != "strata") ActionPill(stringResource(R.string.eg_use_yours)) { state.engineUse(pc, kind, null) }
                             // Po's version follows the one Po recommends, unless the user keeps it as it is.
                             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {

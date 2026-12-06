@@ -46,6 +46,8 @@ internal fun groupRows(rows: List<ItemRec>, verbosity: Verbosity, running: Boole
     for ((index, row) in rows.withIndex()) {
         when (row.kind) {
             ItemKind.THINKING -> {
+                // Shown open (high), a reasoning after calls starts a new step: its order kept.
+                if (verbosity == Verbosity.High && tools.isNotEmpty()) flush()
                 if (thinkingStart < 0) thinkingStart = index
                 thinking.add(row)
             }

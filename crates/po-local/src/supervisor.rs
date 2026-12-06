@@ -435,13 +435,14 @@ pub async fn start_profile(
         return Err(po_i18n::t!("local.plan.no_viable_config").to_owned());
     }
     supervisor.set_env(env);
+    // Want of memory read in the log's end as kept (8 lines), not in the message (its last 4:
+    // the allocation failure was above them when the weights did not fit).
+    let oom = |e: &SupervisorError| matches!(e, SupervisorError::Died(_, log) if out_of_memory(log)) || out_of_memory(&e.to_string());
     let error = match supervisor.start_with(model, &plan, &options).await {
         Ok(port) => return Ok((port, plan, false)),
-        Err(e) => e.to_string(),
+        Err(e) if oom(&e) => e.to_string(),
+        Err(e) => return Err(e.to_string()),
     };
-    if !out_of_memory(&error) {
-        return Err(error);
-    }
     // The kept layer counts set aside: Po's own plan for its cards, its other settings kept.
     let without = profile.tuned.as_deref().and_then(crate::prefs::tuned_without_layers);
     let kept_layers = profile.tuned.as_deref().is_some_and(|t| without.as_deref().unwrap_or("") != t.trim());
@@ -451,7 +452,7 @@ pub async fn start_profile(
         supervisor.set_env(env.clone());
         match supervisor.start_with(model, &plan, &options).await {
             Ok(port) => return Ok((port, plan, true)),
-            Err(e) if !out_of_memory(&e.to_string()) => return Err(e.to_string()),
+            Err(e) if !oom(&e) => return Err(e.to_string()),
             Err(_) => {}
         }
     }
@@ -472,7 +473,7 @@ pub async fn start_profile(
         supervisor.set_env(env.clone());
         match supervisor.start_with(model, &plan, &options).await {
             Ok(port) => return Ok((port, plan, true)),
-            Err(e) if !out_of_memory(&e.to_string()) => return Err(e.to_string()),
+            Err(e) if !oom(&e) => return Err(e.to_string()),
             Err(_) => {}
         }
     }

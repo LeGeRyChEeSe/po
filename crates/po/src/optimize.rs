@@ -306,6 +306,10 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     let port = po_local::install::PO_STRATA_PORT;
     let at_start = cards_used();
     let ram_at_start = ram_free();
+    // Never over another process's hold (a load, a check) or a model serving there.
+    if crate::po_strata::busy().is_some() || !po_local::supervisor::port_is_free(port) {
+        return Err(t!("optimize.unload_first").to_owned());
+    }
     // Held for the whole run, between two tries too (its port free then): every process of Po
     // reads it and starts nothing on it meanwhile.
     crate::po_strata::begin(&ask.model, crate::po_strata::OPTIMIZING);
@@ -362,6 +366,8 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
         .unwrap_or_else(|e| Err(e.to_string()));
         // The plainest (Strata's own settings, the first) and the last ones in the running: their answers checked.
         let probe = measured.is_empty() && failed.is_empty() || again;
+        // The plain setting is the first try only: another one never stands in for it.
+        let first = !again && measured.is_empty() && failed.is_empty();
         let mut quality = None;
         let outcome = match launched {
             Ok(_) => {
@@ -387,7 +393,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             Err(_) => failed.push(label.clone()),
         }
         if let Some(q) = &quality {
-            if baseline.is_none() {
+            if first {
                 baseline = Some(q.clone());
             }
             qualities.push((label.clone(), q.clone()));
@@ -866,9 +872,16 @@ pub fn state_or_newer() -> Option<OptimizeInfo> {
     }
     if let Some(kept) = saved(&s.model)
         && kept.strata == s.strata
-        && kept.date > s.date
     {
-        return Some(kept);
+        if kept.date > s.date {
+            return Some(kept);
+        }
+        // The same run, kept: what depends on the engine used now is read again (an update since).
+        s.engine_now = kept.engine_now;
+        s.engine_back = kept.engine_back;
+        s.stale = kept.stale;
+        s.other_machine = kept.other_machine;
+        s.check = kept.check;
     }
     s.applied = is_applied(&s, &po_local::prefs::LocalPrefs::load());
     Some(s)
@@ -997,9 +1010,12 @@ fn verdict(write: Option<f64>, quality: Option<&QualityScore>, kept: &OptimizeIn
     {
         return "worse";
     }
+    // One start of Strata can be a quarter faster or slower than the next with the same settings
+    // (measured 2026-12-05): its band is wider than llama.cpp's, steadier.
+    let band = if kept.strata { 0.2 } else { 0.1 };
     match (write, kept.best_write_tps) {
-        (Some(w), Some(k)) if w < k * 0.9 => "slower",
-        (Some(w), Some(k)) if w > k * 1.1 => "faster",
+        (Some(w), Some(k)) if w < k * (1.0 - band) => "slower",
+        (Some(w), Some(k)) if w > k * (1.0 + band) => "faster",
         _ => "same",
     }
 }
@@ -1106,9 +1122,19 @@ async fn check_llama(kept: &OptimizeInfo, prefs: &po_local::prefs::LocalPrefs) -
         }
     };
     let measured = crate::bench::quick_measure(port).await;
-    let quality = if measured.is_ok() { crate::quality::probe(port).await.ok() } else { None };
+    // Its answers checked; no answer at all from the server is a failure of the check, not a
+    // check skipped (it was taken for "same").
+    let quality = match &measured {
+        Ok(_) => Some(crate::quality::probe(port).await),
+        Err(_) => None,
+    };
     supervisor.stop().await;
-    measured.map(|m| (m, quality))
+    match (measured, quality) {
+        (Ok(m), Some(Ok(q))) => Ok((m, Some(q))),
+        (Ok(_), Some(Err(e))) => Err(e),
+        (Ok(m), None) => Ok((m, None)),
+        (Err(e), _) => Err(e),
+    }
 }
 
 /// The kept best of a Strata model on the Strata Po uses now, measured and checked.
@@ -1118,6 +1144,11 @@ async fn check_strata(kept: &OptimizeInfo) -> Result<((f64, f64), Option<Quality
     let program = po_local::install::active_strata().ok_or_else(|| t!("optimize.strata_needs_po").to_owned())?;
     let model = po_local::install::StrataModel::of(&config).ok_or_else(|| t!("engines.strata.missing").to_owned())?;
     let (context_k, port) = ((kept.context / 1024).max(8), po_local::install::PO_STRATA_PORT);
+    // Po's Strata held by another process (a load, an optimization between two tries) or
+    // serving: never taken over - its record and its server are theirs.
+    if crate::po_strata::read().is_some() || !po_local::supervisor::port_is_free(port) {
+        return Err(t!("optimize.unload_first").to_owned());
+    }
     let flags: Vec<String> = kept.best_tuned.split_whitespace().map(str::to_owned).collect();
     crate::po_strata::begin(&kept.model, crate::po_strata::OPTIMIZING);
     let launched = tokio::task::spawn_blocking({
@@ -1127,11 +1158,10 @@ async fn check_strata(kept: &OptimizeInfo) -> Result<((f64, f64), Option<Quality
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
     let outcome = match launched {
-        Ok(_) => {
-            let m = crate::bench::quick_measure(port).await;
-            let q = if m.is_ok() { crate::quality::probe(port).await.ok() } else { None };
-            m.map(|m| (m, q))
-        }
+        Ok(_) => match crate::bench::quick_measure(port).await {
+            Ok(m) => crate::quality::probe(port).await.map(|q| (m, Some(q))),
+            Err(e) => Err(e),
+        },
         Err(why) => Err(why.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect()),
     };
     let _ = tokio::task::spawn_blocking(move || po_local::install::stop_strata(&program, port)).await;

@@ -883,13 +883,17 @@ pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> b
     {
         let base_url = running.base_url();
         let profile = crate::engines_ops::effective_profile(&prefs, default_name, agent.role());
-        let context_window = profile.context.unwrap_or(32_768);
+        // What its server serves: the context granted, and whether it reads pictures (its reader
+        // passed by its profile) - registered blind and with the asked context before.
+        let served = crate::config::served_model(&base_url, default_name).await;
+        let context_window = served.as_ref().and_then(|m| m.context).or(profile.context).unwrap_or(32_768);
+        let (vision, video, audio) = served.as_ref().map_or((false, false, false), |m| (m.vision, m.video, m.audio));
         agent.router_mut().add_model(po_core::ModelSpec {
             id: default_name.clone(),
             display_name: format!("{default_name} (local)"),
             origin: po_core::Origin::Local { backend: "llama.cpp".into(), endpoint: base_url.clone() },
             tier: crate::config::guess_tier(default_name),
-            capabilities: po_core::Capabilities { tools: true, ..Default::default() },
+            capabilities: po_core::Capabilities { tools: true, vision, video, audio, ..Default::default() },
             context_window,
             max_output_tokens: 4096,
             pricing: po_core::Pricing::FREE,
