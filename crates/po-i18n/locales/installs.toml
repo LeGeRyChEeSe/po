@@ -593,3 +593,7 @@ en = "Prepared by Strata itself (downloaded, then optimized for this machine) in
 [optimize.no_answer]
 fr = "Le serveur n'a répondu à aucune question du contrôle de justesse."
 en = "The server answered none of the answers check's questions."
+
+[optimize.check_cancelled]
+fr = "Vérification arrêtée : rien n'en est gardé."
+en = "Check stopped: nothing of it is kept."

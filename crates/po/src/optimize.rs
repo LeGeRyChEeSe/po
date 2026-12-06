@@ -45,6 +45,11 @@ fn update(f: impl FnOnce(&mut OptimizeInfo)) {
     }
 }
 
+/// The user asked to stop (an optimization, a check).
+fn stopped() -> bool {
+    CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn cancel() {
     CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1031,6 +1036,7 @@ pub fn start_check(model: &str) -> Result<(), String> {
         return Err(t!("optimize.other_machine").to_owned());
     }
     let shown = t!("optimize.checking", engine = kept.engine_now.clone()).to_owned();
+    CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { running: true, saved: false, current: Some(shown), ..kept.clone() });
     tokio::spawn(async move {
         let outcome = check(&kept).await;
@@ -1056,6 +1062,11 @@ pub async fn check(kept: &OptimizeInfo) -> Result<EngineCheck, String> {
     }
     let version = engine_version(kept.strata);
     let measured = if kept.strata { check_strata(kept).await } else { check_llama(kept, &prefs).await };
+    // Cancelled meanwhile: nothing is kept of it.
+    if stopped() {
+        update(|s| s.cancelled = true);
+        return Err(t!("optimize.check_cancelled").to_owned());
+    }
     let (write, read, quality, error) = match measured {
         Ok(((w, r), q)) => (Some(w), Some(r), q, None),
         Err(e) => (None, None, None, Some(e)),
@@ -1121,12 +1132,12 @@ async fn check_llama(kept: &OptimizeInfo, prefs: &po_local::prefs::LocalPrefs) -
             return Err(e.to_string());
         }
     };
-    let measured = crate::bench::quick_measure(port).await;
+    let measured = if stopped() { Err(t!("optimize.check_cancelled").to_owned()) } else { crate::bench::quick_measure(port).await };
     // Its answers checked; no answer at all from the server is a failure of the check, not a
     // check skipped (it was taken for "same").
     let quality = match &measured {
-        Ok(_) => Some(crate::quality::probe(port).await),
-        Err(_) => None,
+        Ok(_) if !stopped() => Some(crate::quality::probe(port).await),
+        _ => None,
     };
     supervisor.stop().await;
     match (measured, quality) {
@@ -1158,7 +1169,9 @@ async fn check_strata(kept: &OptimizeInfo) -> Result<((f64, f64), Option<Quality
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
     let outcome = match launched {
+        Ok(_) if stopped() => Err(t!("optimize.check_cancelled").to_owned()),
         Ok(_) => match crate::bench::quick_measure(port).await {
+            Ok(_) if stopped() => Err(t!("optimize.check_cancelled").to_owned()),
             Ok(m) => crate::quality::probe(port).await.map(|q| (m, Some(q))),
             Err(e) => Err(e),
         },
