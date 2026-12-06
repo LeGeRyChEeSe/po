@@ -325,3 +325,7 @@ en = "finished in the background after {s} s: {call}"
 [agent.notice.waiting_detached]
 fr = "attente de {n} appel(s) en arrière-plan avant de rendre la main"
 en = "waiting for {n} call(s) in the background before handing back"
+
+[agent.display.orchestrated]
+fr = "orchestration {pattern} terminée"
+en = "{pattern} orchestration done"

@@ -14,6 +14,7 @@ pub mod awareness;
 pub mod experience;
 pub mod goals;
 pub mod mentions;
+pub mod orchestrate;
 pub mod plan;
 pub mod question;
 pub mod review;
@@ -969,7 +970,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             .map(|(i, n, v)| (i.to_owned(), n.to_owned(), v.clone()))
             .collect::<Vec<_>>()
         {
-            if name == "task" {
+            if name == "task" || name == orchestrate::TOOL {
                 outcomes.push(ToolOutcome::error(&tool_id, "a subagent does not delegate in turn: do the task yourself"));
                 continue;
             }
@@ -3541,6 +3542,13 @@ impl Agent {
                     }
                 }
             }
+            if name == orchestrate::TOOL {
+                sink(AgentEvent::ToolStarted { name: name.clone(), summary: summarize_call(&name, &input) });
+                let outcome = self.orchestrate_call(&id, &input, sink).await;
+                sink(AgentEvent::ToolFinished { name, summary: outcome.display.clone().unwrap_or_default(), is_error: outcome.is_error });
+                outcomes.push(outcome);
+                continue;
+            }
             if name == "task" {
                 tasks.push((id, input));
                 let next_is_task = calls.get(index + 1).is_some_and(|(_, n, _)| n == "task");
@@ -3822,6 +3830,7 @@ impl Agent {
         if self.delegation_enabled && !self.profiles.is_empty() {
             let parallel = self.parallel_limit(model);
             tools.push(task_tool_spec(&self.profiles, parallel, parallel >= 2));
+            tools.push(orchestrate::spec());
         }
         tools
     }
@@ -4223,6 +4232,90 @@ impl Agent {
             monitor: self.monitor.clone(),
         };
         Ok((job, wants_background))
+    }
+
+    /// A fixed orchestration (see [`orchestrate`]): the subagents run by Po itself, in parallel
+    /// within each server's slots, one report back.
+    async fn orchestrate_call(&mut self, id: &str, input: &Value, sink: &mut (impl FnMut(AgentEvent) + Send)) -> ToolOutcome {
+        let pattern = input["pattern"].as_str().unwrap_or("").to_owned();
+        let goal = input["goal"].as_str().unwrap_or("").trim().to_owned();
+        if goal.is_empty() {
+            return ToolOutcome::error(id, "give `goal`: what to review, solve or find, described completely");
+        }
+        let names: Vec<String> = self.profiles.iter().map(|p| p.name.clone()).collect();
+        let pick = |wanted: &[&str]| wanted.iter().find(|w| names.iter().any(|n| n == *w)).map(|w| (*w).to_owned()).or_else(|| names.first().cloned());
+        let Some(any) = pick(&[]) else { return ToolOutcome::error(id, "no subagent is available") };
+        let angles = orchestrate::angles(input, &pattern);
+        let failed = |outcomes: &[ToolOutcome]| outcomes.iter().filter(|o| o.is_error).count();
+        let report = match pattern.as_str() {
+            "review" => {
+                let finder = pick(&["reviewer", "explorer"]).unwrap_or_else(|| any.clone());
+                let verifier = pick(&["verifier", "reviewer"]).unwrap_or_else(|| any.clone());
+                let calls = angles.iter().enumerate().map(|(i, a)| (format!("{id}-find{i}"), json!({"agent": finder, "task": orchestrate::finder_task(&goal, a)}))).collect();
+                let found = self.delegate(calls, sink).await;
+                let all: String = found.iter().filter(|o| !o.is_error).map(|o| o.content.as_str()).collect::<Vec<_>>().join("\n");
+                let mut findings = orchestrate::tagged(&all, "FINDING");
+                let unverified = findings.split_off(findings.len().min(orchestrate::MAX_VERIFIED));
+                let calls = findings.iter().enumerate().map(|(i, f)| (format!("{id}-check{i}"), json!({"agent": verifier, "task": orchestrate::verifier_task(&goal, f)}))).collect();
+                let verdicts = if findings.is_empty() { Vec::new() } else { self.delegate(calls, sink).await };
+                let mut text = format!("Review of {} angle(s): {} finding(s), each handed to a verifier told to refute it.\n", angles.len(), findings.len() + unverified.len());
+                let mut kept = 0;
+                for (f, v) in findings.iter().zip(&verdicts) {
+                    if !v.is_error && orchestrate::confirmed(&v.content) {
+                        kept += 1;
+                        let reason: String = v.content.lines().skip(1).collect::<Vec<_>>().join("\n").chars().take(900).collect();
+                        text.push_str(&format!("\nCONFIRMED: {f}\n{}\n", reason.trim()));
+                    }
+                }
+                text.push_str(&format!("\n{kept} confirmed, {} refuted.", findings.len() - kept - failed(&verdicts)));
+                if failed(&found) + failed(&verdicts) > 0 {
+                    text.push_str(&format!(" {} subagent(s) failed: their part is missing.", failed(&found) + failed(&verdicts)));
+                }
+                if !unverified.is_empty() {
+                    text.push_str(&format!("\nNot verified ({} beyond the {} verified at most):\n- {}", unverified.len(), orchestrate::MAX_VERIFIED, unverified.join("\n- ")));
+                }
+                text
+            }
+            "compare" => {
+                let solver = pick(&["planner", "explorer"]).unwrap_or_else(|| any.clone());
+                let judge = pick(&["reviewer", "planner"]).unwrap_or_else(|| any.clone());
+                let calls = angles.iter().enumerate().map(|(i, a)| (format!("{id}-try{i}"), json!({"agent": solver, "task": orchestrate::approach_task(&goal, a)}))).collect();
+                let tries = self.delegate(calls, sink).await;
+                let proposals: Vec<(String, String)> = angles.iter().zip(&tries).filter(|(_, o)| !o.is_error).map(|(a, o)| (a.clone(), o.content.clone())).collect();
+                if proposals.is_empty() {
+                    return ToolOutcome::error(id, "every approach failed: nothing to compare");
+                }
+                let verdict = self.delegate(vec![(format!("{id}-judge"), json!({"agent": judge, "task": orchestrate::judge_task(&goal, &proposals)}))], sink).await;
+                let mut text = format!("{} approach(es) compared by a judge.\n\nJUDGE:\n{}\n", proposals.len(), verdict.first().map(|o| o.content.as_str()).unwrap_or("(the judge failed)"));
+                for (i, (a, p)) in proposals.iter().enumerate() {
+                    let short: String = p.chars().take(1500).collect();
+                    text.push_str(&format!("\n--- Solution {} ({a}) ---\n{short}\n", i + 1));
+                }
+                text
+            }
+            "sweep" => {
+                let searcher = pick(&["explorer", "reviewer"]).unwrap_or_else(|| any.clone());
+                let mut found: Vec<String> = Vec::new();
+                let mut rounds = 0;
+                while rounds < orchestrate::MAX_ROUNDS {
+                    rounds += 1;
+                    let out = self.delegate(vec![(format!("{id}-round{rounds}"), json!({"agent": searcher, "task": orchestrate::sweep_task(&goal, &found)}))], sink).await;
+                    let Some(report) = out.first().filter(|o| !o.is_error) else { break };
+                    let new: Vec<String> = orchestrate::tagged(&report.content, "ITEM").into_iter().filter(|n| !found.iter().any(|f| f.eq_ignore_ascii_case(n))).collect();
+                    if new.is_empty() {
+                        break;
+                    }
+                    found.extend(new);
+                }
+                let mut text = format!("Sweep in {rounds} round(s) (until one found nothing new, {} at most): {} item(s).\n", orchestrate::MAX_ROUNDS, found.len());
+                for f in &found {
+                    text.push_str(&format!("- {f}\n"));
+                }
+                text
+            }
+            _ => return ToolOutcome::error(id, "pattern: review, compare or sweep"),
+        };
+        ToolOutcome::ok(id, report).with_display(po_i18n::t!("agent.display.orchestrated", pattern = pattern))
     }
 
     /// Hands tasks to subagents. Those that go to the background immediately return a launch
@@ -5984,7 +6077,7 @@ mod tests {
         let budget = 20_000 - RESERVE_TOKENS;
         let declared = agent.estimated_request_tokens();
         // 88 %: the second step (a required call after the reply) counts the agent's own tools too.
-        let target = (budget as f32 * 0.88) as u32;
+        let target = (budget as f32 * 0.865) as u32;
         agent.session.push(Message::user("x".repeat(((target - declared) * 4) as usize)));
 
         let mut events = Vec::new();

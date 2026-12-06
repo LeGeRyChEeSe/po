@@ -536,9 +536,7 @@ pub fn from_wire_with_tools(
     })?;
 
     let mut content = Vec::new();
-    if let Some(reasoning) = choice.message.reasoning_content.filter(|r| !r.is_empty()) {
-        content.push(ContentBlock::Thinking { text: reasoning, signature: None });
-    }
+    let mut reasoning = choice.message.reasoning_content.unwrap_or_default();
 
     // A server that structures the calls is authoritative: we only reread the text when it
     // produced none, so as never to run a call twice.
@@ -551,6 +549,17 @@ pub fn from_wire_with_tools(
     } else {
         text
     };
+    // Nothing said and nothing called, but a call written in the reasoning: the model's action.
+    if choice.message.tool_calls.is_empty() && recovered.is_empty() && text.trim().is_empty() && !known_tools.is_empty() {
+        let (cleaned, calls) = crate::recovery::recover(&reasoning, known_tools);
+        if !calls.is_empty() {
+            recovered = calls;
+            reasoning = cleaned;
+        }
+    }
+    if !reasoning.is_empty() {
+        content.push(ContentBlock::Thinking { text: reasoning, signature: None });
+    }
     if !text.is_empty() {
         content.push(ContentBlock::text(text));
     }
@@ -606,6 +615,21 @@ fn parse_finish_reason(raw: Option<&str>, has_tool_use: bool) -> StopReason {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_call_written_in_the_reasoning_is_run_when_nothing_else_is_said() {
+        let body = serde_json::json!({"choices": [{"message": {"content": "", "reasoning_content": "Let me read it.
+<tool_call>
+{\"name\": \"read\", \"arguments\": {\"path\": \"calc.py\"}}
+</tool_call>"}, "finish_reason": "stop"}]}).to_string();
+        let response = super::from_wire_with_tools("local", &body, &["read".to_owned()]).unwrap();
+        let calls: Vec<_> = response.message.tool_uses().collect();
+        assert_eq!(calls.len(), 1, "{:?}", response.message);
+        assert_eq!(calls[0].1, "read");
+        // A reply that says something keeps its reasoning as it is: no call taken from it.
+        let said = serde_json::json!({"choices": [{"message": {"content": "Done.", "reasoning_content": "<tool_call>{\"name\": \"read\", \"arguments\": {\"path\": \"a\"}}</tool_call>"}, "finish_reason": "stop"}]}).to_string();
+        assert_eq!(super::from_wire_with_tools("local", &said, &["read".to_owned()]).unwrap().message.tool_uses().count(), 0);
+    }
+
     use super::*;
     use po_core::{Capabilities, ModelSpec, Origin, Pricing, Tier};
 

@@ -201,9 +201,7 @@ impl StreamAccumulator {
     /// Builds the final response. Called once the stream is finished.
     pub fn finish(self, known_tools: &[String]) -> (Message, StopReason, Usage, String) {
         let mut content = Vec::new();
-        if !self.thinking.is_empty() {
-            content.push(ContentBlock::Thinking { text: self.thinking, signature: None });
-        }
+        let mut thinking = self.thinking;
 
         // Even when streaming, a local model may write its calls as text rather than in the
         // intended field: we apply the same recovery as in non-streamed mode.
@@ -215,6 +213,17 @@ impl StreamAccumulator {
         } else {
             self.text
         };
+        // Nothing said and nothing called, but a call written in the reasoning: the model's action.
+        if self.tools.is_empty() && recovered.is_empty() && text.trim().is_empty() && !known_tools.is_empty() {
+            let (cleaned, calls) = crate::recovery::recover(&thinking, known_tools);
+            if !calls.is_empty() {
+                recovered = calls;
+                thinking = cleaned;
+            }
+        }
+        if !thinking.is_empty() {
+            content.push(ContentBlock::Thinking { text: thinking, signature: None });
+        }
         if !text.is_empty() {
             content.push(ContentBlock::text(text));
         }
