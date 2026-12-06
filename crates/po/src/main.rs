@@ -145,6 +145,9 @@ async fn run(args: &[String]) -> Result<(), String> {
                 headless::LABS_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "--yes" | "-y" => assume_yes = true,
+            // `po load`: beside the models loaded, or once they are stopped.
+            "--beside" => background::set_load_mode(background::LoadMode::Beside),
+            "--replace" => background::set_load_mode(background::LoadMode::Replace),
             "--mode" => {
                 let value = iter.next().ok_or_else(|| po_i18n::t!("chat.main.mode_needs_value").to_owned())?;
                 budget = Some(

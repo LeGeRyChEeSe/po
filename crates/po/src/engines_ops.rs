@@ -816,17 +816,22 @@ pub fn model_settings(model: &str) -> Vec<po_wire::ModelSetting> {
 
 /// Sets one of a model's settings (empty: Po decides again), checked as `/engines` checks it.
 pub fn set_model_setting(model: &str, key: &str, value: &str) -> Result<String, String> {
-    if !MODEL_KEYS.contains(&key) {
+    // A favourite is set from the lists (its star), never among the settings shown.
+    if !MODEL_KEYS.contains(&key) && key != "favorite" {
         return Err(po_i18n::t!("engines.setting.unknown", key = key).to_owned());
     }
     let mut prefs = po_local::prefs::LocalPrefs::load();
     if !prefs.model_mut(model).set(key, value) {
         return Err(po_i18n::t!("engines.setting.refused", key = key, value = value).to_owned());
     }
-    if prefs.model(model).is_empty() {
+    // Nothing kept of it any more (a name or a favourite is kept: `is_empty` ignores them).
+    if prefs.model(model) == po_local::prefs::ModelProfile::default() {
         prefs.models.remove(model);
     }
     prefs.save().map_err(|e| e.to_string())?;
+    if key == "favorite" {
+        return Ok(String::new());
+    }
     // What starts the model (its context, its cache) takes effect at its next load.
     Ok(if matches!(key, "context" | "cache") { po_i18n::t!("engines.setting.next_load").to_owned() } else { po_i18n::t!("engines.setting.saved").to_owned() })
 }
@@ -849,6 +854,13 @@ mod model_setting_tests {
         super::set_model_setting("m", "context", "").unwrap();
         assert!(super::model_settings("m").iter().all(|v| v.value.is_none()));
         assert!(!po_local::prefs::LocalPrefs::load().models.contains_key("m"), "an empty profile is not kept");
+        // A name or a favourite alone is kept (neither changes how it runs).
+        super::set_model_setting("m", "name", "Mine").unwrap();
+        super::set_model_setting("m", "favorite", "1").unwrap();
+        assert_eq!(po_local::prefs::LocalPrefs::load().model("m").favorite, Some(true));
+        super::set_model_setting("m", "favorite", "").unwrap();
+        assert_eq!(po_local::prefs::LocalPrefs::load().model("m").name.as_deref(), Some("Mine"));
+        assert!(super::set_model_setting("m", "favorite", "maybe").is_err());
         unsafe { std::env::remove_var("PO_LOCAL_PREFS") };
     }
 }

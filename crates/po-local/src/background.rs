@@ -42,6 +42,51 @@ impl BackgroundServerInfo {
         }
     }
 
+    /// The models kept running beside the latest one (a model started "beside" the others): each
+    /// still listed, stopped by `po unload` or by its own stop.
+    fn others_path() -> Option<PathBuf> {
+        crate::prefs::path().and_then(|p| p.parent().map(|d| d.join("background_others.json")))
+    }
+
+    pub fn others() -> Vec<Self> {
+        Self::others_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn save_others(list: &[Self]) {
+        let Some(path) = Self::others_path() else { return };
+        if list.is_empty() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(list) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    /// Kept beside the next one: one record a port.
+    pub fn keep_beside(self) {
+        let mut list = Self::others();
+        list.retain(|o| o.port != self.port);
+        list.push(self);
+        Self::save_others(&list);
+    }
+
+    /// The record of what served on `port` is forgotten (the latest's or one kept beside).
+    pub fn forget_port(port: u16) {
+        let mut list = Self::others();
+        let before = list.len();
+        list.retain(|o| o.port != port);
+        if list.len() != before {
+            Self::save_others(&list);
+        }
+        if Self::load().is_some_and(|b| b.port == port) {
+            Self::forget();
+        }
+    }
+
     pub async fn is_alive(&self) -> bool {
         let client = match reqwest::Client::builder().timeout(std::time::Duration::from_millis(500)).build() {
             Ok(c) => c,
@@ -96,6 +141,33 @@ mod tests {
         BackgroundServerInfo::forget();
         assert!(BackgroundServerInfo::load().is_none());
 
+        unsafe { std::env::remove_var("PO_LOCAL_PREFS"); }
+    }
+
+    #[test]
+    fn models_kept_beside_are_listed_then_forgotten_by_port() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("PO_LOCAL_PREFS", dir.path().join("local.json")); }
+        let at = |port: u16| BackgroundServerInfo {
+            pid: None,
+            port,
+            engine: "llama.cpp".into(),
+            model: format!("m{port}"),
+            endpoint: format!("http://127.0.0.1:{port}/v1"),
+            started_at: 1,
+        };
+        at(18080).keep_beside();
+        at(18081).keep_beside();
+        at(18080).keep_beside();
+        assert_eq!(BackgroundServerInfo::others().iter().map(|o| o.port).collect::<Vec<_>>(), vec![18081, 18080]);
+        at(18082).save().unwrap();
+        BackgroundServerInfo::forget_port(18081);
+        BackgroundServerInfo::forget_port(18082);
+        assert_eq!(BackgroundServerInfo::others().len(), 1);
+        assert!(BackgroundServerInfo::load().is_none());
+        BackgroundServerInfo::forget_port(18080);
+        assert!(BackgroundServerInfo::others().is_empty());
         unsafe { std::env::remove_var("PO_LOCAL_PREFS"); }
     }
 }

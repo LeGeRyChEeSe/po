@@ -1279,14 +1279,23 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             Request::Models => Reply::Models { models: crate::model_catalog::choices().await },
-            Request::LoadModel { id } => {
+            Request::LoadModel { id, mode } => {
                 let binary = crate::labs::installed_binary();
-                match crate::model_catalog::start(id.as_deref(), |args| spawn_program(&binary, args, None, "po-load.log")) {
+                match crate::model_catalog::start(id.as_deref(), mode.as_deref(), |args| spawn_program(&binary, args, None, "po-load.log")) {
                     Ok(model) => Reply::Done { text: t!("service.loading_model", model = po_tui::model_label(&model)) },
                     Err(message) => Reply::Error { message },
                 }
             }
-            Request::EngineInstall { kind, latest, newest } if kind == "llama.cpp" => {
+            // One release exactly, chosen in its list.
+            Request::EngineInstall { kind, release: Some(release), .. } => match crate::engine_installs::start_release(&kind, release) {
+                Ok(()) => Reply::Done { text: String::new() },
+                Err(message) => Reply::Error { message },
+            },
+            Request::EngineReleases { kind } => match crate::engine_installs::releases(&kind).await {
+                Ok(releases) => Reply::EngineReleases { releases },
+                Err(message) => Reply::Error { message },
+            },
+            Request::EngineInstall { kind, latest, newest, .. } if kind == "llama.cpp" => {
                 let which = if newest {
                     crate::engine_installs::Which::Newest
                 } else if latest {

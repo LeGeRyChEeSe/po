@@ -382,15 +382,15 @@ pub async fn models_command(argument: Option<&str>) -> Result<(), String> {
 }
 
 /// The GGUF file names in the user's models folders (a few levels down).
-fn gguf_on_pc() -> Vec<String> {
-    fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<String>) {
+fn gguf_on_pc() -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() && depth > 0 {
                 walk(&path, depth - 1, out);
             } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf")) {
-                out.push(entry.file_name().to_string_lossy().into_owned());
+                out.push(path);
             }
         }
     }
@@ -403,12 +403,25 @@ fn gguf_on_pc() -> Vec<String> {
     out
 }
 
+/// Whether `path` on the PC is the file `name` of `repo`: the same name (the model and its
+/// quantization), from the same publisher - one its folders name, or one they do not tell. The
+/// same file of another publisher (its folders say whose) is another model.
+fn same_file(path: &std::path::Path, repo: &str, name: &str) -> bool {
+    let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    if !file.eq_ignore_ascii_case(name) {
+        return false;
+    }
+    let owner = repo.split('/').next().unwrap_or(repo).to_lowercase();
+    let folders = path.parent().map(|p| p.display().to_string().to_lowercase()).unwrap_or_default();
+    folders.contains(&owner) || crate::model_catalog::origin_of_path(path).is_none_or(|o| o.eq_ignore_ascii_case(&owner))
+}
+
 /// The llama.cpp models Po recommends for this PC, with the quantization advised here.
 pub fn offers() -> Vec<po_wire::ModelOfferInfo> {
     use po_local::recommend;
     let hardware = po_local::Hardware::detect();
     let capacity = recommend::Capacity::of(&hardware);
-    let on_pc = gguf_on_pc();
+    let on_pc: Vec<String> = gguf_on_pc().iter().filter_map(|p| p.file_name()).map(|f| f.to_string_lossy().into_owned()).collect();
     let mut out: Vec<po_wire::ModelOfferInfo> = recommend::advise(&capacity, &on_pc, false)
         .into_iter()
         .filter(|a| a.card.engine == recommend::Engine::LlamaCpp && a.fit.usable())
@@ -481,7 +494,7 @@ pub async fn search_models(query: &str) -> Result<Vec<po_wire::ModelFoundInfo>, 
             let name = file.rsplit('/').next().unwrap_or(&file).to_owned();
             out.push(po_wire::ModelFoundInfo {
                 fit: crate::model_catalog::size_fit(bytes >> 20, &cards).to_owned(),
-                installed: on_pc.iter().any(|p| p.eq_ignore_ascii_case(&name)),
+                installed: on_pc.iter().any(|p| same_file(p, &repo, &name)),
                 repo: repo.clone(),
                 file,
                 bytes,
@@ -738,6 +751,61 @@ fn start_comfy_as(release: Option<String>, take_over: bool) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// The key of an engine in Po's checked releases, and the folder of Po's installs of it.
+fn engine_keys(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "llama.cpp" => Some(("llama-cpp", install::LLAMA)),
+        "strata" => Some(("strata", install::STRATA)),
+        "comfyui" => Some(("comfyui", install::COMFY)),
+        _ => None,
+    }
+}
+
+/// `v1.1.0` and `1.1.0` are one release.
+fn same_release(a: &str, b: &str) -> bool {
+    a.trim_start_matches('v').eq_ignore_ascii_case(b.trim_start_matches('v'))
+}
+
+/// Every release of an engine its makers published, newest first, each with what Po knows of it:
+/// the one it checked, the ones it installed, the one in use among them. llama.cpp publishes a
+/// build a day: its last two hundred.
+pub async fn releases(kind: &str) -> Result<Vec<po_wire::EngineRelease>, String> {
+    let (key, folder) = engine_keys(kind).ok_or_else(|| t!("installs.not_this").to_owned())?;
+    let certified = crate::engines_survey::certified_release(key).ok_or("no checked release in this Po")?;
+    let pages = if kind == "llama.cpp" { 2 } else { 1 };
+    let published = install::published_releases(&certified.repo, pages).await?;
+    let installs = install::installs(folder);
+    Ok(published
+        .into_iter()
+        .map(|r| {
+            let mine = installs.iter().filter(|i| same_release(&i.receipt.release, &r.tag) || same_release(&i.receipt.build, &r.tag));
+            po_wire::EngineRelease {
+                checked: same_release(&r.tag, &certified.release),
+                installed: mine.clone().next().is_some(),
+                active: mine.into_iter().any(|i| i.active),
+                tag: r.tag,
+                date: r.date,
+                prerelease: r.prerelease,
+            }
+        })
+        .collect())
+}
+
+/// Installs this release exactly, in Po's folder (the user's own install never touched), and makes
+/// it the one Po uses; followed as every install of the engine is.
+pub fn start_release(kind: &str, release: String) -> Result<(), String> {
+    let release = release.trim().to_owned();
+    if release.is_empty() || release.contains(['/', '\\', ' ']) {
+        return Err(t!("installs.not_this").to_owned());
+    }
+    match kind {
+        "llama.cpp" => start(Which::Build(release)),
+        "strata" => start_strata_install(Some(release)),
+        "comfyui" => start_comfy_release(Some(release)),
+        _ => Err(t!("installs.not_this").to_owned()),
+    }
 }
 
 /// The Strata Po installed is the one used (chosen by the user, and still there).
@@ -1044,7 +1112,34 @@ mod auto_update_tests {
 }
 
 #[cfg(test)]
+mod releases_online {
+    /// On GitHub (network): every engine's releases, the one Po checked among them.
+    #[tokio::test]
+    #[ignore]
+    async fn each_engine_lists_its_releases() {
+        for kind in ["llama.cpp", "strata", "comfyui"] {
+            let list = super::releases(kind).await.unwrap();
+            eprintln!("{kind}: {} releases, first {:?}, checked {:?}", list.len(), list.first(), list.iter().find(|r| r.checked).map(|r| &r.tag));
+            assert!(!list.is_empty() && list.iter().all(|r| !r.tag.is_empty()));
+        }
+        assert!(super::start_release("llama.cpp", "../x".into()).is_err());
+    }
+}
+
+#[cfg(test)]
 mod hf_search {
+    use std::path::Path;
+
+    /// A file found online is the one on the PC only from the same publisher, or one unsaid.
+    #[test]
+    fn the_same_file_is_the_same_name_from_the_same_publisher() {
+        let name = "Qwen3-8B-Q4_K_M.gguf";
+        assert!(super::same_file(Path::new("D:/models/Qwen3-8B-Q4_K_M.gguf"), "unsloth/Qwen3-8B-GGUF", name));
+        assert!(super::same_file(Path::new("D:/models/unsloth/Qwen3-8B-Q4_K_M.gguf"), "unsloth/Qwen3-8B-GGUF", name));
+        assert!(!super::same_file(Path::new("D:/models/bartowski/Qwen3-8B-Q4_K_M.gguf"), "unsloth/Qwen3-8B-GGUF", name));
+        assert!(!super::same_file(Path::new("D:/models/Qwen3-8B-Q8_0.gguf"), "unsloth/Qwen3-8B-GGUF", name));
+    }
+
     /// On Hugging Face (network): GGUF models of a query, each with its size and fit.
     #[tokio::test]
     #[ignore]

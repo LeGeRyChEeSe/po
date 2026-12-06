@@ -31,6 +31,10 @@ fn endpoints(extra: &[String]) -> Vec<Endpoint> {
     if let Some(bg) = po_local::BackgroundServerInfo::load() {
         list.push(Endpoint { engine: bg.engine, base: bg.endpoint, port: bg.port });
     }
+    // The models kept beside it (`po load --beside`), on any port.
+    for other in po_local::BackgroundServerInfo::others() {
+        list.push(Endpoint { engine: other.engine, base: other.endpoint, port: other.port });
+    }
     // The local servers the configuration names (`po.toml`), on any port.
     let (config, _) = crate::config::Config::load();
     for provider in config.provider {
@@ -183,7 +187,11 @@ pub async fn unload(port: u16, id: &str) -> Result<String, String> {
         }
         // llama.cpp, vLLM, LM Studio: they hold their model while they run, so the server is
         // stopped, whoever started it.
-        _ => crate::background::stop_server_on(port),
+        _ => {
+            crate::background::stop_server_on(port);
+            // Its record goes with it (one kept beside another included).
+            po_local::BackgroundServerInfo::forget_port(port);
+        }
     }
     Ok(po_i18n::t!("running.unloaded", id = model.id, engine = model.engine).to_owned())
 }

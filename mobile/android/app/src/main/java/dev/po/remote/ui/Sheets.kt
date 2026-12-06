@@ -598,21 +598,7 @@ private fun PcModelsTab(state: AppState, pc: String?, pcId: String?, loaded: Lis
     // The open session's model (on this PC) unloads through the session, which saves first.
     val sessionModel = state.open?.takeIf { it.first == pc }?.let { state.status?.pinned ?: state.status?.model?.ifBlank { null } }
     LoadedModels(state, pcId, loaded, sessionModel = sessionModel)
-    val list = state.modelChoices
-    Overline(stringResource(R.string.pc_models_here), modifier = Modifier.padding(top = 4.dp))
-    if (list == null) {
-        Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
-    } else if (pc != null) {
-        list.forEach { m ->
-            ModelChoiceCard(
-                m,
-                onOptimize = { state.go(Screen.Optimize(pc, m.id, m.label)) },
-                kept = { done -> state.optimizeSaved(pc, m.id, done) },
-                onSettings = { tuning = m },
-            ) { state.loadModel(pc, m.id) }
-        }
-        ModelOffers(state, pc)
-    }
+    if (pc != null) ModelBrowser(state, pc) { tuning = it }
     val t = tuning
     if (t != null && pc != null) ModelSettingsSheet(state, pc, t.id, t.label, t.engine) { tuning = null }
 }

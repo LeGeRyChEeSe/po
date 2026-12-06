@@ -186,6 +186,23 @@ pub struct EngineRec {
     pub versions: Vec<EngineVersionRec>,
 }
 
+/// A release of an engine (see [`po_wire::EngineRelease`]).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EngineReleaseRec {
+    pub tag: String,
+    pub date: String,
+    pub prerelease: bool,
+    pub checked: bool,
+    pub installed: bool,
+    pub active: bool,
+}
+
+impl From<po_wire::EngineRelease> for EngineReleaseRec {
+    fn from(r: po_wire::EngineRelease) -> Self {
+        Self { tag: r.tag, date: r.date, prerelease: r.prerelease, checked: r.checked, installed: r.installed, active: r.active }
+    }
+}
+
 /// One install of an engine on the PC.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct EngineVersionRec {
@@ -1204,6 +1221,9 @@ pub struct ModelChoiceRec {
     pub file: Option<String>,
     pub loaded: bool,
     pub default: bool,
+    pub favorite: bool,
+    /// Whether it can start beside the models loaded now (the cards' memory free now).
+    pub fits_beside: bool,
 }
 
 impl From<po_wire::ModelChoice> for ModelChoiceRec {
@@ -1229,6 +1249,8 @@ impl From<po_wire::ModelChoice> for ModelChoiceRec {
             file: m.file,
             loaded: m.loaded,
             default: m.default,
+            favorite: m.favorite,
+            fits_beside: m.fits_beside,
         }
     }
 }

@@ -530,7 +530,12 @@ impl PoCore {
     /// Loads a model on the PC from the cockpit (the default one without `id`); its progress comes
     /// with [`Self::usage`].
     pub fn load_model(&self, pc: String, id: Option<String>) -> Result<String, CoreError> {
-        self.done(&pc, Request::LoadModel { id }, 20)
+        self.done(&pc, Request::LoadModel { id, mode: None }, 20)
+    }
+
+    /// The same with models already loaded: `beside` keeps them, `replace` stops them first.
+    pub fn load_model_as(&self, pc: String, id: String, mode: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::LoadModel { id: Some(id), mode: Some(mode) }, 20)
     }
 
     /// Every engine of the PC, installed or serving, with its models.
@@ -544,12 +549,26 @@ impl PoCore {
 
     /// Po installs an engine itself (the version it checked, or the latest stable one).
     pub fn engine_install(&self, pc: String, kind: String, latest: bool) -> Result<String, CoreError> {
-        self.done(&pc, Request::EngineInstall { kind, latest, newest: false }, 60)
+        self.done(&pc, Request::EngineInstall { kind, latest, newest: false, release: None }, 60)
+    }
+
+    /// Po installs this release of the engine exactly (one of [`Self::engine_releases`]).
+    pub fn engine_install_release(&self, pc: String, kind: String, release: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::EngineInstall { kind, latest: false, newest: false, release: Some(release) }, 60)
+    }
+
+    /// Every release of the engine its makers published, newest first, with what Po knows of each.
+    pub fn engine_releases(&self, pc: String, kind: String) -> Result<Vec<EngineReleaseRec>, CoreError> {
+        match self.call(&pc, Request::EngineReleases { kind }, 40)? {
+            Reply::EngineReleases { releases } => Ok(releases.into_iter().map(EngineReleaseRec::from).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
     }
 
     /// Po installs llama.cpp's newest build (a nightly: the latest changes, checked by no one yet).
     pub fn engine_install_newest(&self, pc: String, kind: String) -> Result<String, CoreError> {
-        self.done(&pc, Request::EngineInstall { kind, latest: false, newest: true }, 60)
+        self.done(&pc, Request::EngineInstall { kind, latest: false, newest: true, release: None }, 60)
     }
 
     /// Where the install of an engine stands (`None`: none ran since the PC started).

@@ -29,6 +29,8 @@ pub async fn choices() -> Vec<ModelChoice> {
     };
     let loaded = crate::running::loaded().await;
     let default = po_local::prefs::LocalPrefs::load().default_model;
+    // The cards' memory free now: what a model started beside the loaded ones has.
+    let free: Vec<u64> = if loaded.is_empty() { Vec::new() } else { po_local::hardware::Hardware::detect().gpus.iter().map(|g| g.vram_free_mib).collect() };
     let mut out: Vec<ModelChoice> = found
         .into_iter()
         .map(|choice| ModelChoice {
@@ -42,9 +44,12 @@ pub async fn choices() -> Vec<ModelChoice> {
     let prefs = po_local::prefs::LocalPrefs::load();
     for m in out.iter_mut() {
         // The name the user gave it.
-        if let Some(name) = prefs.model(&m.id).name.filter(|n| !n.trim().is_empty()) {
+        let profile = prefs.model(&m.id);
+        if let Some(name) = profile.name.filter(|n| !n.trim().is_empty()) {
             m.label = name;
         }
+        m.favorite = profile.favorite == Some(true);
+        m.fits_beside = !m.loaded && fits_beside(m.size_mib, &m.engine, &free, &loaded);
         m.optimized_writing = crate::optimize::kept_speed(&kept, &m.id, &machine).map(|v| v.round() as u32);
         if let Some(seen) = po_agent::experience::of(&m.id) {
             let median = |v: &[f64]| po_agent::experience::Measured::median(v);
@@ -87,6 +92,20 @@ pub(crate) fn size_fit(size_mib: u64, cards: &[u64]) -> &'static str {
     } else {
         "vram"
     }
+}
+
+/// Whether a model of `size_mib` can start beside the models `loaded`, all on the cards (its
+/// weights and a fifth more for its context, in the memory `free` now on one card or on several):
+/// never part in the PC's memory beside another, and never a second model on a Strata (one
+/// server serves one model).
+pub(crate) fn fits_beside(size_mib: u64, engine: &str, free: &[u64], loaded: &[po_wire::LoadedModel]) -> bool {
+    if loaded.is_empty() || size_mib == 0 {
+        return false;
+    }
+    if engine.eq_ignore_ascii_case("strata") && loaded.iter().any(|m| m.engine.eq_ignore_ascii_case("strata")) {
+        return false;
+    }
+    matches!(size_fit(size_mib, free), "vram" | "vram_split")
 }
 
 async fn found() -> Vec<ModelChoice> {
@@ -151,7 +170,7 @@ fn strata_context(config: &Path) -> u32 {
 }
 
 /// Who published a file, from the folders it sits in (`…/ISTA-DASLab/…`, `…/unsloth_…`).
-fn origin_of_path(path: &Path) -> Option<String> {
+pub(crate) fn origin_of_path(path: &Path) -> Option<String> {
     // "GSQ-RCO" in a file's name is ISTA-DASLab's own quantization (Strata's recommended packs).
     const KNOWN: &[(&str, &str)] = &[("ista", "ISTA-DASLab"), ("daslab", "ISTA-DASLab"), ("gsq-rco", "ISTA-DASLab"), ("unsloth", "Unsloth"), ("bartowski", "bartowski"), ("gyro", "agentionai"), ("lmstudio", "LM Studio")];
     let text = path.display().to_string().to_lowercase();
@@ -192,8 +211,9 @@ fn remember_time(model: &str, ms: u64) {
 }
 
 /// Loads `model` (the user's default one if `None`) in the background, as `po load` does, from the
-/// installed Po. What is loading, to say.
-pub fn start(model: Option<&str>, spawn: impl Fn(&[&str]) -> Result<u32, String>) -> Result<String, String> {
+/// installed Po; `mode` `beside` keeps the models loaded, `replace` stops them first. What is
+/// loading, to say.
+pub fn start(model: Option<&str>, mode: Option<&str>, spawn: impl Fn(&[&str]) -> Result<u32, String>) -> Result<String, String> {
     let model = match model.map(str::trim).filter(|m| !m.is_empty()) {
         Some(m) => m.to_owned(),
         None => po_local::prefs::LocalPrefs::load().default_model.ok_or_else(|| po_i18n::t!("service.no_default_model").to_owned())?,
@@ -205,7 +225,16 @@ pub fn start(model: Option<&str>, spawn: impl Fn(&[&str]) -> Result<u32, String>
     {
         return Err(po_i18n::t!("service.already_loading", model = running.model.clone()));
     }
-    let pid = spawn(&["load", &model])?;
+    let flag = match mode {
+        Some("beside") => Some("--beside"),
+        Some("replace") => Some("--replace"),
+        Some(other) => return Err(format!("load mode {other}?")),
+        None => None,
+    };
+    let mut args = vec!["load"];
+    args.extend(flag);
+    args.push(&model);
+    let pid = spawn(&args)?;
     let now = SystemTime::now();
     *job = Some(Job {
         expected_ms: times().get(&model).copied(),
@@ -305,7 +334,7 @@ mod on_this_pc {
     async fn the_models_of_this_pc() {
         let t = std::time::Instant::now();
         for m in super::choices().await {
-            println!("{} | {:?} | {:?} | {:?} | {:?} | {} | ctx {} | {} MiB | fits {:?} | loaded {} default {} | id {}", m.label, m.variant, m.quant, m.origin, m.params, m.engine, m.context, m.size_mib, m.fits, m.loaded, m.default, m.id);
+            println!("{} | {:?} | {:?} | {:?} | {:?} | {} | ctx {} | {} MiB | fits {:?} | loaded {} default {} beside {} fav {} | id {}", m.label, m.variant, m.quant, m.origin, m.params, m.engine, m.context, m.size_mib, m.fits, m.loaded, m.default, m.fits_beside, m.favorite, m.id);
         }
         println!("{} ms", t.elapsed().as_millis());
     }
@@ -313,6 +342,21 @@ mod on_this_pc {
 
 #[cfg(test)]
 mod fit_tests {
+    /// A model starts beside others only on the cards' memory free now, never twice on a Strata.
+    #[test]
+    fn a_model_starts_beside_others_only_on_the_cards_free_now() {
+        let llama = po_wire::LoadedModel { engine: "llama.cpp".into(), ..Default::default() };
+        let strata = po_wire::LoadedModel { engine: "Strata".into(), ..Default::default() };
+        // Nothing loaded: nothing to start beside.
+        assert!(!super::fits_beside(4000, "llama.cpp", &[12000], &[]));
+        assert!(super::fits_beside(4000, "llama.cpp", &[12000, 1000], std::slice::from_ref(&llama)));
+        assert!(super::fits_beside(9000, "llama.cpp", &[6000, 6000], std::slice::from_ref(&llama)));
+        assert!(!super::fits_beside(9000, "llama.cpp", &[3000, 3000], std::slice::from_ref(&llama)));
+        // One Strata serves one model.
+        assert!(!super::fits_beside(4000, "strata", &[24000], std::slice::from_ref(&strata)));
+        assert!(super::fits_beside(4000, "strata", &[24000], std::slice::from_ref(&llama)));
+    }
+
     /// A model's place by its size: one card, two, or the PC's memory too.
     #[test]
     fn a_model_is_placed_by_its_size() {

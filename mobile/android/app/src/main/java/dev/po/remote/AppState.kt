@@ -208,14 +208,15 @@ class AppState(private val app: PoApp) : Listener {
     var defaultModelLabel by mutableStateOf<String?>(null)
         private set
 
-    fun loadModelChoices(pc: String) {
+    fun loadModelChoices(pc: String, done: () -> Unit = {}) {
         app.io.execute {
             val result = runCatching { app.core.models(pc) }
             ui {
                 result.onSuccess { list ->
                     modelChoices = list
                     defaultModelLabel = list.firstOrNull { it.default }?.label
-                }.onFailure { modelChoices = emptyList() }
+                }.onFailure { if (modelChoices == null) modelChoices = emptyList() }
+                done()
             }
         }
     }
@@ -227,6 +228,28 @@ class AppState(private val app: PoApp) : Listener {
             refreshCockpit(pc)
         }
     }
+
+    /**
+     * Starts a model on the PC once the user confirmed: `mode` "beside" keeps the models loaded,
+     * "replace" stops them first, null lets Po stop the one it kept before.
+     */
+    fun loadModelAs(pc: String, id: String, mode: String?) {
+        work(null, { if (mode == null) app.core.loadModel(pc, id) else app.core.loadModelAs(pc, id, mode) }) {
+            toast = it
+            refreshCockpit(pc)
+            refreshUsage(pc)
+        }
+    }
+
+    /** A model made a favourite (or no longer), kept on the PC: shown at once, put back if the PC refused. */
+    fun setFavorite(pc: String, id: String, on: Boolean) {
+        modelChoices = modelChoices?.map { if (it.id == id) it.copy(favorite = on) else it }
+        work(null, { app.core.modelSettingSet(pc, id, "favorite", if (on) "1" else "") }, failed = { toast = it.message; loadModelChoices(pc) })
+    }
+
+    /** How the models page sorts its models (one of [ModelSort]), and in which direction. */
+    var modelSort by mutableStateOf("name")
+    var modelSortDesc by mutableStateOf(false)
 
     /** The PC's engines, installed or serving (the PC sheet). */
     var engines by mutableStateOf<List<uniffi.po_mobile.EngineRec>?>(null)
@@ -242,6 +265,16 @@ class AppState(private val app: PoApp) : Listener {
     /** Po installs an engine itself (the checked version, or the latest stable with `latest`); followed by [engineTask]. */
     fun engineInstall(pc: String, kind: String, latest: Boolean, started: () -> Unit) {
         work(null, { app.core.engineInstall(pc, kind, latest) }) { started() }
+    }
+
+    /** Every release of the engine its makers published (null: GitHub or the PC did not answer). */
+    fun engineReleases(pc: String, kind: String, done: (List<uniffi.po_mobile.EngineReleaseRec>?) -> Unit) {
+        work(null, { app.core.engineReleases(pc, kind) }, failed = { toast = it.message; done(null) }, done = done)
+    }
+
+    /** Po installs this release exactly, in its own folder, and uses it; followed by [engineTask]. */
+    fun engineInstallRelease(pc: String, kind: String, release: String, started: () -> Unit) {
+        work(null, { app.core.engineInstallRelease(pc, kind, release) }) { started() }
     }
 
     /** Po installs llama.cpp's newest build (a nightly); followed by [engineTask]. */

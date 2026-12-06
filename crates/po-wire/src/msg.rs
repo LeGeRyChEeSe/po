@@ -600,6 +600,23 @@ pub struct EngineInstallInfo {
     pub active: bool,
 }
 
+/// A release of an engine, as its makers published it and as Po knows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineRelease {
+    pub tag: String,
+    /// Its day of publication, `2026-12-01`.
+    pub date: String,
+    /// A pre-release or a nightly build: not called stable by its makers.
+    pub prerelease: bool,
+    /// The release Po checked (the one it recommends).
+    pub checked: bool,
+    /// Po installed it already (its folder kept).
+    pub installed: bool,
+    /// The version used now.
+    pub active: bool,
+}
+
 /// An install running on the PC.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -743,7 +760,12 @@ pub enum Request {
         /// llama.cpp's newest build (a nightly), rather than a release.
         #[serde(default)]
         newest: bool,
+        /// This release exactly (one of [`Reply::EngineReleases`]).
+        #[serde(default)]
+        release: Option<String>,
     },
+    /// The releases of an engine its makers published ([`Reply::EngineReleases`]).
+    EngineReleases { kind: String },
     /// Where the install of an engine stands ([`Reply::EngineTask`]).
     EngineTask { kind: String },
     /// Po's own install of an engine follows Po's recommended version (`on`) or stays as it is.
@@ -871,6 +893,10 @@ pub enum Request {
     LoadModel {
         #[serde(default)]
         id: Option<String>,
+        /// With models already loaded: `beside` keeps them, `replace` stops them first (none: the
+        /// model `po load` kept before is stopped, the others are left).
+        #[serde(default)]
+        mode: Option<String>,
     },
     /// The folders in `path`, or where to start (the user's folders, the drives).
     Browse {
@@ -1105,6 +1131,11 @@ pub struct ModelChoice {
     pub loaded: bool,
     /// The user's default model (the one the cockpit starts).
     pub default: bool,
+    /// One of the user's favourites.
+    pub favorite: bool,
+    /// Whether it can start beside the models loaded now, in the cards' memory free now (none
+    /// loaded: false, nothing to start beside).
+    pub fits_beside: bool,
 }
 
 /// A model being loaded from the cockpit.
@@ -1166,6 +1197,7 @@ pub enum Reply {
     Places { places: Vec<PlaceInfo> },
     RemoteProbe { probe: RemoteProbeInfo },
     EngineTask { task: Option<EngineTaskInfo> },
+    EngineReleases { releases: Vec<EngineRelease> },
     ModelOffers { offers: Vec<ModelOfferInfo> },
     ModelFound { found: Vec<ModelFoundInfo> },
     SupportDraft { title: String, body: String, repo: String },

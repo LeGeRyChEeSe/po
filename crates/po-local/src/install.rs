@@ -232,6 +232,45 @@ struct GhRelease {
     tag_name: String,
     #[serde(default)]
     assets: Vec<GhAsset>,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+/// One release a repository published: its tag, its day (`2026-12-01`), whether its makers call
+/// it a pre-release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedRelease {
+    pub tag: String,
+    pub date: String,
+    pub prerelease: bool,
+}
+
+/// The releases `repo` published, newest first (`pages` of a hundred at most).
+pub async fn published_releases(repo: &str, pages: u32) -> Result<Vec<PublishedRelease>, String> {
+    let mut out = Vec::new();
+    for page in 1..=pages.max(1) {
+        let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}");
+        let response = client().get(&url).send().await.map_err(|e| format!("GitHub: {e}"))?;
+        if !response.status().is_success() {
+            if out.is_empty() {
+                return Err(format!("GitHub: {}", response.status()));
+            }
+            break;
+        }
+        let list: Vec<GhRelease> = response.json().await.map_err(|e| format!("GitHub: {e}"))?;
+        let last = list.len() < 100;
+        out.extend(list.into_iter().map(|r| PublishedRelease {
+            date: r.published_at.as_deref().map(|d| d.chars().take(10).collect()).unwrap_or_default(),
+            prerelease: r.prerelease,
+            tag: r.tag_name,
+        }));
+        if last {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Deserialize)]

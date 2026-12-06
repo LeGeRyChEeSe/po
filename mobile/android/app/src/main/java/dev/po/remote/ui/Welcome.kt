@@ -98,7 +98,7 @@ internal fun WelcomeScreen(state: AppState) {
                                 Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
                             } else {
                                 list.forEach { m ->
-                                    ModelChoiceCard(m, onOptimize = { state.go(Screen.Optimize(pc, m.id, m.label)) }, kept = { done -> state.optimizeSaved(pc, m.id, done) }) {
+                                    ModelChoiceCard(m, onOptimize = { state.go(Screen.Optimize(pc, m.id, m.label)) }, kept = { done -> state.optimizeSaved(pc, m.id, done) }, onFavorite = { on -> state.setFavorite(pc, m.id, on) }) {
                                         chosen = m.id
                                         state.loadModel(pc, m.id)
                                         step = 2

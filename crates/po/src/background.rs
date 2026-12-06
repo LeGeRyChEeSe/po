@@ -148,6 +148,49 @@ pub fn stop_llama_on(port: u16) {
     }
 }
 
+/// Stops the server a record names (a record whose server no longer answers is only forgotten:
+/// after a reboot its pid may belong to any other program). True when the record must be kept:
+/// the stop failed or was not to be done (an optimization measures with it, it writes).
+async fn stop_record(info: &BackgroundServerInfo, probe_known_ports: bool) -> bool {
+    let alive = info.is_alive().await;
+    // The Strata Po installed is stopped by itself (its server and engine together), else by
+    // its port, Po's alone. The record goes only once the port is free: a stop that failed
+    // leaves it, for a retry to find the server.
+    let mut keep_record = false;
+    if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT {
+        // An optimization measures with it: never cut. At a session's exit (no probe asked),
+        // not while it writes. A record another start replaced is only forgotten.
+        let replaced = crate::po_strata::read().is_some_and(|s| s.model != info.model && s.state != crate::po_strata::OPTIMIZING);
+        if crate::po_strata::busy() == Some(crate::po_strata::Busy::Optimizing) {
+            keep_record = true;
+            eprintln!("{}", po_i18n::t!("engines.strata.po_optimizing"));
+        } else if replaced {
+            // forgotten below, nothing stopped
+        } else if !probe_known_ports && crate::engines_ui::server_writing(info.port).await {
+            keep_record = true;
+        } else if !crate::engines_ui::stop_po_strata_port().await {
+            keep_record = true;
+            eprintln!("{}", po_i18n::t!("engines.strata.po_not_stopped", port = info.port));
+        }
+    } else if alive && info.engine == "strata" {
+        // Asked to unload first, then stopped: only the tree Po started, never every
+        // strata.exe of the machine (the user may run their own).
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok();
+        if let Some(c) = client {
+            let _ = c.post(format!("http://127.0.0.1:{}/v1/unload", info.port)).json(&serde_json::json!({})).send().await;
+        }
+        if let Some(pid) = info.pid {
+            kill_process_tree(pid);
+        }
+    } else if alive && info.engine == "llama.cpp" {
+        if let Some(pid) = info.pid {
+            kill_process_tree(pid);
+        }
+        stop_llama_on(info.port);
+    }
+    keep_record
+}
+
 /// Unloads the model left in the background, without printing; with `probe_known_ports`, also
 /// what answers on Strata's and Po's llama.cpp ports (only `po unload`, asked by the user: a
 /// session that ends must not unload a model another session or the user started).
@@ -159,47 +202,21 @@ pub async fn unload_internal(probe_known_ports: bool) -> bool {
     // belong to any other program.
     if let Some(info) = BackgroundServerInfo::load() {
         any = true;
-        let alive = info.is_alive().await;
-        // The Strata Po installed is stopped by itself (its server and engine together), else by
-        // its port, Po's alone. The record goes only once the port is free: a stop that failed
-        // leaves it, for a retry to find the server.
-        let mut keep_record = false;
-        if alive && info.engine == "strata" && info.port == po_local::install::PO_STRATA_PORT {
-            // An optimization measures with it: never cut. At a session's exit (no probe asked),
-            // not while it writes. A record another start replaced is only forgotten.
-            let replaced = crate::po_strata::read().is_some_and(|s| s.model != info.model && s.state != crate::po_strata::OPTIMIZING);
-            if crate::po_strata::busy() == Some(crate::po_strata::Busy::Optimizing) {
-                keep_record = true;
-                eprintln!("{}", po_i18n::t!("engines.strata.po_optimizing"));
-            } else if replaced {
-                // forgotten below, nothing stopped
-            } else if !probe_known_ports && crate::engines_ui::server_writing(info.port).await {
-                keep_record = true;
-            } else if !crate::engines_ui::stop_po_strata_port().await {
-                keep_record = true;
-                eprintln!("{}", po_i18n::t!("engines.strata.po_not_stopped", port = info.port));
-            }
-        } else if alive && info.engine == "strata" {
-            // Asked to unload first, then stopped: only the tree Po started, never every
-            // strata.exe of the machine (the user may run their own).
-            let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok();
-            if let Some(c) = client {
-                let _ = c.post(format!("http://127.0.0.1:{}/v1/unload", info.port)).json(&serde_json::json!({})).send().await;
-            }
-            if let Some(pid) = info.pid {
-                kill_process_tree(pid);
-            }
-        } else if alive && info.engine == "llama.cpp" {
-            if let Some(pid) = info.pid {
-                kill_process_tree(pid);
-            }
-            stop_llama_on(info.port);
-        }
         // Put back when the stop failed (a fallback may have forgotten it): a retry finds the server.
-        if keep_record {
+        if stop_record(&info, probe_known_ports).await {
             let _ = info.save();
         } else {
             BackgroundServerInfo::forget();
+        }
+    }
+    // The models kept beside it are Po's too: `po unload` stops them all; a session's end
+    // leaves them, as it leaves the latest.
+    if probe_known_ports {
+        for other in BackgroundServerInfo::others() {
+            any = true;
+            if !stop_record(&other, true).await {
+                BackgroundServerInfo::forget_port(other.port);
+            }
         }
     }
 
@@ -359,7 +376,12 @@ async fn load_outside_job(target: &str) -> Option<Result<(), String>> {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
-    let line = format!("\"{}\" load \"{}\"", exe.display(), target.replace('"', ""));
+    let flag = match load_mode() {
+        Some(LoadMode::Beside) => " --beside",
+        Some(LoadMode::Replace) => " --replace",
+        None => "",
+    };
+    let line = format!("\"{}\" load{flag} \"{}\"", exe.display(), target.replace('"', ""));
     let script = format!(
         "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{}'}}; if ($r.ReturnValue -eq 0) {{ $r.ProcessId }} else {{ exit 1 }}",
         line.replace('\'', "''")
@@ -383,6 +405,42 @@ async fn load_outside_job(target: &str) -> Option<Result<(), String>> {
         }
         _ => Err(po_i18n::t!("chat.background.handed_out_failed").to_owned()),
     })
+}
+
+/// How `po load` treats the models already loaded (`--beside`, `--replace`; none: the one it
+/// kept before is stopped).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadMode {
+    Beside,
+    Replace,
+}
+
+static LOAD_MODE: std::sync::Mutex<Option<LoadMode>> = std::sync::Mutex::new(None);
+
+/// Set from the command line, before [`load`].
+pub fn set_load_mode(mode: LoadMode) {
+    *LOAD_MODE.lock().unwrap_or_else(|e| e.into_inner()) = Some(mode);
+}
+
+fn load_mode() -> Option<LoadMode> {
+    *LOAD_MODE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Every model loaded now is stopped before another starts (asked: `--replace`), a model writing
+/// included (the phone asked the user first). Waits until they are gone, a minute at most.
+async fn stop_every_loaded() {
+    for model in crate::running::loaded().await.into_iter().filter(|m| m.unloadable) {
+        println!("{}", po_i18n::t!("chat.background.stopping_prev"));
+        if let Err(e) = crate::running::unload(model.port, &model.id).await {
+            eprintln!("{e}");
+        }
+    }
+    // Their records go with them (a Strata emptied, a server stopped).
+    let _ = unload_internal(true).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !crate::running::loaded().await.is_empty() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// Loads a model in the background outside of a session.
@@ -465,10 +523,24 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
             return Ok(());
         }
 
-    // Stop any previous model:
-    if BackgroundServerInfo::load().is_some() {
-        println!("{}", po_i18n::t!("chat.background.stopping_prev"));
-        let _ = unload_internal(false).await;
+    match load_mode() {
+        // Kept running: its record moves beside the new one's, still listed and stopped by `po unload`.
+        Some(LoadMode::Beside) => {
+            if let Some(prev) = BackgroundServerInfo::load() {
+                if prev.is_alive().await {
+                    prev.keep_beside();
+                }
+                BackgroundServerInfo::forget();
+            }
+        }
+        Some(LoadMode::Replace) => stop_every_loaded().await,
+        // Stop any previous model:
+        None => {
+            if BackgroundServerInfo::load().is_some() {
+                println!("{}", po_i18n::t!("chat.background.stopping_prev"));
+                let _ = unload_internal(false).await;
+            }
+        }
     }
 
     println!("{}", po_i18n::t!("chat.background.loading", model = model_name));

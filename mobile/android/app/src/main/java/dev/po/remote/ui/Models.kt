@@ -112,21 +112,38 @@ internal fun ModelFacts(engine: String, quant: String?, origin: String?, params:
     }
 }
 
-/** A model the PC can start, as the choice shows it: its whole name, then its facts. */
+/** A model the PC can start, as the choice shows it: its whole name, then its facts.
+ * A touch on the card opens its details; it starts only by its own button ([onLaunch], named
+ * [launchLabel]), never by a touch anywhere on it. [onFavorite] puts its star. */
 @Composable
-internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null, kept: ((((uniffi.po_mobile.OptimizeRec?) -> Unit)) -> Unit)? = null, onSettings: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun ModelChoiceCard(
+    m: ModelChoiceRec,
+    onOptimize: (() -> Unit)? = null,
+    kept: ((((uniffi.po_mobile.OptimizeRec?) -> Unit)) -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
+    onFavorite: ((Boolean) -> Unit)? = null,
+    launchLabel: String? = null,
+    onLaunch: (() -> Unit)? = null,
+) {
     var details by remember { mutableStateOf(false) }
     if (details) ModelDetails(m, onOptimize?.let { go -> { details = false; go() } }, kept) { details = false }
     val edge = when {
         m.loaded -> LocalPo.current.ok
+        m.favorite -> LocalPo.current.warn
         m.default -> MaterialTheme.colorScheme.primary
         else -> engineColor(m.engine)
     }
-    CutCard(edge, onClick = onClick) {
+    CutCard(edge, onClick = { details = true }) {
         Row(verticalAlignment = Alignment.Top) {
             Text(m.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (m.loaded) Text(stringResource(R.string.md_loaded), fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
-            else if (m.default) Text(stringResource(R.string.md_default), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            if (m.default && !m.loaded) Text(stringResource(R.string.md_default), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            // A favourite: first on the page, one touch from the cockpit.
+            if (onFavorite != null) Icon(
+                if (m.favorite) PoIcons.Star else PoIcons.StarOutline,
+                stringResource(if (m.favorite) R.string.ml_fav_remove else R.string.ml_fav_add),
+                Modifier.padding(start = 8.dp).size(22.dp).clip(CircleShape).clickable { onFavorite(!m.favorite) },
+                tint = if (m.favorite) LocalPo.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             // Its own settings (context, cache, cards, reasoning...), kept on the PC for its loads.
             if (onSettings != null) Icon(
                 PoIcons.Tune, stringResource(R.string.model_settings),
@@ -141,27 +158,110 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null
             )
         }
         ModelFacts(m.engine, m.quant, m.origin, m.params, m.context, m.sizeMib, m.variant)
-        // Measured here first: once it answered on this PC, its real speed says more than the estimate.
-        val writing = m.measuredWriting
-        if (writing != null) {
-            Text(
-                listOfNotNull(
-                    stringResource(R.string.md_measured_writing, writing.toInt()),
-                    m.measuredReading?.let { stringResource(R.string.md_measured_reading, it.toInt()) },
-                ).joinToString(" · "),
-                fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold,
-            )
-        } else if (m.optimizedWriting != null) {
-            // Never used in a conversation yet, but its optimization measured it here.
-            Text(stringResource(R.string.md_optimized_writing, m.optimizedWriting!!.toInt()), fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
-        } else when (m.fit) {
-            "vram" -> Text(stringResource(R.string.md_fit_vram), fontSize = 12.sp, color = LocalPo.current.ok)
-            "vram_split" -> Text(stringResource(R.string.md_fit_split), fontSize = 12.sp, color = LocalPo.current.ok)
-            "vram_ram" -> Text(stringResource(R.string.md_fit_ram), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            "too_big" -> Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
-            else -> if (m.fits == false) Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { ModelSpeed(m) }
+            when {
+                m.loaded -> Text(stringResource(R.string.ml_in_memory), fontSize = 13.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
+                onLaunch != null -> LaunchButton(launchLabel ?: stringResource(R.string.ml_launch), onLaunch)
+            }
         }
     }
+}
+
+/** The one way a model starts: a button of its own. */
+@Composable
+internal fun LaunchButton(text: String, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primary).clickable(onClick = onClick).padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PoIcons.Play, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary)
+        Spacer(Modifier.width(4.dp))
+        Text(text, color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** How fast it runs here: measured first, then what its optimization measured, else where it would run. */
+@Composable
+private fun ModelSpeed(m: ModelChoiceRec) {
+    val writing = m.measuredWriting
+    if (writing != null) {
+        Text(
+            listOfNotNull(
+                stringResource(R.string.md_measured_writing, writing.toInt()),
+                m.measuredReading?.let { stringResource(R.string.md_measured_reading, it.toInt()) },
+            ).joinToString(" · "),
+            fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold,
+        )
+    } else if (m.optimizedWriting != null) {
+        Text(stringResource(R.string.md_optimized_writing, m.optimizedWriting!!.toInt()), fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
+    } else when (m.fit) {
+        "vram" -> Text(stringResource(R.string.md_fit_vram), fontSize = 12.sp, color = LocalPo.current.ok)
+        "vram_split" -> Text(stringResource(R.string.md_fit_split), fontSize = 12.sp, color = LocalPo.current.ok)
+        "vram_ram" -> Text(stringResource(R.string.md_fit_ram), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        "too_big" -> Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+        else -> if (m.fits == false) Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+    }
+}
+
+/**
+ * The confirmation before a model starts. Nothing loaded: start it. Another model running: start
+ * it as well (offered only when both fit in the cards' free memory), or stop the other first -
+ * said when the other is answering. A model Po thinks too big is said too.
+ */
+@Composable
+internal fun LaunchAsk(state: AppState, pc: String, asked: ModelChoiceRec, onClose: () -> Unit) {
+    // What runs now and the cards' memory free now, asked again: a list read before another
+    // model started would offer the wrong choices.
+    var fresh by remember(asked.id) { mutableStateOf(false) }
+    LaunchedEffect(asked.id) {
+        state.refreshUsage(pc)
+        state.loadModelChoices(pc) { fresh = true }
+    }
+    if (!fresh) {
+        AlertDialog(
+            onDismissRequest = onClose,
+            title = { Text(stringResource(R.string.ml_title, asked.label)) },
+            text = { Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) } },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        )
+        return
+    }
+    val m = state.modelChoices?.firstOrNull { it.id == asked.id } ?: asked
+    val others = state.usage?.models.orEmpty().filter { it.id != m.id }
+    val stoppable = others.filter { it.unloadable }
+    val tooBig = m.fit == "too_big" || m.fits == false
+    val go = { mode: String? -> onClose(); state.loadModelAs(pc, m.id, mode) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.ml_title, m.label)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (others.isEmpty()) Text(stringResource(R.string.ml_text), fontSize = 14.sp)
+                else {
+                    Text(stringResource(R.string.ml_running, others.joinToString(", ") { it.label.ifBlank { it.id } }), fontSize = 14.sp)
+                    Text(stringResource(if (m.fitsBeside) (if (others.size > 1) R.string.ml_beside_hint_many else R.string.ml_beside_hint) else if (others.size > 1) R.string.ml_no_room_many else R.string.ml_no_room), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (stoppable.any { it.busy }) Text(stringResource(R.string.ml_running_busy), fontSize = 13.sp, color = LocalPo.current.warn)
+                }
+                if (tooBig) Text(stringResource(R.string.md_risky_text, m.label), fontSize = 13.sp, color = LocalPo.current.warn)
+                // The choices, one under the other: each says what it does.
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+                    when {
+                        others.isEmpty() -> LaunchButton(stringResource(if (tooBig) R.string.md_risky_go else R.string.ml_go)) { go(null) }
+                        else -> {
+                            if (m.fitsBeside) LaunchButton(stringResource(R.string.ml_beside)) { go("beside") }
+                            if (stoppable.isNotEmpty()) LaunchButton(stringResource(if (stoppable.size > 1) R.string.ml_replace_many else R.string.ml_replace)) { go("replace") }
+                            // Neither possible (a server Po cannot stop): started as Po always did.
+                            if (!m.fitsBeside && stoppable.isEmpty()) LaunchButton(stringResource(R.string.ml_go)) { go(null) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /**
@@ -170,8 +270,11 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (ModelChoiceRec) -> Unit, onClose: () -> Unit) {
+internal fun ModelsSheet(state: AppState, pc: String, title: String, launching: Boolean = false, onPick: (ModelChoiceRec) -> Unit, onClose: () -> Unit) {
     LaunchedEffect(pc) { state.loadModelChoices(pc) }
+    // Started on the PC (the cockpit): confirmed first, beside or instead of what runs.
+    var asking by remember { mutableStateOf<ModelChoiceRec?>(null) }
+    asking?.let { m -> LaunchAsk(state, pc, m) { asking = null; onClose() } }
     // A model Po thinks too big is loaded only once the user knows what may happen.
     var risky by remember { mutableStateOf<ModelChoiceRec?>(null) }
     risky?.let { m ->
@@ -186,14 +289,25 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, onPick: (Mo
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
-            val list = state.modelChoices
+            val list = state.modelChoices?.sortedByDescending { it.favorite }
             if (list == null) {
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
             } else {
                 LazyColumn(Modifier.heightIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(list, key = { it.id }) { m ->
                         val optimize = { onClose(); state.go(dev.po.remote.Screen.Optimize(pc, m.id, m.label)) }
-                        ModelChoiceCard(m, onOptimize = optimize, kept = { done -> state.optimizeSaved(pc, m.id, done) }) { if (!m.loaded && (m.fit == "too_big" || m.fits == false)) risky = m else onPick(m) } }
+                        ModelChoiceCard(
+                            m, onOptimize = optimize, kept = { done -> state.optimizeSaved(pc, m.id, done) },
+                            onFavorite = { on -> state.setFavorite(pc, m.id, on) },
+                            launchLabel = stringResource(if (launching) R.string.ml_launch else R.string.ml_use),
+                        ) {
+                            when {
+                                launching -> asking = m
+                                !m.loaded && (m.fit == "too_big" || m.fits == false) -> risky = m
+                                else -> onPick(m)
+                            }
+                        }
+                    }
                     item { ModelOffers(state, pc) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
@@ -271,6 +385,8 @@ internal fun LoadingRing(load: LoadProgressRec) {
 internal fun CockpitModelCard(state: AppState, pc: String) {
     var choosing by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
+    // A favourite started from the cockpit, confirmed first.
+    var quick by remember { mutableStateOf<ModelChoiceRec?>(null) }
     // The models are asked once: the start button then names the default one.
     LaunchedEffect(pc) { if (state.modelChoices == null) state.loadModelChoices(pc) }
     val usage = state.usage
@@ -290,7 +406,11 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
                 val label = state.defaultModelLabel
                 Box(
                     Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp))
-                        .background(MaterialTheme.colorScheme.primary).clickable { state.loadModel(pc, null) },
+                        .background(MaterialTheme.colorScheme.primary).clickable {
+                            // Confirmed as every start is (the default model known once listed).
+                            val default = state.modelChoices?.firstOrNull { it.default }
+                            if (default != null) quick = default else state.loadModel(pc, null)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -301,6 +421,9 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
             }
         }
         load?.error?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
+        // The favourites, one touch each (then confirmed): those not in memory already.
+        val favorites = state.modelChoices.orEmpty().filter { it.favorite && !it.loaded }
+        if (!loading && favorites.isNotEmpty()) FavoriteChips(favorites) { quick = it }
         if (!loading) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -322,7 +445,8 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
             }
         }
     }
-    if (choosing) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = { choosing = false; state.loadModel(pc, it.id) }) { choosing = false }
+    if (choosing) ModelsSheet(state, pc, stringResource(R.string.md_choose), launching = true, onPick = { choosing = false }) { choosing = false }
+    quick?.let { m -> LaunchAsk(state, pc, m) { quick = null } }
     if (stopping) AlertDialog(
         onDismissRequest = { stopping = false },
         title = { Text(stringResource(R.string.md_stop_busy_title)) },
@@ -332,6 +456,26 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
     )
 }
 
+/** The favourites as small buttons, each starting its model (after the confirmation). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FavoriteChips(favorites: List<ModelChoiceRec>, onLaunch: (ModelChoiceRec) -> Unit) {
+    Overline(stringResource(R.string.ml_quick), modifier = Modifier.padding(top = 4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        favorites.forEach { m ->
+            Row(
+                Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, LocalPo.current.warn.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                    .clickable { onLaunch(m) }.padding(start = 8.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(PoIcons.Play, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(4.dp))
+                Text(m.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                m.quant?.let { Text(" · $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Monospace) }
+            }
+        }
+    }
+}
 
 /**
  * The models Po recommends for this PC and is not holding yet: each with the quantization advised
@@ -339,7 +483,7 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
  * download followed as it goes.
  */
 @Composable
-internal fun ModelOffers(state: AppState, pc: String) {
+internal fun ModelOffers(state: AppState, pc: String, withSearch: Boolean = true) {
     var offers by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<uniffi.po_mobile.ModelOfferRec>?>(null) }
     var task by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uniffi.po_mobile.EngineTaskRec?>(null) }
     var following by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -383,8 +527,8 @@ internal fun ModelOffers(state: AppState, pc: String) {
             }
         }
         // Any GGUF model of Hugging Face, searched by the PC: each with its size and how it would run.
-        Text(stringResource(R.string.hf_title), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (withSearch) Text(stringResource(R.string.hf_title), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        if (withSearch) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.OutlinedTextField(
                 query, { query = it }, Modifier.weight(1f), singleLine = true,
                 placeholder = { Text(stringResource(R.string.hf_hint), fontSize = 13.sp) },

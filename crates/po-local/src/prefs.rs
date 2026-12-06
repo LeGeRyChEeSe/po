@@ -128,6 +128,9 @@ pub struct ModelProfile {
     /// The name the user gives it, shown in the lists instead of its file's or config's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// One of the user's favourites: shown first, one touch from the cockpit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite: Option<bool>,
 }
 
 /// The engine flags a model's kept optimization may hold (llama.cpp's, then Strata's).
@@ -169,8 +172,8 @@ impl ModelProfile {
     }
 
     pub fn is_empty(&self) -> bool {
-        // A name changes nothing of how it runs.
-        Self { name: None, ..self.clone() } == Self::default()
+        // A name or a favourite changes nothing of how it runs.
+        Self { name: None, favorite: None, ..self.clone() } == Self::default()
     }
 
     /// Sets one field from the words of a command (`context 32768`, `temperature 0.6`, `cache
@@ -184,6 +187,23 @@ impl ModelProfile {
             "name" | "nom" => {
                 self.name = (!clear).then(|| value.chars().take(80).collect());
                 return true;
+            }
+            "favorite" | "favourite" | "favori" => {
+                return match value.to_ascii_lowercase().as_str() {
+                    _ if clear => {
+                        self.favorite = None;
+                        true
+                    }
+                    "1" | "true" | "on" | "oui" | "yes" => {
+                        self.favorite = Some(true);
+                        true
+                    }
+                    "0" | "false" | "off" | "non" | "no" => {
+                        self.favorite = None;
+                        true
+                    }
+                    _ => false,
+                };
             }
             "contexte" | "context" | "ctx" | "c" => {
                 if clear {
@@ -474,7 +494,8 @@ impl LocalPrefs {
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         let mut copy = self.clone();
         copy.engines.retain(|_, e| !e.is_empty());
-        copy.models.retain(|_, m| !m.is_empty());
+        // A name or a favourite alone is kept: only a profile holding nothing goes.
+        copy.models.retain(|_, m| *m != ModelProfile::default());
         copy.mirror();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
