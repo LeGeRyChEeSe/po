@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -234,16 +237,49 @@ internal fun shortGpu(name: String): String {
  * page, with the cockpit's ground and dotted sky behind.
  */
 @Composable
-internal fun PageTop(title: String, onBack: () -> Unit, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+internal fun PageTop(title: String, onBack: () -> Unit, menu: Boolean = true, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
     androidx.compose.foundation.layout.Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
-        androidx.compose.material3.IconButton(onClick = onBack) {
-            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, androidx.compose.ui.res.stringResource(dev.po.remote.R.string.back))
+        // The menu, on every page: any page reached from here, the system's Back for the way back.
+        // A step of a guided flow (the first start) keeps its arrow.
+        if (menu && LocalOpenMenu.current != null) {
+            MenuButton()
+        } else {
+            androidx.compose.material3.IconButton(onClick = onBack) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, androidx.compose.ui.res.stringResource(dev.po.remote.R.string.back))
+            }
         }
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
         actions()
+    }
+}
+
+/** The tabs of a page, at the bottom under the thumb (as the Studio's): a label and an icon each. */
+@Composable
+internal fun BottomTabs(items: List<Pair<String, androidx.compose.ui.graphics.vector.ImageVector>>, selected: Int, onSelect: (Int) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        items.forEachIndexed { i, (label, icon) ->
+            NavigationBarItem(
+                selected = selected == i,
+                onClick = { onSelect(i) },
+                icon = { androidx.compose.material3.Icon(icon, null) },
+                label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+            )
+        }
+    }
+}
+
+/** Opens the side menu, from any page (provided by the app's root). */
+internal val LocalOpenMenu = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** The ☰ of every page: the side menu, to go anywhere without coming back to the cockpit. */
+@Composable
+internal fun MenuButton() {
+    val open = LocalOpenMenu.current ?: return
+    androidx.compose.material3.IconButton(onClick = open) {
+        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Menu, androidx.compose.ui.res.stringResource(dev.po.remote.R.string.menu))
     }
 }
 

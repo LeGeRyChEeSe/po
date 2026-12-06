@@ -69,8 +69,9 @@ import uniffi.po_mobile.SessionRec
 @Composable
 fun CockpitScreen(state: AppState) {
     val pc = state.pcs.firstOrNull { it.reachable }
-    var menu by remember { mutableStateOf(false) }
     var labsOpen by remember { mutableStateOf(false) }
+    // Now (what is open, waits, works), then every conversation: a tab each.
+    var tab by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         state.refresh()
         while (true) {
@@ -92,27 +93,27 @@ fun CockpitScreen(state: AppState) {
             delay(if (state.optimizeFor(id)?.running == true) 3000 else 30000)
         }
     }
-    BackHandler(enabled = menu) { menu = false }
 
     val live = state.allSessions.filter { it.live }
     val waiting = live.filter { it.approval != null || it.question != null }
-    val working = live.filter { (it.busy || it.loading) && it.approval == null && it.question == null }
-    val recent = state.allSessions.filter { !it.live }.take(3)
+    // Every other open session, those at work first: each its own card, at the top.
+    val open = live.filter { it.approval == null && it.question == null }.sortedByDescending { it.busy || it.loading }
+    val past = state.allSessions.filter { !it.live }
     val labs = state.labsOverview
     val labsVerdict = labs?.state?.trial?.awaitingVerdict == true
 
     Ground {
     Box(Modifier.fillMaxSize()) {
         DotSky()
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // The top row: the menu (a tap, or a finger dragged to the right on this row).
             Row(
                 Modifier.fillMaxWidth()
-                    .pointerInput(Unit) { detectHorizontalDragGestures { _, dx -> if (dx > 18) menu = true } }
+                    .pointerInput(Unit) { detectHorizontalDragGestures { _, dx -> if (dx > 18) state.menuOpen = true } }
                     .padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(48.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { state.menuOpen = true }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Menu, stringResource(R.string.menu))
                 }
                 Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { state.home() }.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -131,20 +132,40 @@ fun CockpitScreen(state: AppState) {
                     Icon(Icons.Default.Settings, stringResource(R.string.settings), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            // A session opened or one waiting for the user: the list back at its top, where they are.
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(live.size, waiting.size, tab) { listState.scrollToItem(0) }
             LazyColumn(
                 Modifier.weight(1f),
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (tab == 1) {
+                    // Every conversation kept on the PC, the latest first: a touch takes it up.
+                    if (past.isEmpty()) item { Text(stringResource(R.string.cp_no_conversation), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp)) }
+                    items(past.take(80), key = { "r" + it.key }) { s ->
+                        CutCard(MaterialTheme.colorScheme.outlineVariant, onClick = { pc?.let { state.openConversation(it.id, s.key) } }) {
+                            Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(projectName(s.project), s.modelLabel, s.updated).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    return@LazyColumn
+                }
                 state.appUpdate?.let { update -> item(key = "update") { UpdateCard(state, update.version) } }
                 if (pc == null) {
                     item { Text(state.pcsError ?: stringResource(R.string.no_pc), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp)) }
                 }
-                // 1. What waits for the user.
-                if (waiting.isNotEmpty() || labsVerdict) {
-                    item { Overline(stringResource(R.string.cp_for_you), LocalPo.current.warn) }
+                // 1. The open sessions, first: one card each - those waiting for the user (answered
+                // here), then the others, at work or idle, wherever they were opened.
+                if (live.isNotEmpty()) {
+                    item { Overline(stringResource(R.string.cp_open_sessions, live.size), if (waiting.isNotEmpty()) LocalPo.current.warn else MaterialTheme.colorScheme.primary) }
                 }
                 items(waiting, key = { "w" + it.key }) { s -> WaitingCard(state, pc?.id, s) }
+                items(open, key = { "o" + it.key }) { s -> SessionCard(state, pc?.id, s) }
+                if (labsVerdict) {
+                    item { Overline(stringResource(R.string.cp_for_you), LocalPo.current.warn, Modifier.padding(top = 8.dp)) }
+                }
                 if (labsVerdict && labs != null) {
                     item(key = "labs-verdict") {
                         CutCard(LocalPo.current.warn, onClick = { state.go(Screen.Labs) }) {
@@ -171,19 +192,9 @@ fun CockpitScreen(state: AppState) {
                         }
                     }
                 }
-                // 2. What works.
-                if (working.isNotEmpty() || labs?.state?.state in setOf("working", "front", "busy")) {
+                // 2. Po Labs at work.
+                if (labs?.state?.state in setOf("working", "front", "busy")) {
                     item { Overline(stringResource(R.string.cp_working), modifier = Modifier.padding(top = 8.dp)) }
-                }
-                items(working, key = { "b" + it.key }) { s ->
-                    CutCard(MaterialTheme.colorScheme.primary, onClick = { pc?.let { state.openConversation(it.id, s.key) } }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LiveDot(MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(10.dp))
-                            Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        }
-                        Text(listOf(projectName(s.project), s.modelLabel).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
                 // Waiting for a verdict, Po Labs is already at the top: no second card for it.
                 if (labs != null && !labsVerdict && (labs.enabled || labs.state.requests.isNotEmpty())) {
@@ -204,30 +215,23 @@ fun CockpitScreen(state: AppState) {
                         }
                     }
                 }
-                // 4. The recent conversations.
-                if (recent.isNotEmpty()) {
-                    item { Overline(stringResource(R.string.cp_recent), modifier = Modifier.padding(top = 8.dp)) }
-                    items(recent, key = { "r" + it.key }) { s ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { pc?.let { state.openConversation(it.id, s.key) } }.padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(s.title.ifBlank { stringResource(R.string.untitled) }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(projectName(s.project), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
             }
+            BottomTabs(
+                listOf(
+                    stringResource(R.string.cp_tab_now) to PoIcons.Auto,
+                    stringResource(R.string.cp_tab_conversations, past.size) to PoIcons.File,
+                ),
+                tab,
+            ) { tab = it }
         }
         // A new conversation, under the thumb: in a project chosen from the list.
         Surface(
-            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).clip(RoundedCornerShape(28.dp)).clickable { state.go(Screen.Projects) },
+            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 92.dp).clip(RoundedCornerShape(28.dp)).clickable { state.go(Screen.Projects) },
             color = MaterialTheme.colorScheme.primary,
             shadowElevation = 6.dp,
         ) {
             Text(stringResource(R.string.cp_new), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
         }
-        SideMenu(state, menu, onClose = { menu = false }, onLabs = { menu = false; state.go(Screen.Labs) })
     }
     }
     val overview = state.labsOverview
@@ -235,12 +239,46 @@ fun CockpitScreen(state: AppState) {
 }
 
 /** "D:\Projets\comfyui" is "comfyui"; a folder of another machine is named as the PC names it, not by its anchor. */
-internal fun projectName(path: String): String =
-    ProjectNames.known[path.trimEnd('\\', '/').lowercase()] ?: path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/')
+internal fun projectName(path: String): String {
+    // A test of a change of Po Labs runs in a folder of its own: named for what it is.
+    if (path.replace('\\', '/').lowercase().contains("/po/labs/trials/")) return "Po Labs · test"
+    return ProjectNames.known[path.trimEnd('\\', '/').lowercase()] ?: path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/')
+}
 
 /** The names the PC gives its projects, by folder (filled each time the projects are read). */
 internal object ProjectNames {
     val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+}
+
+/**
+ * An open session: its title, where it runs (a terminal of the PC or the phone), its project and
+ * model, and what it does now - writing (and how fast), loading its model, or waiting for a
+ * message. A touch opens it.
+ */
+@Composable
+private fun SessionCard(state: AppState, pc: String?, s: SessionRec) {
+    val po = LocalPo.current
+    val working = s.busy || s.loading
+    val color = if (working) MaterialTheme.colorScheme.primary else po.ok
+    CutCard(color, onClick = { pc?.let { state.openConversation(it, s.key) } }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LiveDot(color, alive = working)
+            Spacer(Modifier.width(10.dp))
+            Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (s.headless) R.string.cp_s_phone else R.string.cp_s_terminal), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(listOf(projectName(s.project), s.modelLabel).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            when {
+                s.loading -> stringResource(R.string.cp_s_loading)
+                s.busy && s.tokS > 0u -> stringResource(R.string.cp_s_busy_speed, s.tokS.toInt())
+                s.busy -> stringResource(R.string.cp_s_busy)
+                else -> stringResource(R.string.cp_s_idle)
+            },
+            fontSize = 13.sp, color = color, fontWeight = FontWeight.SemiBold,
+        )
+    }
 }
 
 /** A session waiting for the user: an approval answered here, or a question opened. */
@@ -343,7 +381,7 @@ private fun labsStage(labs: LabsRec): Int {
  * the ☰ button or a finger dragged right on the top row; never from the screen's edge (Back).
  */
 @Composable
-private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs: () -> Unit) {
+internal fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs: () -> Unit) {
     AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClose))
     }
@@ -365,7 +403,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLabs
             // Where to go: four tiles, each its own colour.
             val labs = state.labsOverview
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile(stringResource(R.string.cp_home), PoIcons.Auto, MaterialTheme.colorScheme.primary, Modifier.weight(1f)) { onClose() }
+                Tile(stringResource(R.string.cp_home), PoIcons.Auto, MaterialTheme.colorScheme.primary, Modifier.weight(1f)) { onClose(); state.home() }
                 Tile(stringResource(R.string.cp_projects), PoIcons.File, LocalPo.current.ok, Modifier.weight(1f)) { onClose(); state.go(Screen.Projects) }
             }
             Spacer(Modifier.height(10.dp))

@@ -114,7 +114,7 @@ internal fun ModelFacts(engine: String, quant: String?, origin: String?, params:
 
 /** A model the PC can start, as the choice shows it: its whole name, then its facts. */
 @Composable
-internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null, kept: ((((uniffi.po_mobile.OptimizeRec?) -> Unit)) -> Unit)? = null, onClick: () -> Unit) {
+internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null, kept: ((((uniffi.po_mobile.OptimizeRec?) -> Unit)) -> Unit)? = null, onSettings: (() -> Unit)? = null, onClick: () -> Unit) {
     var details by remember { mutableStateOf(false) }
     if (details) ModelDetails(m, onOptimize?.let { go -> { details = false; go() } }, kept) { details = false }
     val edge = when {
@@ -127,6 +127,12 @@ internal fun ModelChoiceCard(m: ModelChoiceRec, onOptimize: (() -> Unit)? = null
             Text(m.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             if (m.loaded) Text(stringResource(R.string.md_loaded), fontSize = 12.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
             else if (m.default) Text(stringResource(R.string.md_default), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            // Its own settings (context, cache, cards, reasoning...), kept on the PC for its loads.
+            if (onSettings != null) Icon(
+                PoIcons.Tune, stringResource(R.string.model_settings),
+                Modifier.padding(start = 8.dp).size(20.dp).clip(CircleShape).clickable { onSettings() },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             // Its whole card: every detail Po has of it, measured or estimated.
             Icon(
                 Icons.Outlined.Info, stringResource(R.string.md_details),

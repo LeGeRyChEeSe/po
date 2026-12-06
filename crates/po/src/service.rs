@@ -910,10 +910,11 @@ impl Service {
     async fn sessions(&self, project: Option<&str>) -> Vec<SessionInfo> {
         let mut out = Vec::new();
         let mut open_ids = Vec::new();
-        // Every session: those of Po's own folders (Po Labs' trials, a temporary folder) stay out.
+        // The saved ones of Po's own folders (Po Labs' trials, a temporary folder) stay out; an
+        // open session is always listed, wherever it runs - the phone follows and closes it.
         let hidden = |workspace: &str| project.is_none() && crate::projects::technical(workspace);
         for (live, info) in self.live().await {
-            if live.kind == "labs" || project.is_some_and(|p| !same_folder(p, &live.workspace)) || hidden(&live.workspace) {
+            if live.kind == "labs" || project.is_some_and(|p| !same_folder(p, &live.workspace)) {
                 continue;
             }
             let saved = info["session"].as_str().map(str::to_owned);

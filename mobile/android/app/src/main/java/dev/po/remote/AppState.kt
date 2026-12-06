@@ -179,6 +179,8 @@ class AppState(private val app: PoApp) : Listener {
     var hardwareSheetOpen by mutableStateOf(false)
     var hardwarePc by mutableStateOf<String?>(null)
     var modelSheetOpen by mutableStateOf(false)
+    /** The side menu, reachable from every page (its ☰ at the top left): no need to go back to the cockpit. */
+    var menuOpen by mutableStateOf(false)
 
     fun openModelSheet() {
         modelSheetOpen = true
@@ -887,7 +889,7 @@ class AppState(private val app: PoApp) : Listener {
             val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.core.cockpit(pc, since) } }
             got.onSuccess { c ->
                 stamp = c.stamp
-                allSessions = c.sessions.filter { !isLabsFolder(it.project) }
+                allSessions = c.sessions.filter { it.live || !isLabsFolder(it.project) }
                 usage = c.usage
                 labsOverview = c.labs
             }.onFailure {
@@ -909,7 +911,7 @@ class AppState(private val app: PoApp) : Listener {
             ui {
                 cockpitAsked = false
                 // Po Labs' own sessions (its workspace, the trials' folders) live in Po Labs, not here.
-                sessions.onSuccess { list -> allSessions = list.filter { !isLabsFolder(it.project) } }
+                sessions.onSuccess { list -> allSessions = list.filter { it.live || !isLabsFolder(it.project) } }
                 used.onSuccess { usage = it }
             }
         }
@@ -924,7 +926,7 @@ class AppState(private val app: PoApp) : Listener {
         app.io.execute {
             val list = runCatching { app.core.sessions(pc, null) }.getOrNull() ?: return@execute
             ui {
-                allSessions = list.filter { !isLabsFolder(it.project) }
+                allSessions = list.filter { it.live || !isLabsFolder(it.project) }
                 val active = allSessions.filter { it.busy || it.approval != null || it.question != null || it.key == current }
                 val at = active.indexOfFirst { it.key == current }
                 val next = when {

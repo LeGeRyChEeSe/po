@@ -110,6 +110,7 @@ fun App(state: AppState) {
         }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalOpenMenu provides { state.menuOpen = true }) {
         when (val screen = state.screen) {
             Screen.SignIn -> SignInScreen(state, snackbar)
             Screen.Home -> CockpitScreen(state)
@@ -124,6 +125,12 @@ fun App(state: AppState) {
             Screen.Pc -> PcPage(state)
             is Screen.Engine -> EnginePage(state, screen.kind)
             Screen.Welcome -> WelcomeScreen(state)
+        }
+        }
+        // The side menu, over every page but the sign-in: from any page to any other.
+        if (state.screen != Screen.SignIn) {
+            androidx.activity.compose.BackHandler(enabled = state.menuOpen) { state.menuOpen = false }
+            SideMenu(state, state.menuOpen, onClose = { state.menuOpen = false }, onLabs = { state.menuOpen = false; state.go(Screen.Labs) })
         }
         (state.error ?: state.toast)?.let { text ->
             val warn = state.error != null
@@ -415,7 +422,7 @@ private fun SettingsScreen(state: AppState, snackbar: SnackbarHostState) {
             Column {
                 TopAppBar(
                     title = { Text(stringResource(R.string.settings)) },
-                    navigationIcon = { IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+                    navigationIcon = { MenuButton() },
                 )
                 state.globalLoading?.let { loading ->
                     ModelLoadingBanner(

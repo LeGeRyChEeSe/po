@@ -62,7 +62,7 @@ internal fun WelcomeScreen(state: AppState) {
         Box(Modifier.fillMaxSize()) {
             DotSky()
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                PageTop(stringResource(R.string.wl_title), onBack = { if (step > 0) step -= 1 else finish() }) {
+                PageTop(stringResource(R.string.wl_title), onBack = { if (step > 0) step -= 1 else finish() }, menu = false) {
                     TextButton(onClick = finish) { Text(stringResource(R.string.wl_skip)) }
                 }
                 // Where the user is: four steps, the current one lit.

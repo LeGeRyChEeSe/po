@@ -280,7 +280,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                             }
                         }
                     },
-                    navigationIcon = { IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+                    navigationIcon = { MenuButton() },
                     actions = {
                         val agents = state.subagents.filter { it.id != LABS_VIEW }
                         val jobs = status?.jobs.orEmpty()

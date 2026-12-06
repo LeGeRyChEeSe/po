@@ -105,6 +105,8 @@ internal fun LabsPage(state: AppState) {
     var adjusting by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf<LabsContributionRec?>(null) }
     var adding by remember { mutableStateOf(false) }
+    // Now (its state, what to test), the notebook, what was done: a tab each.
+    var tab by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         state.refreshLabs()
         while (true) {
@@ -171,29 +173,50 @@ internal fun LabsPage(state: AppState) {
                 val (toTest, line, done) = ideas(labs)
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 160.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "state") { LabsStateCard(state, labs, overview) }
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "add") {
-                        ActionPill("+ " + stringResource(R.string.lb_new), on = true, color = labsColor()) { adding = true }
-                    }
-                    if (toTest.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "h-test") { Overline(stringResource(R.string.lb_to_test), labsColor(), Modifier.padding(top = 8.dp)) }
-                        items(toTest, key = { it.key }) { idea -> IdeaCard(idea, actions(idea)) { opened = idea.key } }
-                    }
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "h-line") { Overline(stringResource(R.string.labs_notebook, line.size), modifier = Modifier.padding(top = 8.dp)) }
-                    if (line.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-                        Text(stringResource(R.string.labs_notebook_empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    items(line, key = { it.key }) { idea -> IdeaCard(idea, actions(idea)) { opened = idea.key } }
-                    if (done.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "h-done") { Overline(stringResource(R.string.lb_done_title, labs.done.toInt()), modifier = Modifier.padding(top = 8.dp)) }
-                        items(done.take(24), key = { it.key }) { idea -> IdeaCard(idea, actions(idea)) { opened = idea.key } }
+                    when (tab) {
+                        // Now: what Po Labs does, what waits to be tested, a new request.
+                        0 -> {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "state") { LabsStateCard(state, labs, overview) }
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "add") {
+                                ActionPill("+ " + stringResource(R.string.lb_new), on = true, color = labsColor()) { adding = true }
+                            }
+                            if (toTest.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "h-test") { Overline(stringResource(R.string.lb_to_test), labsColor(), Modifier.padding(top = 8.dp)) }
+                                items(toTest, key = { it.key }) { idea -> IdeaCard(idea, actions(idea)) { opened = idea.key } }
+                            }
+                        }
+                        // The notebook: the requests in the order they will be done.
+                        1 -> {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "add-line") {
+                                ActionPill("+ " + stringResource(R.string.lb_new), on = true, color = labsColor()) { adding = true }
+                            }
+                            if (line.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                                Text(stringResource(R.string.labs_notebook_empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            items(line, key = { it.key }) { idea -> IdeaCard(idea, actions(idea)) { opened = idea.key } }
+                        }
+                        // What was done and kept.
+                        else -> {
+                            if (done.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "none-done") {
+                                Text(stringResource(R.string.lb_done_none), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            items(done.take(60), key = { it.key }) { idea -> IdeaCard(idea, actions(idea)) { opened = idea.key } }
+                        }
                     }
                 }
+                BottomTabs(
+                    listOf(
+                        stringResource(R.string.lb_tab_now, toTest.size) to PoIcons.Flask,
+                        stringResource(R.string.lb_tab_line, line.size) to PoIcons.File,
+                        stringResource(R.string.lb_tab_done, labs.done.toInt()) to PoIcons.Bench,
+                    ),
+                    tab,
+                ) { tab = it }
                 // The card opened large: its details and every action.
                 val all = toTest + line + done
                 all.firstOrNull { it.key == opened }?.let { idea -> IdeaDetail(idea, actions(idea)) { opened = null } }

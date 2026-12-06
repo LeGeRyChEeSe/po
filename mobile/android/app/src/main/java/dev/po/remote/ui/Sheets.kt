@@ -1,5 +1,7 @@
 package dev.po.remote.ui
 
+import androidx.compose.material.icons.filled.Refresh
+import dev.po.remote.Screen
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.TextButton
 import uniffi.po_mobile.LoadedModelRec
@@ -545,109 +547,77 @@ fun PcPage(state: AppState) {
             state.refreshUsage(pcId)
         }
     }
-    val status = state.status
     val usage = state.usage
+    val pc = pcId ?: state.pcs.firstOrNull { it.reachable }?.id
+    var tab by remember { mutableStateOf(0) }
 
     androidx.activity.compose.BackHandler { state.back() }
     Ground { Box(Modifier.fillMaxSize()) { DotSky()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        PageTop(stringResource(R.string.hardware_title), onBack = { state.back() })
-        Column(
-            Modifier
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // The engines of the PC, first: what runs the models.
-            EngineSummaries(state, pcId ?: state.pcs.firstOrNull { it.reachable }?.id)
-
-            // 1. Active Model & Unload Button
-            val activeModelName = status?.pinned ?: status?.model?.ifBlank { null }
-            // The open session's model; without a session, the list below says it all.
-            if (status != null) Surface(
-                shape = CardShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+        PageTop(stringResource(R.string.hardware_title), onBack = { state.back() }) {
+            androidx.compose.material3.IconButton(onClick = { state.refreshUsage(pcId); pc?.let { state.loadModelChoices(it) } }) {
+                Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
+            }
+        }
+        // Each tab reads the PC itself (what it runs, what it has), never the last session
+        // opened: a model loaded since, from anywhere, shows as it is.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(Modifier.padding(16.dp)) {
-                    // The label, then the cards it runs on below it: side by side, a long placement
-                    // squeezed the label into one letter per line.
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            stringResource(R.string.hardware_model),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (status?.placement != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = PoColors.Moss.copy(alpha = 0.15f),
-                                border = BorderStroke(1.dp, PoColors.Moss.copy(alpha = 0.4f))
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(Modifier.size(6.dp).clip(CircleShape).background(PoColors.Moss))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        status.placement!!,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PoColors.Moss
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        activeModelName ?: "-",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (status?.engine?.isNotBlank() == true || status?.effort != null) {
-                        Spacer(Modifier.height(4.dp))
-                        val details = listOfNotNull(
-                            stringResource(R.string.model_not_in_memory).takeIf { status.modelLoaded == false },
-                            status.engine.takeIf { it.isNotBlank() },
-                            status.effort?.let { "${stringResource(R.string.context_thinking)}: $it" }
-                        ).joinToString(" · ")
-                        Text(
-                            details,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (activeModelName != null && activeModelName != "-" && status?.modelLoaded != false) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = {
-                                state.unloadModel(pcId)
-                                state.refreshUsage(pcId)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-                        ) {
-                            Icon(PoIcons.Power, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.model_unload), fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                when (tab) {
+                    0 -> PcModelsTab(state, pc, pcId, usage?.models.orEmpty())
+                    1 -> EngineSummaries(state, pc)
+                    else -> PcHardwareTab(usage)
                 }
             }
+        }
+        BottomTabs(
+            listOf(
+                stringResource(R.string.pc_tab_models) to PoIcons.Brain,
+                stringResource(R.string.pc_tab_engines) to PoIcons.Tune,
+                stringResource(R.string.pc_tab_hardware) to PoIcons.Hardware,
+            ),
+            tab,
+        ) { tab = it }
+    }
+    } }
+}
 
-            // Every model loaded on the PC, whatever serves it (Strata, llama.cpp, Ollama...): Po
-            // can use several at once, and each can be unloaded from here.
-            LoadedModels(state, pcId, usage?.models.orEmpty(), sessionModel = activeModelName)
+/** The PC's models: those loaded now (unloaded from here), then every model it can start - its
+ * card, its settings, its optimization, a touch to load it. */
+@Composable
+private fun PcModelsTab(state: AppState, pc: String?, pcId: String?, loaded: List<LoadedModelRec>) {
+    LaunchedEffect(pc) { pc?.let { state.loadModelChoices(it) } }
+    var tuning by remember { mutableStateOf<uniffi.po_mobile.ModelChoiceRec?>(null) }
+    LoadedModels(state, pcId, loaded, sessionModel = null)
+    val list = state.modelChoices
+    Overline(stringResource(R.string.pc_models_here), modifier = Modifier.padding(top = 4.dp))
+    if (list == null) {
+        Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+    } else if (pc != null) {
+        list.forEach { m ->
+            ModelChoiceCard(
+                m,
+                onOptimize = { state.go(Screen.Optimize(pc, m.id, m.label)) },
+                kept = { done -> state.optimizeSaved(pc, m.id, done) },
+                onSettings = { tuning = m },
+            ) { state.loadModel(pc, m.id) }
+        }
+        ModelOffers(state, pc)
+    }
+    val t = tuning
+    if (t != null && pc != null) ModelSettingsSheet(state, pc, t.id, t.label, t.engine) { tuning = null }
+}
 
+/** The PC's hardware: its cards, its processor and memory, its disks. */
+@Composable
+private fun PcHardwareTab(usage: uniffi.po_mobile.UsageRec?) {
             // 2. GPUs Category
             Overline(stringResource(R.string.hardware_category_gpu))
 
@@ -796,74 +766,6 @@ fun PcPage(state: AppState) {
                 }
             }
 
-            // 5. Detected Local Models
-            val detectedModels = status?.models ?: emptyList()
-            if (detectedModels.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.models_on_pc),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                detectedModels.forEach { m ->
-                    val isCurrent = m == activeModelName
-                    Surface(
-                        shape = CardShape,
-                        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        border = if (isCurrent) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(m, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                if (isCurrent) {
-                                    Text(stringResource(R.string.default_active), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                            if (!isCurrent) {
-                                TextButton(
-                                    onClick = {
-                                        state.send(InputRec.Command("/model $m"))
-                                        state.toast = "Lancement de $m..."
-                                    }
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.model_launch_default))
-                                }
-                            } else {
-                                Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                Button(
-                    onClick = {
-                        onClose()
-                        state.command("/model settings")
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.hardware_model_settings))
-                }
-                OutlinedButton(
-                    onClick = {
-                        state.refreshUsage(pcId)
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.refresh))
-                }
-            }
-        }
-    }
-    } }
 }
 
 /**
