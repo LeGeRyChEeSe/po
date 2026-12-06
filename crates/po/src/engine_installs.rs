@@ -394,9 +394,10 @@ fn gguf_on_pc() -> Vec<String> {
 /// The llama.cpp models Po recommends for this PC, with the quantization advised here.
 pub fn offers() -> Vec<po_wire::ModelOfferInfo> {
     use po_local::recommend;
-    let capacity = recommend::Capacity::of(&po_local::Hardware::detect());
+    let hardware = po_local::Hardware::detect();
+    let capacity = recommend::Capacity::of(&hardware);
     let on_pc = gguf_on_pc();
-    recommend::advise(&capacity, &on_pc, false)
+    let mut out: Vec<po_wire::ModelOfferInfo> = recommend::advise(&capacity, &on_pc, false)
         .into_iter()
         .filter(|a| a.card.engine == recommend::Engine::LlamaCpp && a.fit.usable())
         .map(|a| po_wire::ModelOfferInfo {
@@ -408,7 +409,47 @@ pub fn offers() -> Vec<po_wire::ModelOfferInfo> {
             about: po_i18n::text(a.card.about_key).to_owned(),
             installed: a.chosen_installed,
         })
+        .collect();
+    out.extend(strata_offers(&hardware));
+    out
+}
+
+/// The models the Strata Po installed prepares itself, offered when it is installed and the PC has
+/// the memory its experts need: a tier of a family (`compact` of `qwen4-35b-a3b`), downloaded and
+/// prepared by Strata in Po's data folder. Their id: `strata:<family>:<size>`.
+const STRATA_TIERS: &[(&str, &str, &str, u64)] = &[
+    // Family, size, name shown, size on disk measured (bytes; 0 when not measured yet).
+    ("qwen4-35b-a3b", "compact", "Qwen4 35B A3B Compact", 31 << 30),
+];
+
+pub fn strata_offers(hardware: &po_local::Hardware) -> Vec<po_wire::ModelOfferInfo> {
+    if install::active_strata().is_none() || hardware.ram_total_mib < 48 * 1024 {
+        return Vec::new();
+    }
+    let added = install::po_strata_configs();
+    STRATA_TIERS
+        .iter()
+        .map(|(family, size, name, bytes)| po_wire::ModelOfferInfo {
+            id: format!("strata:{family}:{size}"),
+            name: (*name).to_owned(),
+            quant: format!("Strata {size}"),
+            bytes: *bytes,
+            fit: t!("installs.strata.offer_fit").to_owned(),
+            about: t!("installs.strata.offer_about").to_owned(),
+            installed: added.iter().any(|c| c.po_launch.as_ref().is_some_and(|l| l.family == *family && l.size.eq_ignore_ascii_case(size))),
+        })
         .collect()
+}
+
+/// The bytes under `dir`, to follow a download made by another program (Strata's).
+fn dir_bytes(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_bytes(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        }).sum())
+        .unwrap_or(0)
 }
 
 /// GGUF models on Hugging Face matching `query`: the first repositories, each model with its size
@@ -478,6 +519,39 @@ pub fn start_file_download(repo: String, file: String) -> Result<(), String> {
 
 /// Starts downloading a model in the background of the service (followed as kind `model`).
 pub fn start_download(id: String, quant: Option<String>) -> Result<(), String> {
+    // A model the Strata Po installed downloads and prepares itself.
+    if let Some(rest) = id.strip_prefix("strata:") {
+        let (family, size) = rest.split_once(':').ok_or("strata:<family>:<size>")?;
+        let name = STRATA_TIERS.iter().find(|t| t.0 == family && t.1 == size).map_or_else(|| format!("{family} {size}"), |t| t.2.to_owned());
+        let bytes = STRATA_TIERS.iter().find(|t| t.0 == family && t.1 == size).map_or(0, |t| t.3);
+        {
+            let mut task = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner());
+            if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
+                return Err(t!("installs.busy").to_owned());
+            }
+            *task = Some(po_wire::EngineTaskInfo { kind: "model".into(), folder: name, stage: "downloading".into(), total_bytes: bytes, ..Default::default() });
+        }
+        let (family, size) = (family.to_owned(), size.to_owned());
+        tokio::spawn(async move {
+            let outcome = add_strata_model_with(&size, Some(&family), &|done| {
+                if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.done_bytes = done;
+                    t.total_bytes = t.total_bytes.max(done);
+                }
+            })
+            .await;
+            if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                match outcome {
+                    Ok(_) => t.stage = "done".into(),
+                    Err(error) => {
+                        t.stage = "failed".into();
+                        t.error = Some(error);
+                    }
+                }
+            }
+        });
+        return Ok(());
+    }
     let (card, q) = model_to_fetch(Some(&id), quant.as_deref())?;
     {
         let mut task = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner());
@@ -675,6 +749,26 @@ fn user_strata_folders() -> Vec<std::path::PathBuf> {
 /// Downloads and prepares `size` of `family` with the Strata Po installed (Qwen4's tiers name their
 /// family by themselves), then stops it: the model is then one of Po's.
 async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String> {
+    let shown = std::sync::Mutex::new(0u64);
+    let name = add_strata_model_with(size, family, &|done| {
+        let mut last = shown.lock().unwrap_or_else(|e| e.into_inner());
+        // Every 256 MB, on one line.
+        if done >= *last + (256 << 20) {
+            *last = done;
+            print!("\r  {} {} Mo   ", stage_name(Stage::Downloading), done >> 20);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
+    })
+    .await?;
+    println!();
+    println!("{}", t!("installs.strata.added", model = name));
+    Ok(())
+}
+
+/// Downloads and prepares a model of the Strata Po installed (it starts it once, which fetches
+/// and prepares it, then stops it): `progress` gets the bytes written in its data folder so far.
+/// Returns the model's name in Po's list.
+pub async fn add_strata_model_with(size: &str, family: Option<&str>, progress: &(dyn Fn(u64) + Send + Sync)) -> Result<String, String> {
     let program = install::active_strata().ok_or_else(|| t!("optimize.strata_needs_po").to_owned())?;
     let family = family.map(str::to_owned).or_else(|| {
         matches!(size.to_lowercase().as_str(), "compact" | "balanced" | "ultra").then(|| "qwen4-35b-a3b".to_owned())
@@ -692,16 +786,27 @@ async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String
     if !crate::running::loaded_with(&[]).await.is_empty() || po_local::prefs::LocalPrefs::load().game_mode {
         return Err(t!("optimize.unload_first").to_owned());
     }
-    println!("{}", t!("installs.strata.adding", size = size, family = family.clone(), dir = data_dir.display()));
-    let model = install::StrataModel::Own(po_local::strata::PoLaunch { family: family.clone(), size: size.to_owned(), data_dir });
+    tracing::info!("{}", t!("installs.strata.adding", size = size, family = family.clone(), dir = data_dir.display()));
+    let before = dir_bytes(&data_dir);
+    let model = install::StrataModel::Own(po_local::strata::PoLaunch { family: family.clone(), size: size.to_owned(), data_dir: data_dir.clone() });
     let port = install::PO_STRATA_PORT;
     crate::po_strata::begin(size, crate::po_strata::LOADING);
-    let launched = tokio::task::spawn_blocking({
+    let launch = tokio::task::spawn_blocking({
         let program = program.clone();
         move || install::launch_strata(&program, &model, 32, port, &[])
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    });
+    tokio::pin!(launch);
+    // What Strata writes in its data folder, measured every two seconds while it works.
+    let launched = loop {
+        tokio::select! {
+            done = &mut launch => break done.map_err(|e| e.to_string())?,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {
+                let dir = data_dir.clone();
+                let now = tokio::task::spawn_blocking(move || dir_bytes(&dir)).await.unwrap_or(0);
+                progress(now.saturating_sub(before));
+            }
+        }
+    };
     // The port was free before: what serves there now is this command's own, stopped.
     if launched.is_ok() || !po_local::supervisor::port_is_free(port) {
         let _ = tokio::task::spawn_blocking(move || install::stop_strata(&program, port)).await;
@@ -709,11 +814,7 @@ async fn add_strata_model(size: &str, family: Option<&str>) -> Result<(), String
     crate::po_strata::clear_if_mine();
     launched?;
     let added = install::po_strata_configs().into_iter().find(|c| c.po_launch.as_ref().is_some_and(|l| l.size.eq_ignore_ascii_case(size) && l.family == family));
-    match added {
-        Some(c) => println!("{}", t!("installs.strata.added", model = c.model_name)),
-        None => println!("{}", t!("installs.strata.added", model = size)),
-    }
-    Ok(())
+    Ok(added.map_or_else(|| size.to_owned(), |c| c.model_name))
 }
 
 /// The Stratas of this PC: the user's own (where Po found it) and the versions Po installed.

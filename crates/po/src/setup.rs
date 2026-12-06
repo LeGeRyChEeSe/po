@@ -332,6 +332,11 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
         let release = crate::engines_survey::certified_release("strata").map(|c| c.release).unwrap_or_default();
         items.push(Item::run(t!("setup.install_strata", release = release), "/engines strata install".to_owned()).detail(t!("setup.install_strata_detail")).then(cmd.to_owned()));
     }
+    // A model the Strata Po installed prepares itself (Qwen4's tiers), when it is not added yet.
+    for offer in crate::engine_installs::strata_offers(&hardware).into_iter().filter(|o| !o.installed) {
+        let size = offer.id.rsplit(':').next().unwrap_or("").to_owned();
+        items.push(Item::run(format!("⬇ {} · {}", offer.name, offer.quant), format!("/engines strata add {size}")).detail(offer.fit).then(cmd.to_owned()));
+    }
     // Worth downloading: the best the machine can run, when it is not on disk.
     let advice = crate::engines_ui::advice_for(local, report, None);
     if let Some(item) = advice.iter().find(|a| a.fit.usable() && !a.chosen_installed) {

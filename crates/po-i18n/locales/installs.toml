@@ -579,5 +579,13 @@ fr = "Vérification lancée (quelques minutes) : /optimize pour suivre."
 en = "Check started (a few minutes): /optimize to follow it."
 
 [optimize.kept_too_tight]
-fr = "Le réglage optimisé de {model} ne tient plus dans la mémoire libre des cartes : démarré avec le plan de Po. Optimisez-le de nouveau (po optimize {model})."
-en = "The optimized setting of {model} no longer fits the cards' free memory: started with Po's plan. Optimize it again (po optimize {model})."
+fr = "{model} ne tenait pas dans la mémoire libre des cartes (un autre programme en prend, ou son réglage gardé est trop juste) : démarré avec plus de lui sur le processeur, plus lent. Libérez de la mémoire, ou optimisez-le de nouveau (po optimize {model})."
+en = "{model} did not fit the cards' free memory (another program takes some, or its kept setting is too tight): started with more of it on the processor, slower. Free some memory, or optimize it again (po optimize {model})."
+
+[installs.strata.offer_fit]
+fr = "avec le Strata de Po : ses experts en mémoire, le reste sur la carte"
+en = "with Po's Strata: its experts in memory, the rest on the card"
+
+[installs.strata.offer_about]
+fr = "Préparé par Strata lui-même (téléchargé puis optimisé pour cette machine) dans le dossier de données de Po."
+en = "Prepared by Strata itself (downloaded, then optimized for this machine) in Po's data folder."

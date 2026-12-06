@@ -787,6 +787,29 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
                 install_lines(kind, report, reply);
             }
         }
+        // A model of the Strata Po installed, downloaded and prepared by it: `/engines strata add
+        // compact` (Qwen4's tiers), the bytes written followed in the status line.
+        Some("ajouter" | "add") if kind == Kind::Strata => {
+            let Some(size) = words.get(2).copied() else {
+                reply.warn(t!("installs.strata.add_family"));
+                return;
+            };
+            let outcome = crate::engine_installs::add_strata_model_with(size, words.get(3).copied(), &|done| {
+                po_tui::set_progress(Some(format!("Strata {size} · {} {} Mo", t!("installs.stage.downloading"), done >> 20)));
+            })
+            .await;
+            po_tui::set_progress(None);
+            match outcome {
+                Ok(model) => {
+                    reply.accent(t!("installs.strata.added", model = model));
+                    detect(local, engines).await;
+                }
+                Err(error) => {
+                    crate::diagnose::record(format!("strata add {size}"), error.clone());
+                    reply.warn(error);
+                }
+            }
+        }
         // A recommended model downloaded and checked: `/engines llama download [model] [quant]`.
         Some("telecharger" | "télécharger" | "download") if kind == Kind::Llama => {
             let (query, quant) = (words.get(2).copied(), words.get(3).copied());

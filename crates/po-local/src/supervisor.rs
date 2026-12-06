@@ -416,11 +416,12 @@ pub fn out_of_memory(error: &str) -> bool {
     ["out of memory", "failed to allocate", "failed to create context", "failed to create_context", "unable to allocate"].iter().any(|w| lower.contains(w))
 }
 
-/// Starts a model as its profile says ([`profile_launch`]); when the layer counts an optimization
-/// kept no longer fit the memory free now (another program took some, the cards changed, the
-/// setting was measured with a Po that placed pictures otherwise), started again with Po's own
-/// plan for its cards - its other settings kept - rather than not at all. Says which with its
-/// last value (`true`: the kept counts were set aside).
+/// Starts a model as its profile says ([`profile_launch`]). When it does not fit the memory free
+/// on its cards now (another program took some, the cards changed, the plan's estimate was short
+/// for this model), it is started again rather than not at all: first without the layer counts an
+/// optimization kept (Po's own plan for its cards), then with more of it on the processor - more
+/// experts for a mixture of experts, fewer layers on the cards for a dense model - up to three
+/// times. Its last value says whether it had to (`true`: slower than planned).
 pub async fn start_profile(
     supervisor: &mut Supervisor,
     info: &crate::gguf::GgufInfo,
@@ -438,18 +439,44 @@ pub async fn start_profile(
         Ok(port) => return Ok((port, plan, false)),
         Err(e) => e.to_string(),
     };
-    let without = profile.tuned.as_deref().and_then(crate::prefs::tuned_without_layers);
-    let kept_layers = profile.tuned.as_deref().is_some_and(|t| without.as_deref().unwrap_or("") != t.trim());
-    if !out_of_memory(&error) || !kept_layers {
+    if !out_of_memory(&error) {
         return Err(error);
     }
+    // The kept layer counts set aside: Po's own plan for its cards, its other settings kept.
+    let without = profile.tuned.as_deref().and_then(crate::prefs::tuned_without_layers);
+    let kept_layers = profile.tuned.as_deref().is_some_and(|t| without.as_deref().unwrap_or("") != t.trim());
     let fallback = crate::prefs::ModelProfile { tuned: without, ..profile.clone() };
-    let (plan, env, options) = profile_launch(info, model, hardware, &fallback, game);
-    supervisor.set_env(env);
-    match supervisor.start_with(model, &plan, &options).await {
-        Ok(port) => Ok((port, plan, true)),
-        Err(_) => Err(error),
+    let (mut plan, env, options) = profile_launch(info, model, hardware, &fallback, game);
+    if kept_layers {
+        supervisor.set_env(env.clone());
+        match supervisor.start_with(model, &plan, &options).await {
+            Ok(port) => return Ok((port, plan, true)),
+            Err(e) if !out_of_memory(&e.to_string()) => return Err(e.to_string()),
+            Err(_) => {}
+        }
     }
+    // More of it on the processor, step by step.
+    for _ in 0..3 {
+        if info.expert_count > 0 {
+            if plan.n_cpu_moe >= plan.block_count {
+                break;
+            }
+            plan.n_cpu_moe = (plan.n_cpu_moe + (plan.block_count / 8).max(2)).min(plan.block_count);
+        } else {
+            let fewer = plan.n_gpu_layers * 3 / 4;
+            if fewer == 0 || fewer == plan.n_gpu_layers {
+                break;
+            }
+            plan.n_gpu_layers = fewer;
+        }
+        supervisor.set_env(env.clone());
+        match supervisor.start_with(model, &plan, &options).await {
+            Ok(port) => return Ok((port, plan, true)),
+            Err(e) if !out_of_memory(&e.to_string()) => return Err(e.to_string()),
+            Err(_) => {}
+        }
+    }
+    Err(error)
 }
 
 /// Where a server started on `port` writes its output.
