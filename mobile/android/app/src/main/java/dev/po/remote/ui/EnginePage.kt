@@ -209,7 +209,7 @@ internal fun EnginePage(state: AppState, kind: String) {
                                     LaunchButton(stringResource(R.string.eg_update_to, latest)) { if (latest == e.certified) install(latest) else confirming = latest }
                                 } ?: Text(stringResource(R.string.vx_up_to_date), fontSize = 13.sp, color = po.ok, fontWeight = FontWeight.SemiBold)
                                 // Another install is used: Po's own, ready, one touch away; else one to install beside it.
-                                ownVersion != null && kind != "strata" -> LaunchButton(stringResource(R.string.vx_use_po, ownVersion)) { before = short(e.version); state.engineUse(pc, kind, (e.installs.firstOrNull { it.active } ?: e.installs.first()).folder) }
+                                ownVersion != null -> LaunchButton(stringResource(R.string.vx_use_po, ownVersion)) { before = short(e.version); state.engineUse(pc, kind, (e.installs.firstOrNull { it.active } ?: e.installs.first()).folder) }
                                 e.installable && e.certified != null && ownVersion == null -> LaunchButton(stringResource(R.string.vx_install_po, e.certified!!)) { install(e.certified!!) }
                                 !e.installable && update(e) != null -> Text(stringResource(R.string.eg_update_by_hand), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

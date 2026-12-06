@@ -81,6 +81,10 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             .into_iter()
             .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
             .collect();
+        // The version in use: Po's own when Po starts its Strata, else the user's.
+        let po_strata_release = crate::engine_installs::uses_po_strata()
+            .then(|| strata_installs.iter().find(|i| i.active).map(|i| i.release.trim_start_matches('v').to_owned()))
+            .flatten();
         if let Some(install) = &scanned.strata.install {
             let mut models: Vec<String> = install.configs.iter().filter(|c| c.missing.is_empty()).map(|c| c.model_name.clone()).collect();
             models.dedup();
@@ -88,7 +92,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
                 kind: "strata".into(),
                 name: "Strata".into(),
                 path: Some(install.dir.display().to_string()),
-                version: install.product.clone().or(install.version.clone()),
+                version: po_strata_release.clone().or(install.product.clone()).or(install.version.clone()),
                 ports,
                 loaded: live,
                 models,
@@ -104,6 +108,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             engines.push(EngineInfo {
                 kind: "strata".into(),
                 name: "Strata".into(),
+                version: po_strata_release,
                 ports,
                 loaded: live,
                 recommended: true,

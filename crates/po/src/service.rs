@@ -1470,7 +1470,7 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             // A Strata Po installed (its versions are switched like llama.cpp's).
-            Request::EngineUse { kind, folder: Some(folder) } if kind == "strata" => match crate::engine_installs::use_strata_version(&folder) {
+            Request::EngineUse { kind, folder: Some(folder) } if kind == "strata" => match crate::engine_installs::use_po_strata(&folder) {
                 Ok(text) => Reply::Done { text },
                 Err(message) => Reply::Error { message },
             },

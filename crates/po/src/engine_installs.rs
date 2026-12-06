@@ -627,6 +627,12 @@ pub fn strata_task() -> Option<po_wire::EngineTaskInfo> {
 /// Installs Strata in Po's folder, in the background: the version Po recommends (`release` none)
 /// or the one named. The user's own Strata is left as it is.
 pub fn start_strata_install(release: Option<String>) -> Result<(), String> {
+    start_strata_install_then(release, false)
+}
+
+/// Installs a Strata release in Po's folder; `then_use`: once installed, it is the Strata Po starts
+/// (a version the user chose by hand), the user's own install left as it is, one touch to go back.
+pub fn start_strata_install_then(release: Option<String>, then_use: bool) -> Result<(), String> {
     let certified = crate::engines_survey::certified_release("strata").ok_or("no Strata release checked in this Po")?;
     let release = release.unwrap_or(certified.release);
     {
@@ -658,6 +664,10 @@ pub fn start_strata_install(release: Option<String>) -> Result<(), String> {
             match outcome {
                 Ok(installed) => {
                     t.stage = "done".into();
+                    if then_use && let Err(error) = use_po_strata(&installed.folder) {
+                        t.stage = "failed".into();
+                        t.error = Some(error);
+                    }
                     t.folder = installed.folder;
                 }
                 Err(error) => {
@@ -802,7 +812,7 @@ pub fn start_release(kind: &str, release: String) -> Result<(), String> {
     }
     match kind {
         "llama.cpp" => start(Which::Build(release)),
-        "strata" => start_strata_install(Some(release)),
+        "strata" => start_strata_install_then(Some(release), true),
         "comfyui" => start_comfy_release(Some(release)),
         _ => Err(t!("installs.not_this").to_owned()),
     }
@@ -934,6 +944,17 @@ fn strata_folder(asked: &str) -> Option<String> {
 pub fn use_strata_version(asked: &str) -> Result<String, String> {
     let folder = strata_folder(asked).ok_or_else(|| t!("installs.not_installed", version = asked).to_owned())?;
     install::use_version(install::STRATA, &folder)?;
+    Ok(t!("installs.now_used", folder = folder).to_owned())
+}
+
+/// Makes a Strata Po installed the one Po starts, for every model: its version in Po's folder and
+/// Po's Strata rather than the user's own (never changed, one touch to go back to it).
+pub fn use_po_strata(asked: &str) -> Result<String, String> {
+    let folder = strata_folder(asked).ok_or_else(|| t!("installs.not_installed", version = asked).to_owned())?;
+    install::use_version(install::STRATA, &folder)?;
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    prefs.engine_mut("strata").source = Some("po".into());
+    prefs.save().map_err(|e| e.to_string())?;
     Ok(t!("installs.now_used", folder = folder).to_owned())
 }
 
