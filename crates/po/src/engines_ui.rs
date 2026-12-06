@@ -1376,6 +1376,27 @@ pub(crate) async fn stop_own_po_strata(model: &str) -> OwnStop {
 
 /// Stops the server on the Strata-of-Po port: by Strata itself, else (no Strata of Po's left, or
 /// it failed) the process listening there - that port is Po's alone. Waits for it to be free.
+/// Frees the port of the Strata Po installed when its server runs empty: its model unloaded (from
+/// the app, `/model unload`, its own idle timeout) leaves the server up, holding the port with no
+/// model in memory, and a model shown nowhere must not block what needs the port (an
+/// optimization, a model's preparation). Stopped only when Strata says itself that nothing is
+/// loaded or being answered and no process of Po is loading or measuring with it. True when the
+/// port is free.
+pub(crate) async fn free_idle_po_strata() -> bool {
+    let port = po_local::install::PO_STRATA_PORT;
+    if po_local::supervisor::port_is_free(port) {
+        return true;
+    }
+    if crate::po_strata::busy().is_some() {
+        return false;
+    }
+    let Some(live) = strata::probe(&[port]).await.into_iter().next() else { return false };
+    if live.loaded || live.in_flight > 0 || server_writing(port).await {
+        return false;
+    }
+    stop_po_strata_port().await
+}
+
 pub(crate) async fn stop_po_strata_port() -> bool {
     let port = po_local::install::PO_STRATA_PORT;
     let stopped = match po_local::install::active_strata() {

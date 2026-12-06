@@ -311,8 +311,9 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     let port = po_local::install::PO_STRATA_PORT;
     let at_start = cards_used();
     let ram_at_start = ram_free();
-    // Never over another process's hold (a load, a check) or a model serving there.
-    if crate::po_strata::busy().is_some() || !po_local::supervisor::port_is_free(port) {
+    // Never over another process's hold (a load, a check) or a model serving there; a server left
+    // empty (its model unloaded) is stopped.
+    if crate::po_strata::busy().is_some() || !crate::engines_ui::free_idle_po_strata().await {
         return Err(t!("optimize.unload_first").to_owned());
     }
     // Held for the whole run, between two tries too (its port free then): every process of Po
@@ -1156,8 +1157,10 @@ async fn check_strata(kept: &OptimizeInfo) -> Result<((f64, f64), Option<Quality
     let model = po_local::install::StrataModel::of(&config).ok_or_else(|| t!("engines.strata.missing").to_owned())?;
     let (context_k, port) = ((kept.context / 1024).max(8), po_local::install::PO_STRATA_PORT);
     // Po's Strata held by another process (a load, an optimization between two tries) or
-    // serving: never taken over - its record and its server are theirs.
-    if crate::po_strata::read().is_some() || !po_local::supervisor::port_is_free(port) {
+    // serving: never taken over - its record and its server are theirs. A server left empty (its
+    // model unloaded) is stopped first, its record with it.
+    let idle_freed = crate::engines_ui::free_idle_po_strata().await;
+    if crate::po_strata::read().is_some() || !idle_freed || !po_local::supervisor::port_is_free(port) {
         return Err(t!("optimize.unload_first").to_owned());
     }
     let flags: Vec<String> = kept.best_tuned.split_whitespace().map(str::to_owned).collect();

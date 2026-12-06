@@ -792,7 +792,8 @@ pub async fn add_strata_model_with(size: &str, family: Option<&str>, progress: &
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     // Never over a model served there (a session's, one kept by `po load`), another model loaded,
     // a game, or cards taken: the preparation loads the model.
-    if !po_local::supervisor::port_is_free(install::PO_STRATA_PORT) || crate::po_strata::read().is_some() {
+    // A server left empty there (its model unloaded) is stopped first, its record with it.
+    if !crate::engines_ui::free_idle_po_strata().await || crate::po_strata::read().is_some() {
         return Err(t!("installs.strata.add_busy").to_owned());
     }
     if !crate::running::loaded_with(&[]).await.is_empty() || po_local::prefs::LocalPrefs::load().game_mode {
