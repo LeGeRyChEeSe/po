@@ -141,7 +141,7 @@ fun CockpitScreen(state: AppState) {
                 Modifier.weight(1f),
                 state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (tab == 1) {
                     // Every conversation kept on the PC, the latest first: a touch takes it up.
@@ -226,13 +226,16 @@ fun CockpitScreen(state: AppState) {
                 tab,
             ) { tab = it }
         }
-        // A new conversation, under the thumb: in a project chosen from the list.
+        // A new conversation, under the thumb: in a project chosen from the list. One call to act
+        // per screen: while no model runs, starting it is that call (its card), this one steps back.
+        val modelIdle = pc != null && state.usage?.models.isNullOrEmpty() && state.usage?.load == null
         Surface(
             Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 92.dp).clip(RoundedCornerShape(28.dp)).clickable { state.go(Screen.Projects) },
-            color = MaterialTheme.colorScheme.primary,
-            shadowElevation = 6.dp,
+            color = if (modelIdle) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primary,
+            border = if (modelIdle) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+            shadowElevation = if (modelIdle) 2.dp else 6.dp,
         ) {
-            Text(stringResource(R.string.cp_new), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.cp_new), Modifier.padding(horizontal = 22.dp, vertical = 16.dp), color = if (modelIdle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
         }
     }
     }
