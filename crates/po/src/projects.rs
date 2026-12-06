@@ -364,6 +364,35 @@ pub fn connect_share(path: &str, user: Option<&str>, password: Option<&str>, rem
 mod tests {
     use super::*;
 
+    /// A protected share of the network (`PO_TEST_SMB=\\server\share|user|password`): refused
+    /// without its login, connected with it, its folders listed, a folder of it made a project;
+    /// everything undone after (the connection, the remembered password, the project).
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn a_protected_share_is_connected_browsed_and_imported() {
+        let Ok(spec) = std::env::var("PO_TEST_SMB") else { return };
+        let mut parts = spec.splitn(3, '|');
+        let (share, user, password) = (parts.next().unwrap().to_owned(), parts.next().unwrap().to_owned(), parts.next().unwrap().to_owned());
+        let server = share.trim_start_matches('\\').split('\\').next().unwrap().to_owned();
+        let _ = std::process::Command::new("net").args(["use", &share, "/delete", "/y"]).output();
+        let _ = std::process::Command::new("cmdkey").arg(format!("/delete:{server}")).output();
+        assert!(connect_share(&share, None, None, false).is_err(), "no login: refused");
+        assert!(connect_share(&share, Some(&user), Some("wrong"), false).is_err(), "a wrong password: refused");
+        connect_share(&share, Some(&user), Some(&password), true).unwrap();
+        let inside = browse_with(Some(&share), false).unwrap();
+        assert!(inside.iter().any(|p| p.name == "projet-demo"), "{inside:?}");
+        let folder = format!("{share}\\projet-demo");
+        let project = add(&folder, Some("Démo SMB"), false, false).unwrap();
+        assert!(Path::new(&project.path).join("hello.py").is_file());
+        // Remembered by Windows: connected again by itself after the connection is dropped.
+        let _ = std::process::Command::new("net").args(["use", &share, "/delete", "/y"]).output();
+        assert!(Path::new(&folder).is_dir(), "the remembered password reconnects it");
+        remove(&project.path).unwrap();
+        let _ = std::process::Command::new("net").args(["use", &share, "/delete", "/y"]).output();
+        let _ = std::process::Command::new("cmdkey").arg(format!("/delete:{server}")).output();
+    }
+
     #[test]
     fn pos_own_folders_are_no_projects() {
         assert!(technical("C:\\Users\\me\\AppData\\Roaming\\po\\labs\\workspace"));
