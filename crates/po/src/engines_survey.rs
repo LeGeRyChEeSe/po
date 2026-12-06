@@ -473,3 +473,15 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod strata_shown_tests {
+    /// On this PC: the Strata version shown is the one Po starts (`cargo test -- --ignored`).
+    #[tokio::test]
+    #[ignore]
+    async fn the_strata_shown_is_the_one_used() {
+        let (engines, _) = super::survey().await;
+        let strata = engines.iter().find(|e| e.kind == "strata").expect("strata");
+        println!("version {:?} | uses po {} | versions {:?}", strata.version, crate::engine_installs::uses_po_strata(), strata.versions.iter().map(|v| (v.version.clone(), v.by_po, v.active)).collect::<Vec<_>>());
+    }
+}
