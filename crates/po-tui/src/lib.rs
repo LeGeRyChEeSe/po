@@ -3939,6 +3939,17 @@ async fn prepare_turn(
                     }
                 }
                 Some(request) = control_rx.recv() => {
+                    // Closed from the phone while the model loads: the load stops, a question it
+                    // asked is withdrawn, and the session ends before anything else waiting.
+                    if matches!(request.action, control::Action::Close) {
+                        let _ = control::close_as_quit();
+                        request_load_cancel();
+                        app.pending_question = None;
+                        app.queued.push_front("/quit".to_owned());
+                        let _ = request.reply.send((po_i18n::t!("tui.control.closing").to_owned(), false));
+                        backend.draw(app, terminal)?;
+                        continue;
+                    }
                     let answer = match request.action {
                         control::Action::Input(po_wire::Input::Interrupt) => {
                             request_load_cancel();
@@ -5364,6 +5375,10 @@ async fn event_loop(
             app.labs_dismissed = app.labs_book.revision;
             // Its model first: started if it is not serving (the message waits meanwhile).
             if !agent.is_paused() && !prepare_turn(&mut app, agent, host, &mut backend, terminal, &mut events, &mut control_rx, &mut questions).await? {
+                // Closed from the phone meanwhile: the session ends, the message with it.
+                if control::closed_remotely() {
+                    break;
+                }
                 app.input.insert_str(&text);
                 backend.draw(&app, terminal)?;
                 continue;
@@ -5380,6 +5395,11 @@ async fn event_loop(
             run_turn(&mut app, agent, host, prompt, &mut events, &mut approvals, &mut questions,
                      &mut monitor_rx, &mut control_rx, &mut voice_rx, &mut backend, terminal, &mut mouse, &mut labs_run).await?;
             labs_save_done(&mut app, host);
+            // Closed from the phone during the turn: it stopped, the session ends (saved below).
+            if control::closed_remotely() {
+                host.after_turn(agent);
+                break;
+            }
             if let Some(title) = &app.title {
                 agent.title = Some(title.clone());
             }
@@ -5427,7 +5447,9 @@ async fn event_loop(
                 if matches!(request.action, control::Action::Command(_) | control::Action::Prompt(_)) {
                     app.started = true;
                 }
-                let answer = match request.action.clone() {
+                // Closed from the phone: as `/quit` typed here.
+                let action = match request.action.clone() { control::Action::Close => control::close_as_quit(), a => a };
+                let answer = match action {
                     // `/labs main` (`/labs hand`) from the phone: take the hand on Po Labs.
                     control::Action::Command(command) if is_take_hand(&command) => match &labs_run {
                         Some(run) => {
@@ -5497,7 +5519,6 @@ async fn event_loop(
                     control::Action::Input(input) => remote_answer(&mut app, &input),
                     control::Action::Menu(line) => (menu_json(keep_alive(host.command_menu(&line, agent)).await.as_ref()), false),
                     control::Action::Commands => (commands_json(&app), false),
-                    control::Action::Close => (po_i18n::t!("tui.control.terminal_session").to_owned(), true),
                     other => control_read(&app, &backend, &other),
                 };
                 let _ = request.reply.send(answer);
@@ -6315,7 +6336,9 @@ async fn drive_turn(
             // Remote control during a turn: reading answers right away, a setting waits for the
             // next safe point, a message waits for the end of the turn.
             Some(request) = control.recv() => {
-                let answer = match request.action.clone() {
+                // Closed from the phone during a turn: the turn stops, then the session ends.
+                let action = match request.action.clone() { control::Action::Close => control::close_as_quit(), a => a };
+                let answer = match action {
                     control::Action::Command(command) if stops_the_turn(&command) => {
                         stop_then(app, command);
                         (po_i18n::t!("tui.control.stops_turn").to_owned(), false)
@@ -6382,7 +6405,6 @@ async fn drive_turn(
                     control::Action::Input(input) => remote_answer(app, &input),
                     control::Action::Menu(line) => (menu_json(turn_menu(app, &line).as_ref()), false),
                     control::Action::Commands => (commands_json(app), false),
-                    control::Action::Close => (po_i18n::t!("tui.control.terminal_session").to_owned(), true),
                     other => control_read(app, backend, &other),
                 };
                 let _ = request.reply.send(answer);

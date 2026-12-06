@@ -1142,7 +1142,8 @@ pub async fn run(
                 po_tui::labs::hand_over(&id);
                 relaunch(&id);
             }
-            // A session driven from the phone has no keyboard to answer the question.
+            // A session driven from the phone, or a terminal one closed from it, has no one at the
+            // keyboard to answer the question.
             let _ = crate::background::handle_session_exit(&mut host.local, &mut agent, !headless).await;
             crate::kv::park_on_exit(&agent).await;
             let a = &mut host.autosave;

@@ -1259,9 +1259,10 @@ impl Backend for Service {
                     Err(e) => Reply::Error { message: e.to_string() },
                 }
             }
+            // A session closes from the phone wherever it was opened: a terminal one ends as with
+            // `/quit` typed there.
             Request::Close { session } => match self.find(&session).await {
-                Some(live) if live.kind == "headless" => done(self.post(&live, "close", json!({})).await),
-                Some(_) => Reply::Error { message: t!("tui.control.terminal_session").to_owned() },
+                Some(live) => done(self.post(&live, "close", json!({})).await),
                 None => gone(),
             },
             Request::ProjectAdd { path, name, create, git } => match crate::projects::add(&path, name.as_deref(), create, git) {

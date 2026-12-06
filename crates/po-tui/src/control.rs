@@ -456,6 +456,20 @@ struct MirrorState {
     quiet: Vec<String>,
 }
 
+/// The session was closed from the phone: it ends as with `/quit`, without asking anything at the
+/// terminal (no one may be in front of it), the model kept or unloaded as the phone chose.
+static CLOSED_REMOTELY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a close from the phone becomes in a terminal session: `/quit`, noted as remote.
+pub fn close_as_quit() -> Action {
+    CLOSED_REMOTELY.store(true, std::sync::atomic::Ordering::Relaxed);
+    Action::Command("/quit".to_owned())
+}
+
+pub fn closed_remotely() -> bool {
+    CLOSED_REMOTELY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static MIRROR: std::sync::OnceLock<Mirror> = std::sync::OnceLock::new();
 static LABS_MIRROR: std::sync::OnceLock<Mirror> = std::sync::OnceLock::new();
 

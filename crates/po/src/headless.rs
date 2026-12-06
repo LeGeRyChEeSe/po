@@ -358,6 +358,8 @@ pub async fn run(
                     }
                     Action::Commands => (commands_json(&commands), false),
                     Action::Close => {
+                        // The phone chose already whether the model goes (it unloads it first).
+                        let _ = po_tui::control::close_as_quit();
                         closing = true;
                         (po_i18n::t!("tui.control.closing").to_owned(), false)
                     }

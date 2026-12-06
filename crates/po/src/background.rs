@@ -650,13 +650,16 @@ pub async fn handle_session_exit(
     // ask, so it outlives the session as meant. With someone at the keyboard the question is still
     // asked, keeping as the default: skipping it there meant that answering "keep" once silenced
     // the question for good (observed 2026-11-10).
-    if is_background && !interactive {
+    // Closed from the phone: its choice is made already - "close and unload" unloads the model
+    // first, so a model still here is one to keep, in the background.
+    let remote = po_tui::control::closed_remotely();
+    if is_background && (!interactive || remote) {
         local.detach();
         return Ok(());
     }
 
     // Nobody to ask: a model this session started stops with it, as before.
-    if !interactive {
+    if !interactive && !remote {
         local.deactivate(agent).await;
         if let Some(server) = local.engines.strata_server.take() {
             server.stop().await;
@@ -670,7 +673,7 @@ pub async fn handle_session_exit(
     let default_choice = if is_background { 2 } else { 1 };
     let prompt_name = name.clone();
 
-    let choice = tokio::task::spawn_blocking(move || {
+    let choice = if remote { 2 } else { tokio::task::spawn_blocking(move || {
         // From the cursor down, what the full screen left is cleared: the question was printed
         // over the input box otherwise.
         print!("[J");
@@ -696,7 +699,7 @@ pub async fn handle_session_exit(
         }
     })
     .await
-    .unwrap_or(default_choice);
+    .unwrap_or(default_choice) };
 
     if choice == 2 && is_background {
         // Its record already says where it runs: the fallbacks above (a default port, no pid)
