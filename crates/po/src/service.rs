@@ -1004,16 +1004,21 @@ impl Service {
         }
         // With tmux, in a window of its own there: seen from the terminal too (Termius), and
         // from here as a session in a terminal. It starts the test by itself.
-        // Its first message, sent from here: the change and how to try it (a trial's build, older
-        // than the notebook, may not read it - it then had nothing to test, 2026-12-05).
-        let first = crate::labs::brief_text(&trial);
+        // The change and its test plan are in the build's context from the start (the brief beside
+        // it); a build older than the brief cannot read them (nor a newer notebook, 2026-12-05):
+        // it is sent them as its first message instead.
+        let reads_brief = crate::labs::reads_brief(&binary);
+        let first = if reads_brief { t!("labs.test.start").to_owned() } else { crate::labs::brief_text(&trial) };
         if crate::labs::tmux_running() {
             crate::labs::open_in_tmux(&trial, None, false)?;
             for _ in 0..120 {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 if let Some(live) = crate::labs::running_test(&sandbox) {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    let _ = send_prompt(&live, &first).await;
+                    // A terminal window that reads the brief starts the test by itself.
+                    if !reads_brief {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        let _ = send_prompt(&live, &first).await;
+                    }
                     return Ok(format!("live:{}", live.pid));
                 }
             }

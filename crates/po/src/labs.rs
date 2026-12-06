@@ -118,7 +118,7 @@ pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<String, String> {
     }
     if tmux {
         open_in_tmux(trial, None, true)?;
-        start_when_open(sandbox.clone(), brief_text(trial));
+        start_old_build(trial, sandbox.clone());
         return Ok(t!("labs.test.shown").to_owned());
     }
     #[cfg(windows)]
@@ -136,7 +136,7 @@ pub fn open_test_window(trial: &po_tui::labs::Trial) -> Result<String, String> {
             .spawn()
             .map(|_| t!("labs.test.window").to_owned())
             .map_err(|e| e.to_string())?;
-        start_when_open(sandbox.clone(), brief_text(trial));
+        start_old_build(trial, sandbox.clone());
         Ok(opened)
     }
     #[cfg(not(windows))]
@@ -158,12 +158,6 @@ pub fn test_context() -> Option<String> {
     Some(brief_of(&trial))
 }
 
-/// Whether the Po that opened this test window starts the test itself (it sends the brief as
-/// the first message): the window then does not send one of its own.
-pub fn started_by_opener() -> bool {
-    std::env::var_os(po_tui::labs::TEST_BRIEF).is_some()
-}
-
 /// The brief written beside the trial's build, for its window to read (path returned).
 pub(crate) fn write_brief(trial: &po_tui::labs::Trial) -> Result<PathBuf, String> {
     let dir = trial_dir(&trial.head).ok_or("no folder for Po Labs")?;
@@ -173,15 +167,29 @@ pub(crate) fn write_brief(trial: &po_tui::labs::Trial) -> Result<PathBuf, String
     Ok(path)
 }
 
-/// The first message of a test window: what to test, how, and to start now. Sent by the Po that
-/// opens it, whatever the age of the trial's build.
+/// The brief and the start of the test in one message, for a build that cannot read the brief.
 pub(crate) fn brief_text(trial: &po_tui::labs::Trial) -> String {
     format!("{}\n\n{}", t!("labs.test.start"), brief_of(trial))
 }
 
-/// Once the test's session is open in `sandbox` (a window, a console), its first message: the
-/// change and how to try it - the test starts by itself.
-pub(crate) fn start_when_open(sandbox: PathBuf, text: String) {
+/// Whether a trial's build reads the brief beside it (`PO_LABS_TEST_BRIEF`): then it has the change
+/// and its test plan in its context before the session starts, and starts the test by itself.
+/// Older builds (2026-12-01) read them from the notebook only, and cannot read a newer notebook.
+pub(crate) fn reads_brief(binary: &str) -> bool {
+    let needle = po_tui::labs::TEST_BRIEF.as_bytes();
+    std::fs::read(binary).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+}
+
+/// The first message an older build is sent when its session is open in `sandbox`: the brief it
+/// could not read, then the start of the test. A build that reads the brief is sent nothing.
+pub(crate) fn start_old_build(trial: &po_tui::labs::Trial, sandbox: PathBuf) {
+    if trial.binary.as_deref().is_none_or(reads_brief) {
+        return;
+    }
+    start_when_open(sandbox, brief_text(trial));
+}
+
+fn start_when_open(sandbox: PathBuf, text: String) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
     handle.spawn(async move {
         for _ in 0..240 {
@@ -201,12 +209,14 @@ fn brief_of(trial: &po_tui::labs::Trial) -> String {
         "[Po Labs test window] You run the build of a change Po Labs made, set apart: the user's own Po is untouched. \
          The change: {}\nHow to try it:\n{}\n\
          Test this change, and only this one: the workspace here is an empty sandbox, not the user's project. \
-         Say the plan in a few lines, then run yourself, now, what you can check (commands, a demonstration with \
-         this build) without waiting to be asked. Then tell the user precisely what to do for what only they can \
-         judge, one step at a time, and look at what they report. The verdict (keep, undo, revise) is given in \
-         their main Po session, on the Po Labs card. Speak to the user in the language of their messages.",
+         Say the plan in a few lines, then run the test plan's checks yourself, now, without waiting to be asked: \
+         this session runs the changed build, so make the change happen here, in the situation it is about, for the \
+         user to see it working - looking at files or packages alone does not test it. Then tell the user precisely \
+         what to look at or do for what only they can judge, one step at a time, and look at what they report. The \
+         verdict (keep, undo, revise) is given in their main Po session, on the Po Labs card. Write to the user in {}.",
         trial.summary,
-        if trial.test_plan.trim().is_empty() { "(no plan was written: find how to try it from the change)" } else { trial.test_plan.trim() }
+        if trial.test_plan.trim().is_empty() { "(no plan was written: find how to try it from the change)" } else { trial.test_plan.trim() },
+        if po_i18n::lang() == po_i18n::Lang::Fr { "French" } else { "English" }
     )
 }
 
@@ -584,7 +594,7 @@ impl ApplyTool {
     /// window of its own ([Test] on the Po Labs card). The user's Po is not touched until kept.
     fn set_apart(&self, id: &str, summary: &str, ids: &[u32], visible: po_tui::labs::Visible, test_plan: &str) -> ToolOutcome {
         if test_plan.is_empty() {
-            return ToolOutcome::error(id, "Give `test_plan`: how the change is tried (what you check yourself, then what only the user can do and judge). Then call po_apply again.");
+            return ToolOutcome::error(id, "Give `test_plan`: how the change is tested - what a test session running the changed build does by itself to see it at work (commands, what to create or make happen), then what only the user can do and judge. Then call po_apply again.");
         }
         let base = crate::labs_git::head(&self.source).unwrap_or_default();
         let head = match crate::labs_git::commit(&self.source, summary) {
@@ -1005,7 +1015,7 @@ impl Tool for ApplyTool {
                 "type": "object",
                 "properties": {
                     "summary": {"type": "string", "description": "What changed, in one English sentence"},
-                    "test_plan": {"type": "string", "description": "How to try the change, in English: first what you can check yourself in a test window (commands, a demonstration), then the precise steps only the user can do and judge (what to do, what they should see)"},
+                    "test_plan": {"type": "string", "description": "How the change is tested, in English. A test session running the changed build reads it before anything else and carries it out by itself: first the checks it runs there without the user (the exact commands, what to create or make happen so the change is seen at work in that session, what each should show), then the precise steps only the user can do and judge (what to do, what they should see). Write it for this change: never only checks of files or builds."},
                     "ids": {"type": "array", "items": {"type": "integer"}, "description": "The requests this change implements"},
                     "visible": {"type": "string", "enum": ["at_once", "next_turn", "tool_calls"], "description": "When the user can see the change at work: at_once (on screen as soon as Po restarts), next_turn (once they send a message), tool_calls (once tools are called, e.g. how tool calls look)"}
                 },

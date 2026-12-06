@@ -93,6 +93,9 @@ pub struct ToolOutcome {
     pub attachments: Vec<crate::ContentBlock>,
     /// Line diff of the file a tool changed (`edit`, `write`), for display only.
     pub diff: Option<String>,
+    /// The image read is shown to the user even though nothing goes to the model (a model that
+    /// cannot see still shows a picture, an animated GIF, it made).
+    pub shown: bool,
 }
 
 impl ToolOutcome {
@@ -104,7 +107,14 @@ impl ToolOutcome {
             display: None,
             attachments: Vec::new(),
             diff: None,
+            shown: false,
         }
+    }
+
+    /// Shown to the user (see [`Self::shown`]).
+    pub fn with_shown(mut self) -> Self {
+        self.shown = true;
+        self
     }
 
     pub fn with_attachment(mut self, block: crate::ContentBlock) -> Self {
@@ -122,6 +132,7 @@ impl ToolOutcome {
             display: None,
             attachments: Vec::new(),
             diff: None,
+            shown: false,
         }
     }
 

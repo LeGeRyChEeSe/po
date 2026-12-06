@@ -482,8 +482,8 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                                 agentShown = state.subagents.lastOrNull { it.agent == agent }?.id
                                 if (agentShown == null && state.subagents.isNotEmpty()) agentsOpen = true
                             }, onTool = showTool)
-                            is DisplayItem.GroupedThinking -> GroupedThinkingRow(block)
-                            is DisplayItem.GroupedTools -> GroupedToolsRow(block, dynamicAction = state.status?.dynamicAction, onTool = showTool)
+                            is DisplayItem.GroupedThinking -> GroupedThinkingRow(block, startOpen = state.verbosity == Verbosity.High)
+                            is DisplayItem.GroupedTools -> GroupedToolsRow(block, dynamicAction = state.status?.dynamicAction, onTool = showTool, startOpen = state.verbosity == Verbosity.High)
                             is DisplayItem.LowWork -> LowWorkRow(
                                 block,
                                 dynamicAction = state.status?.dynamicAction,
@@ -1325,8 +1325,8 @@ private fun SubagentView(state: AppState, id: String, onClose: () -> Unit) {
                         items(blocks, key = { "$current-${it.id}" }) { block ->
                             when (block) {
                                 is DisplayItem.Single -> ConversationRow(state, block.item, actions = false, onTool = { toolShown = it })
-                                is DisplayItem.GroupedThinking -> GroupedThinkingRow(block)
-                                is DisplayItem.GroupedTools -> GroupedToolsRow(block, dynamicAction = null, onTool = { toolShown = it })
+                                is DisplayItem.GroupedThinking -> GroupedThinkingRow(block, startOpen = state.verbosity == Verbosity.High)
+                                is DisplayItem.GroupedTools -> GroupedToolsRow(block, dynamicAction = null, onTool = { toolShown = it }, startOpen = state.verbosity == Verbosity.High)
                                 is DisplayItem.LowWork -> LowWorkRow(block, dynamicAction = null, onTool = { toolShown = it }) { items ->
                                     WorkDetail(state, items, onTool = { toolShown = it })
                                 }
@@ -2078,8 +2078,8 @@ internal fun Modifier.foldOnTap(fold: () -> Unit): Modifier = pointerInput(Unit)
 }
 
 @Composable
-private fun GroupedThinkingRow(group: DisplayItem.GroupedThinking) {
-    var open by rememberSaveable(group.id) { mutableStateOf(false) }
+private fun GroupedThinkingRow(group: DisplayItem.GroupedThinking, startOpen: Boolean = false) {
+    var open by rememberSaveable(group.id, startOpen) { mutableStateOf(startOpen) }
     val running = group.items.any { it.streaming }
     val text = group.items.joinToString("\n\n") { it.text.trim() }.trim()
     Column(Modifier.fillMaxWidth()) {
@@ -2110,8 +2110,8 @@ private fun GroupedThinkingRow(group: DisplayItem.GroupedThinking) {
 }
 
 @Composable
-private fun GroupedToolsRow(group: DisplayItem.GroupedTools, dynamicAction: String? = null, onTool: (ItemRec) -> Unit) {
-    var open by rememberSaveable(group.id) { mutableStateOf(false) }
+private fun GroupedToolsRow(group: DisplayItem.GroupedTools, dynamicAction: String? = null, onTool: (ItemRec) -> Unit, startOpen: Boolean = false) {
+    var open by rememberSaveable(group.id, startOpen) { mutableStateOf(startOpen) }
     val running = group.items.firstOrNull { it.status == ToolStatus.RUNNING }
     val failed = group.items.count { it.status == ToolStatus.ERROR || it.status == ToolStatus.DENIED }
     val counts = group.items.mapNotNull { diffCounts(it.detail) }.fold(0 to 0) { (a, r), (x, y) -> (a + x) to (r + y) }
@@ -2195,8 +2195,8 @@ private fun WorkDetail(state: AppState, items: List<ItemRec>, onTool: (ItemRec) 
         groupRows(items, Verbosity.High).forEach { inner ->
             when (inner) {
                 is DisplayItem.Single -> ConversationRow(state, inner.item, actions = false, onDelegation = onDelegation, onTool = onTool)
-                is DisplayItem.GroupedThinking -> GroupedThinkingRow(inner)
-                is DisplayItem.GroupedTools -> GroupedToolsRow(inner, dynamicAction = null, onTool = onTool)
+                is DisplayItem.GroupedThinking -> GroupedThinkingRow(inner, startOpen = true)
+                is DisplayItem.GroupedTools -> GroupedToolsRow(inner, dynamicAction = null, onTool = onTool, startOpen = true)
                 is DisplayItem.LowWork -> {}
             }
         }

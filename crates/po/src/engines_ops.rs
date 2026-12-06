@@ -583,12 +583,15 @@ pub async fn start_worker(agent: &mut Agent, local: &mut LocalManager, engines: 
     // Another name than the main model's, should it be the same file.
     let id = if agent.router().get(&label).is_some() { format!("{label}-gpu{visible}") } else { label.clone() };
     let base_url = format!("http://127.0.0.1:{port}/v1");
+    // What it reads, as its server says (its picture reader loaded or not).
+    let served = crate::config::served_model(&base_url, &label).await;
+    let (vision, video, audio) = served.as_ref().map_or((false, false, false), |m| (m.vision, m.video, m.audio));
     agent.router_mut().add_model(ModelSpec {
         id: id.clone(),
         display_name: format!("{label} ({})", gpu.name.trim_start_matches("NVIDIA ").trim_start_matches("GeForce ")),
         origin: Origin::Local { backend: "llama.cpp".into(), endpoint: base_url.clone() },
         tier: crate::config::guess_tier(&label),
-        capabilities: Capabilities { tools: true, ..Default::default() },
+        capabilities: Capabilities { tools: true, vision, video, audio, ..Default::default() },
         context_window: entry.plan.context,
         max_output_tokens: 4096,
         pricing: Pricing::FREE,

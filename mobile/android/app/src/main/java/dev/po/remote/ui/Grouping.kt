@@ -22,13 +22,12 @@ internal sealed interface DisplayItem {
 
 /**
  * Between two messages, the reasoning folds into one line and the tool calls into another, said
- * in words ("2 commandes exécutées, 1 fichier lu"). Only the verbose level shows every step.
+ * in words ("2 commandes exécutées, 1 fichier lu"). The verbose level groups them the same way and
+ * shows them open (the rows' `startOpen`): one look for every level, not older cards at `high`.
  */
 internal fun groupRows(rows: List<ItemRec>, verbosity: Verbosity, running: Boolean = false): List<DisplayItem> {
     if (verbosity == Verbosity.Low) return lowRows(rows, running)
-    // Medium: one line for the reasoning, one for the tools of a step. High: every step its own
-    // card, open (WorkBlock's initialOpen).
-    val grouped = verbosity == Verbosity.Medium
+    // Medium and high: one line for the reasoning, one for the tools of a step (open at high).
     val result = mutableListOf<DisplayItem>()
     val thinking = mutableListOf<ItemRec>()
     val tools = mutableListOf<ItemRec>()
@@ -45,11 +44,6 @@ internal fun groupRows(rows: List<ItemRec>, verbosity: Verbosity, running: Boole
     }
 
     for ((index, row) in rows.withIndex()) {
-        if (!grouped && (row.kind == ItemKind.THINKING || row.kind == ItemKind.TOOL)) {
-            flush()
-            result.add(DisplayItem.Single(row, "${row.kind.name.lowercase()}-$index"))
-            continue
-        }
         when (row.kind) {
             ItemKind.THINKING -> {
                 if (thinkingStart < 0) thinkingStart = index

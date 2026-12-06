@@ -1494,20 +1494,17 @@ pub(crate) async fn register_strata(agent: &mut Agent, engines: &mut Engines, mo
     if already {
         return;
     }
-    // The window the server really serves: announcing more would overflow it.
-    let context = async {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().ok()?;
-        let body = client.get(format!("{base_url}/models")).send().await.ok()?.text().await.ok()?;
-        crate::config::parse_served_models(&body).into_iter().find(|m| m.id == model).and_then(|m| m.context)
-    }
-    .await
-    .unwrap_or(32_768);
+    // The window the server really serves (announcing more would overflow it), and what the model
+    // reads: pictures refused to a model that sees them otherwise.
+    let served = crate::config::served_model(&base_url, model).await;
+    let context = served.as_ref().and_then(|m| m.context).unwrap_or(32_768);
+    let (vision, video, audio) = served.as_ref().map_or((false, false, false), |m| (m.vision, m.video, m.audio));
     let spec = ModelSpec {
         id: model.to_owned(),
         display_name: format!("{model} (strata)"),
         origin: Origin::Local { backend: "strata".into(), endpoint: base_url.clone() },
         tier: crate::config::guess_tier(model),
-        capabilities: Capabilities { tools: true, ..Default::default() },
+        capabilities: Capabilities { tools: true, vision, video, audio, ..Default::default() },
         context_window: context,
         max_output_tokens: crate::config::output_budget(context),
         pricing: Pricing::FREE,

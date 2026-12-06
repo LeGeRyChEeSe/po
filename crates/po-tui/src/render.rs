@@ -187,8 +187,8 @@ impl Part {
 fn blocks_for(lines: &[Line], verbosity: Verbosity, live: bool) -> Vec<Part> {
     let all = blocks(lines);
     match verbosity {
-        Verbosity::High => all.into_iter().map(|(s, e)| Part::plain(s, e)).collect(),
-        Verbosity::Medium => {
+        // High groups the work as medium does, shown open: one look for every level.
+        Verbosity::High | Verbosity::Medium => {
             let mut out: Vec<Part> = Vec::with_capacity(all.len());
             for (start, end) in all {
                 if let Some(last) = out.last_mut()
@@ -282,7 +282,6 @@ fn blocks(lines: &[Line]) -> Vec<(usize, usize)> {
 /// Symbols, with their ASCII fallback.
 struct Glyphs {
     gutter: &'static str,
-    thought: &'static str,
     ok: &'static str,
     fail: &'static str,
     folded: &'static str,
@@ -298,7 +297,6 @@ impl Glyphs {
         if unicode >= UnicodeLevel::Bmp {
             Self {
                 gutter: "▌ ",
-                thought: "┊ ",
                 ok: "✓",
                 fail: "✗",
                 folded: "▸",
@@ -311,7 +309,6 @@ impl Glyphs {
         } else {
             Self {
                 gutter: "| ",
-                thought: ": ",
                 ok: "+",
                 fail: "x",
                 folded: ">",
@@ -485,7 +482,8 @@ fn render_block(
     is_last: bool,
     po_header: bool,
 ) -> Vec<TuiLine<'static>> {
-    if opts.verbosity == Verbosity::Medium && is_work(family(block[0].kind)) {
+    // The work of a turn, at every level: one line that says it, the steps under it once open.
+    if is_work(family(block[0].kind)) {
         return render_work(block, opts, colors, g, is_last);
     }
     let width = opts.width.max(8) as usize;
@@ -528,80 +526,8 @@ fn render_block(
                 index += 1;
             }
         }
-        Family::Thinking => {
-            let style = colors.style(Color::DarkGray, true).add_modifier(Modifier::ITALIC);
-            let header = block
-                .iter()
-                .find(|l| l.kind == LineKind::ThinkingSummary)
-                .map(|l| l.text.clone())
-                .unwrap_or_else(|| po_i18n::t!("view.thinking.header").to_owned());
-            // Its header alone, live or not: a reasoning that unrolled at the bottom then folded
-            // made the whole screen jump (2026-11-30). Opened (a touch, Ctrl+O), it shows, live too.
-            rows.push(TuiLine::from(vec![Span::styled(g.thought, dim), Span::styled(header, dim)]));
-            if opts.expanded {
-                // Streamed, the reasoning is made of lines; received in one piece, or kept folded
-                // while it flows (`/thinking` off), it is stored in the header - shown only when
-                // expanded, live included: folded, nothing of it shows.
-                let folded = block
-                    .iter()
-                    .filter(|_| opts.expanded)
-                    .filter_map(|l| l.detail.as_deref())
-                    .flat_map(str::lines)
-                    .map(str::to_owned);
-                let streamed = block.iter().filter(|l| l.kind == LineKind::Thinking).map(|l| l.text.clone());
-                let mut body = Vec::new();
-                for text in streamed.chain(folded).collect::<Vec<_>>() {
-                    push_wrapped(&mut body, vec![Span::styled(text, style)], Span::styled(g.thought, dim), width);
-                }
-                rows.extend(body);
-            }
-        }
-        Family::Tools => render_tools(&mut rows, block, opts, colors, g, width),
-        Family::Agent => {
-            // "◆ explorer · model", then the goal: its first sentence, or the whole brief once
-            // expanded.
-            let accent = colors.style(Color::Magenta, false);
-            for line in block {
-                let (name, model) = line.text.split_once(" · ").unwrap_or((line.text.as_str(), ""));
-                let mut head = vec![
-                    Span::styled(format!("{} ", g.agent), accent),
-                    Span::styled(name.to_owned(), accent.add_modifier(Modifier::BOLD)),
-                ];
-                if !model.is_empty() {
-                    head.push(Span::styled(format!(" · {model}"), dim));
-                }
-                rows.push(TuiLine::from(head));
-                let task = line.detail.as_deref().unwrap_or("");
-                // Folded: what the subagent says it is doing, written by it live. The whole brief,
-                // often long, is read expanded.
-                let preview = match &line.progress {
-                    _ if opts.expanded => None,
-                    Some(progress) => Some(progress.clone()),
-                    None if !task.is_empty() => Some(goal_summary(task)),
-                    None => None,
-                };
-                if opts.expanded {
-                    for part in task.lines().filter(|l| !l.trim().is_empty()) {
-                        push_wrapped(&mut rows, vec![Span::styled(part.to_owned(), dim)], Span::raw("  "), width);
-                    }
-                } else if let Some(preview) = preview {
-                    let mut wrapped = wrap_spans(
-                        vec![Span::styled(preview, dim.add_modifier(Modifier::ITALIC))],
-                        width.saturating_sub(2),
-                    );
-                    if wrapped.len() > 2 {
-                        wrapped.truncate(2);
-                        if let Some(last) = wrapped.last_mut() {
-                            last.push(Span::styled(if g.boxed { "…" } else { "~" }, dim));
-                        }
-                    }
-                    for mut row in wrapped {
-                        row.insert(0, Span::raw("  "));
-                        rows.push(TuiLine::from(row));
-                    }
-                }
-            }
-        }
+        // Never here: the work goes through `render_work` above, at every level.
+        Family::Thinking | Family::Tools | Family::Agent => {}
         Family::Meta => {
             for line in block {
                 let (mark, style) = match line.kind {
@@ -667,14 +593,14 @@ fn render_block(
 /// The steps of a merged part one after the other, each as at the `high` level: what Ctrl+O
 /// shows of folded work.
 fn render_steps(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_last: bool) -> Vec<TuiLine<'static>> {
-    let normal = Options { verbosity: Verbosity::High, ..*opts };
-    let parts = blocks(block);
+    let open = Options { verbosity: Verbosity::Medium, expanded: true, ..*opts };
+    let parts = blocks_for(block, Verbosity::Medium, false);
     let mut rows = Vec::new();
-    for (i, &(start, end)) in parts.iter().enumerate() {
+    for (i, part) in parts.iter().enumerate() {
         if i > 0 {
             rows.push(TuiLine::from(""));
         }
-        rows.extend(render_block(&block[start..end], &normal, colors, g, is_last && i + 1 == parts.len(), false));
+        rows.extend(render_block(&block[part.start..part.end], &open, colors, g, is_last && i + 1 == parts.len(), false));
     }
     rows
 }
@@ -709,10 +635,7 @@ fn render_low(
 /// (what happens now is said by the status bar). Expanded, the steps are shown as at the `high`
 /// level.
 fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_last: bool) -> Vec<TuiLine<'static>> {
-    if opts.expanded {
-        return render_steps(block, opts, colors, g, is_last);
-    }
-
+    let _ = is_last;
     let dim = colors.style(Color::DarkGray, true);
     // A delegation is counted once, as a subagent: its `task` call is not another tool.
     let tools = block
@@ -748,7 +671,7 @@ fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_
     // status bar, the one line that moves.
     let label = if parts.is_empty() { po_i18n::t!("view.work.label").to_owned() } else { parts.join(", ") };
     let mut header = vec![
-        Span::styled(format!("  {} ", g.folded), dim),
+        Span::styled(format!("  {} ", if opts.expanded { g.unfolded } else { g.folded }), dim),
         Span::styled(label, colors.style(Color::Gray, false)),
     ];
     if failures > 0 {
@@ -769,7 +692,92 @@ fn render_work(block: &[Line], opts: &Options, colors: &Palette, g: &Glyphs, is_
         .fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
     header.extend(diff_counts(added, removed, colors, g));
     let width = opts.width.max(8) as usize;
-    vec![TuiLine::from(truncate_spans(header, width, g))]
+    let mut rows = vec![TuiLine::from(truncate_spans(header, width, g))];
+    if opts.expanded {
+        render_work_steps(&mut rows, block, colors, g, width);
+    } else {
+        // A subagent, folded too: what it says it is doing (live), else its goal, on one line.
+        let accent = colors.style(Color::Magenta, false);
+        for line in block.iter().filter(|l| l.kind == LineKind::Delegation) {
+            let name = line.text.split_once(" · ").map_or(line.text.as_str(), |(n, _)| n);
+            let said = line.progress.clone().or_else(|| line.detail.as_deref().filter(|t| !t.is_empty()).map(goal_summary));
+            let mut spans = vec![Span::raw("    "), Span::styled(format!("{} ", g.agent), accent), Span::styled(name.to_owned(), accent.add_modifier(Modifier::BOLD))];
+            if let Some(said) = said {
+                spans.push(Span::styled(format!(" · {said}"), dim.add_modifier(Modifier::ITALIC)));
+            }
+            rows.push(TuiLine::from(truncate_spans(spans, width, g)));
+        }
+    }
+    rows
+}
+
+/// The steps of the work of a turn, under its line once open (`high`, Ctrl+O, a touch): each
+/// reasoning with its text, each call with what it did and its change, each subagent with its
+/// brief - in the look of the folded line, at every level.
+fn render_work_steps(rows: &mut Vec<TuiLine<'static>>, block: &[Line], colors: &Palette, g: &Glyphs, width: usize) {
+    let dim = colors.style(Color::DarkGray, true);
+    let italic = dim.add_modifier(Modifier::ITALIC);
+    let (spark, bar) = if g.boxed { ("✻", "│") } else { ("*", "|") };
+    const INDENT: &str = "    ";
+    for line in block {
+        match line.kind {
+            LineKind::ThinkingSummary => {
+                rows.push(TuiLine::from(vec![Span::raw(INDENT), Span::styled(format!("{spark} "), dim), Span::styled(line.text.clone(), dim)]));
+                // Received in one piece, or kept folded while it flowed: stored with its header.
+                for text in line.detail.as_deref().unwrap_or("").lines() {
+                    push_wrapped(rows, vec![Span::styled(text.to_owned(), italic)], Span::styled(format!("{INDENT}{bar} "), dim), width);
+                }
+            }
+            LineKind::Thinking => {
+                push_wrapped(rows, vec![Span::styled(line.text.clone(), italic)], Span::styled(format!("{INDENT}{bar} "), dim), width);
+            }
+            LineKind::Delegation => {
+                let accent = colors.style(Color::Magenta, false);
+                let (name, model) = line.text.split_once(" · ").unwrap_or((line.text.as_str(), ""));
+                let mut head = vec![Span::raw(INDENT), Span::styled(format!("{} ", g.agent), accent), Span::styled(name.to_owned(), accent.add_modifier(Modifier::BOLD))];
+                if !model.is_empty() {
+                    head.push(Span::styled(format!(" · {model}"), dim));
+                }
+                rows.push(TuiLine::from(head));
+                for part in line.detail.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()) {
+                    push_wrapped(rows, vec![Span::styled(part.to_owned(), dim)], Span::raw(format!("{INDENT}  ")), width);
+                }
+            }
+            LineKind::Tool | LineKind::ToolRunning | LineKind::ToolError => {
+                push_wrapped(rows, call_spans(line, colors, g), Span::raw(INDENT), width);
+                if let Some(diff) = line.detail.as_deref().filter(|d| d.starts_with("@@ ")) {
+                    render_diff(rows, diff, colors, width, INDENT.len() + 2);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// One call as a step: its mark (done, failed, running), what it did and its target, its time
+/// and the lines it changed.
+fn call_spans(line: &Line, colors: &Palette, g: &Glyphs) -> Vec<Span<'static>> {
+    let dim = colors.style(Color::DarkGray, true);
+    let (icon, icon_style) = match line.kind {
+        LineKind::ToolRunning => (if g.boxed { "…" } else { "." }, dim),
+        LineKind::ToolError => (g.fail, colors.style(Color::Red, false)),
+        _ => (g.ok, colors.style(Color::Green, false)),
+    };
+    let mut spans = vec![Span::styled(format!("{icon} "), icon_style)];
+    let (verb, name, target) = verb_and_target(&line.text);
+    spans.push(Span::styled(verb.unwrap_or(name), colors.style(Color::Gray, false)));
+    if !target.is_empty() {
+        spans.push(Span::styled(format!(" {target}"), dim));
+    }
+    // The `bash` summary already gives its duration ("code 0 in 0.8 s"): not repeated.
+    let has_duration = target.ends_with(" s") && (target.contains(" en ") || target.contains(" in "));
+    if let Some(secs) = line.secs.filter(|s| *s >= 0.05 && !has_duration) {
+        spans.push(Span::styled(format!(" · {}", seconds(secs)), dim));
+    }
+    if let Some((added, removed)) = line.detail.as_deref().and_then(diff_header) {
+        spans.extend(diff_counts(added, removed, colors, g));
+    }
+    spans
 }
 
 /// What a tool call did, by its name (the first word of its line).
@@ -879,90 +887,6 @@ fn describe_tools(block: &[Line]) -> Option<String> {
     .flatten()
     .collect();
     Some(capitalized(&parts.join(", ")))
-}
-
-/// A single call is displayed as is; several fold into one summary line, except while they run
-/// or when the user has expanded everything.
-fn render_tools(
-    rows: &mut Vec<TuiLine<'static>>,
-    block: &[Line],
-    opts: &Options,
-    colors: &Palette,
-    g: &Glyphs,
-    width: usize,
-) {
-    let dim = colors.style(Color::DarkGray, true);
-    let calls = block.iter().filter(|l| l.kind != LineKind::Delegation).count();
-    let failures = block.iter().filter(|l| l.kind == LineKind::ToolError).count();
-    let total: f64 = block.iter().filter_map(|l| l.secs).sum();
-    let unfold = opts.expanded || block.len() == 1;
-
-    if block.len() > 1 {
-        let mut header = vec![
-            Span::styled(format!("  {} ", if unfold { g.unfolded } else { g.folded }), dim),
-            Span::styled(
-                describe_tools(block).unwrap_or_else(|| {
-                    if calls > 1 { po_i18n::t!("view.tools.count_many", n = calls) } else { po_i18n::t!("view.tools.count_one", n = calls).to_owned() }
-                }),
-                colors.style(Color::Gray, false),
-            ),
-        ];
-        if failures > 0 {
-            header.push(Span::styled(
-                format!(
-                    " · {}",
-                    if failures > 1 { po_i18n::t!("view.tools.fail_many", n = failures) } else { po_i18n::t!("view.tools.fail_one", n = failures) }
-                ),
-                colors.style(Color::Red, false),
-            ));
-        }
-        if total >= 0.05 {
-            header.push(Span::styled(format!(" · {}", seconds(total)), dim));
-        }
-        rows.push(TuiLine::from(header));
-    }
-    if !unfold {
-        return;
-    }
-    let indent = if block.len() > 1 { "    " } else { "  " };
-    for line in block {
-        let (icon, icon_style) = match line.kind {
-            LineKind::ToolRunning => (if g.boxed { "…" } else { "." }, dim),
-            LineKind::ToolError => (g.fail, colors.style(Color::Red, false)),
-            LineKind::Delegation => (g.agent, colors.style(Color::Magenta, false)),
-            _ => (g.ok, colors.style(Color::Green, false)),
-        };
-        let mut spans = vec![Span::styled(format!("{icon} "), icon_style)];
-        if line.kind == LineKind::Delegation {
-            spans.push(Span::styled(line.text.clone(), colors.style(Color::Magenta, false)));
-        } else {
-            let (verb, name, target) = verb_and_target(&line.text);
-            let target = target.as_str();
-            spans.push(Span::styled(verb.unwrap_or(name), Style::default().add_modifier(Modifier::BOLD)));
-            if !target.is_empty() {
-                spans.push(Span::styled(format!(" {target}"), dim));
-            }
-            // The `bash` summary already gives its duration ("code 0 in 0.8 s"): do not repeat it.
-            let has_duration = target.ends_with(" s") && (target.contains(" en ") || target.contains(" in "));
-            if let Some(secs) = line.secs.filter(|s| *s >= 0.05 && !has_duration) {
-                spans.push(Span::styled(format!(" · {}", seconds(secs)), dim));
-            }
-            if let Some((added, removed)) = line.detail.as_deref().and_then(diff_header) {
-                spans.extend(diff_counts(added, removed, colors, g));
-            }
-        }
-        // A call fits on one line, cut with a "…"; Ctrl+O shows it in full.
-        if opts.expanded {
-            push_wrapped(rows, spans, Span::raw(indent), width);
-            if let Some(diff) = line.detail.as_deref().filter(|d| d.starts_with("@@ ")) {
-                render_diff(rows, diff, colors, width, indent.len() + 2);
-            }
-        } else {
-            let mut row = vec![Span::raw(indent)];
-            row.extend(truncate_spans(spans, width.saturating_sub(indent.len()), g));
-            rows.push(TuiLine::from(row));
-        }
-    }
 }
 
 /// Counts in the header of a tool's diff (`@@ <line> +<added> -<removed>`, see
@@ -1705,7 +1629,7 @@ mod tests {
         let rows = rendered(&lines, 60, false);
         assert_eq!(rows.iter().filter(|r| r.trim_end() == "▌ Po").count(), 1, "{rows:#?}");
         assert!(rows.contains(&String::new()), "an empty line between two blocks");
-        assert!(rows.iter().any(|r| r.contains("✓ ") && r.contains("a.rs")));
+        assert!(rows.iter().any(|r| r.contains("▸ ") && r.contains("a.rs")), "the work in one line: {rows:#?}");
     }
 
     #[test]
@@ -1737,15 +1661,18 @@ mod tests {
             Line::new(LineKind::ToolError, "bash cargo test").with_secs(3.0),
             Line::new(LineKind::Tool, "grep fn main").with_secs(0.1),
         ];
-        let folded = rendered(&lines, 60, false);
+        po_i18n::set_lang(po_i18n::Lang::Fr);
+        let folded = rendered(&lines, 90, false);
         assert_eq!(folded.len(), 1, "{folded:#?}");
         assert!(
-            folded[0].matches(", ").count() == 2 && folded[0].contains("1 échec") && folded[0].contains("3,3 s"),
+            folded[0].contains("▸") && folded[0].matches(", ").count() == 2 && folded[0].contains("1 échec") && folded[0].contains("3,3 s"),
             "{}",
             folded[0]
         );
-        let expanded = rendered(&lines, 60, true);
-        assert_eq!(expanded.len(), 4);
+        // Open: the same line, then each call under it.
+        let expanded = rendered(&lines, 90, true);
+        assert_eq!(expanded.len(), 4, "{expanded:#?}");
+        assert!(expanded[0].contains("▾") && expanded[0].contains("1 échec"));
         assert!(expanded[2].contains("✗") && expanded[2].contains("cargo test"));
     }
 
@@ -1755,8 +1682,11 @@ mod tests {
             Line::new(LineKind::ThinkingSummary, "Réflexion · 12 s · ~840 tokens"),
             Line::new(LineKind::Thinking, "weighing the options"),
         ];
-        assert_eq!(rendered(&lines, 60, false), ["┊ Réflexion · 12 s · ~840 tokens"]);
-        assert_eq!(rendered(&lines, 60, true).len(), 2);
+        po_i18n::set_lang(po_i18n::Lang::Fr);
+        assert_eq!(rendered(&lines, 60, false), ["  ▸ Réflexion"]);
+        // Open: its header and its text under the line, in the look of the folded line.
+        let open = rendered(&lines, 60, true);
+        assert_eq!(open, ["  ▾ Réflexion", "    ✻ Réflexion · 12 s · ~840 tokens", "    │ weighing the options"]);
     }
 
     #[test]
@@ -1884,14 +1814,14 @@ mod tests {
         po_i18n::set_lang(po_i18n::Lang::Fr);
         let task = "Explore the project and list the points to improve. First read the README, then src/.";
         let lines = vec![Line::new(LineKind::Delegation, "explorer · qwen").with_detail(task)];
-        let folded = rendered(&lines, 60, false);
-        assert!(folded[0].contains("◆ explorer") && folded[0].contains("qwen"));
+        let folded = rendered(&lines, 120, false);
+        assert!(folded.iter().any(|r| r.contains("◆ explorer")), "{folded:#?}");
         let flat = folded.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(flat.contains("Explore the project and list the points to improve"), "{flat}");
         assert!(!flat.contains("README"));
         // As soon as the subagent says what it is doing, that is what is displayed, not the brief.
         let followed = vec![lines[0].clone().with_progress("I am reading the README")];
-        let flat = rendered(&followed, 60, false).join(" ");
+        let flat = rendered(&followed, 120, false).join(" ");
         assert!(flat.contains("I am reading the README") && !flat.contains("Explore"), "{flat}");
         let opts = Options { width: 60, unicode: UnicodeLevel::Full, expanded: false, live: false, frame: 0, verbosity: Verbosity::High };
         let rows = tail_rows_keyed(&lines, &opts, &Palette::new(ColorDepth::None), usize::MAX, 100, &|key| key == 100);

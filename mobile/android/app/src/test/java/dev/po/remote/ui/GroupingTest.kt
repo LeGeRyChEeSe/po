@@ -53,11 +53,13 @@ class GroupingTest {
     }
 
     @Test
-    fun mediumKeepsTheMessagesAndHighEveryStep() {
+    fun mediumAndHighShowTheSameRowsHighOpen() {
         val medium = groupRows(chattyTurn(), Verbosity.Medium)
         assertEquals(3, medium.filterIsInstance<DisplayItem.Single>().count { it.item.kind == ItemKind.ASSISTANT })
+        // The same rows, the same look: high only opens them (no older card per step).
         val high = groupRows(chattyTurn(), Verbosity.High)
-        assertEquals(chattyTurn().size, high.size)
+        assertEquals(medium, high)
+        assertTrue(high.none { it is DisplayItem.Single && (it.item.kind == ItemKind.THINKING || it.item.kind == ItemKind.TOOL) })
     }
 
     @Test

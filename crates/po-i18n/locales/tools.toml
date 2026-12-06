@@ -71,3 +71,7 @@ en = "skill {name}"
 [tools.bash.deferred]
 fr = "lancé à la fin du tour, en arrière-plan : {label}"
 en = "started at the end of the turn, in the background: {label}"
+
+[tools.read.shown]
+fr = "{path} montrée (le modèle ne voit pas les images)"
+en = "{path} shown (the model does not see images)"

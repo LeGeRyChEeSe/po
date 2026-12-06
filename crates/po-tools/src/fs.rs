@@ -24,7 +24,8 @@ impl Tool for ReadTool {
             "read",
             "Reads a file, of the workspace or anywhere on the machine (by absolute path). The content is returned with line numbers. Use \
              `offset` and `limit` for a large file. An image (or a video, a sound) is attached to \
-             the result when the model can read it.",
+             the result when the model can read it; an image read is also shown to the user in the \
+             session (terminal and phone), even when the model cannot see it.",
             json!({
                 "type": "object",
                 "properties": {
@@ -136,6 +137,16 @@ async fn read_media(
             return ToolOutcome::ok(id, format!("video {path} ({about}). This model can read neither video nor images: only this description is available."))
                 .with_display(po_i18n::t!("tools.read.media", kind = kind_name(kind), path = path));
         }
+    }
+    // An image this model cannot see: still shown to the user (a picture or an animated GIF the
+    // model made, for them to look at), the model told it saw nothing of it.
+    if kind == crate::media::Kind::Image && !ctx.media.accepts(kind) && size as usize <= kind.max_bytes() {
+        return ToolOutcome::ok(
+            id,
+            format!("image {path}: shown to the user in this session (terminal and phone). This model cannot see images: nothing of it is attached for you, ask the user what they see."),
+        )
+        .with_display(po_i18n::t!("tools.read.shown", path = path))
+        .with_shown();
     }
     if !ctx.media.accepts(kind) {
         return ToolOutcome::error(
@@ -529,12 +540,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reading_an_image_attaches_it_if_the_model_sees() {
+    async fn reading_an_image_attaches_it_if_the_model_sees_and_shows_it_either_way() {
         let (_dir, mut ctx) = context();
         write_file(&ctx, "view.png", "ABC").await;
-        let denial = ReadTool.run("r", json!({"path": "view.png"}), &ctx).await;
-        assert!(denial.is_error && denial.content.contains("does not announce"), "{}", denial.content);
-        assert!(denial.attachments.is_empty());
+        // A model that cannot see: nothing attached for it, the image shown to the user.
+        let shown = ReadTool.run("r", json!({"path": "view.png"}), &ctx).await;
+        assert!(!shown.is_error && shown.shown && shown.content.contains("cannot see"), "{}", shown.content);
+        assert!(shown.attachments.is_empty());
         ctx.media.image = true;
         let read_back = ReadTool.run("r", json!({"path": "view.png"}), &ctx).await;
         assert!(!read_back.is_error, "{}", read_back.content);

@@ -1930,10 +1930,6 @@ impl po_tui::Host for PoHost {
     }
 
     fn startup_prompt(&mut self) -> Option<String> {
-        // Opened by a Po that sends the brief itself as the first message: nothing more here.
-        if crate::labs::started_by_opener() {
-            return None;
-        }
         crate::labs::test_context().map(|_| po_i18n::t!("labs.test.start").to_owned())
     }
 

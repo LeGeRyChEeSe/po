@@ -448,6 +448,26 @@ pub fn apply_props_modalities(served: &mut [ServedModel], props: &str) {
 }
 
 /// Extracts the models and their properties from a `/v1/models` response.
+/// What a server says of `model`: its context window and what it reads (images, video, sound),
+/// from `/v1/models`, and from `/props` when the list is silent about media (llama.cpp, Strata).
+/// A model registered without asking was taken for blind (2026-12-05: a Strata model's pictures
+/// refused, though it reads them).
+pub async fn served_model(base_url: &str, model: &str) -> Option<ServedModel> {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build().ok()?;
+    let body = client.get(format!("{}/models", base_url.trim_end_matches('/'))).send().await.ok()?.text().await.ok()?;
+    let mut served = parse_served_models(&body);
+    if served.iter().any(|m| !m.declared) {
+        let props_url = format!("{}/props", base_url.trim_end_matches('/').trim_end_matches("/v1"));
+        if let Ok(response) = client.get(props_url).send().await
+            && let Ok(props) = response.text().await
+        {
+            apply_props_modalities(&mut served, &props);
+        }
+    }
+    let found = served.iter().position(|m| m.id == model).or_else(|| (served.len() == 1).then_some(0))?;
+    Some(served.swap_remove(found))
+}
+
 pub fn parse_served_models(body: &str) -> Vec<ServedModel> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         return Vec::new();

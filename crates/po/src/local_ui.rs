@@ -257,12 +257,15 @@ impl LocalManager {
         };
 
         let base_url = format!("http://127.0.0.1:{port}/v1");
+        // What it reads, as its server says (llama.cpp loads a picture reader it finds by itself).
+        let served = crate::config::served_model(&base_url, &label).await;
+        let (vision, video, audio) = served.as_ref().map_or((false, false, false), |m| (m.vision, m.video, m.audio));
         let spec = ModelSpec {
             id: label.clone(),
             display_name: format!("{label} (local)"),
             origin: Origin::Local { backend: "llama.cpp".into(), endpoint: base_url.clone() },
             tier: guess_tier(&label),
-            capabilities: Capabilities { tools: true, ..Default::default() },
+            capabilities: Capabilities { tools: true, vision, video, audio, ..Default::default() },
             // The context actually granted is the plan's, not the model's: announcing more to
             // the router would cause overflows on the server side.
             context_window: entry.plan.context,
