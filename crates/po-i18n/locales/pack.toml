@@ -1,0 +1,173 @@
+# Interface texts (model packs). Every key has a French and an English version.
+
+[pack.role.plan]
+fr = "planification"
+en = "planning"
+
+[pack.role.build]
+fr = "code"
+en = "building"
+
+[pack.role.review]
+fr = "revue"
+en = "review"
+
+[pack.role.explore]
+fr = "exploration"
+en = "exploring"
+
+[pack.role.test]
+fr = "tests"
+en = "testing"
+
+[pack.role.summarize]
+fr = "résumés"
+en = "summaries"
+
+[pack.default]
+fr = "par défaut :"
+en = "default:"
+
+[pack.error.no_name]
+fr = "un pack a besoin d'un nom"
+en = "a pack needs a name"
+
+[pack.error.too_few]
+fr = "un pack réunit au moins deux modèles"
+en = "a pack holds two models at least"
+
+[pack.error.twice]
+fr = "{model} est deux fois dans le pack"
+en = "{model} is in the pack twice"
+
+[pack.error.default_outside]
+fr = "le modèle par défaut {model} n'est pas dans le pack"
+en = "the default model {model} is not in the pack"
+
+[pack.error.role_outside]
+fr = "{role} : {model} n'est pas dans le pack"
+en = "{role}: {model} is not in the pack"
+
+[pack.switch.loading_beside]
+fr = "{role} → {model} : démarrage à côté du modèle en cours"
+en = "{role} → {model}: starting beside the running model"
+
+[pack.switch.loading_replace]
+fr = "{role} → {model} : bascule de modèle (le précédent est arrêté proprement)"
+en = "{role} → {model}: switching models (the previous one is stopped gracefully)"
+
+[pack.switch.ready]
+fr = "{role} → {model} prêt en {seconds} s"
+en = "{role} → {model} ready in {seconds} s"
+
+[pack.switch.failed]
+fr = "{role} : {model} n'a pas pu démarrer ({reason}) - {instead} s'en charge"
+en = "{role}: {model} could not start ({reason}) - {instead} takes it"
+
+[pack.switch.loading_fresh]
+fr = "{role} → {model} : démarrage"
+en = "{role} → {model}: starting"
+
+[pack.cmd.bad_hub]
+fr = "{token} : écrire hf:<auteur>/<dépôt>/<fichier>.gguf"
+en = "{token}: write hf:<owner>/<repo>/<file>.gguf"
+
+[pack.cmd.unknown_model]
+fr = "aucun modèle de ce PC ne s'appelle {model} (hf:<auteur>/<dépôt>/<fichier>.gguf pour un modèle à télécharger)"
+en = "no model of this PC is called {model} (hf:<owner>/<repo>/<file>.gguf for one to download)"
+
+[pack.cmd.ambiguous]
+fr = "{model} désigne plusieurs modèles : {names}"
+en = "{model} names several models: {names}"
+
+[pack.cmd.downloading]
+fr = "téléchargement des modèles du pack, l'un après l'autre : {files}"
+en = "downloading the pack's models, one after the other: {files}"
+
+[pack.cmd.unknown]
+fr = "aucun pack {id} (/pack pour la liste)"
+en = "no pack {id} (/pack for the list)"
+
+[pack.cmd.selected]
+fr = "la session travaille avec le pack {name}"
+en = "the session works with the pack {name}"
+
+[pack.cmd.active]
+fr = " · en cours"
+en = " · in use"
+
+[pack.cmd.models]
+fr = "modèles"
+en = "models"
+
+[pack.cmd.default_model]
+fr = "par défaut"
+en = "default"
+
+[pack.cmd.by_default]
+fr = "(par défaut)"
+en = "(default)"
+
+[pack.cmd.none]
+fr = "aucun pack pour l'instant"
+en = "no pack yet"
+
+[pack.cmd.usage]
+fr = "/pack new <nom> <modèle> <modèle>… · use <id> · off · show <id> · default <id> <modèle> · role <id> <rôle> <modèle|default> · add|drop <id> <modèle> · rename <id> <nom> · rm <id>"
+en = "/pack new <name> <model> <model>… · use <id> · off · show <id> · default <id> <model> · role <id> <role> <model|default> · add|drop <id> <model> · rename <id> <name> · rm <id>"
+
+[pack.cmd.off]
+fr = "plus de pack : la session revient à un seul modèle"
+en = "no pack any more: the session is back to one model"
+
+[pack.cmd.created]
+fr = "pack {name} créé ({id})"
+en = "pack {name} created ({id})"
+
+[pack.cmd.next]
+fr = "ensuite : /pack role {id} review <modèle> pour donner la revue à un modèle, /pack use {id} pour l'utiliser"
+en = "next: /pack role {id} review <model> to give the review to a model, /pack use {id} to use it"
+
+[pack.cmd.not_in_pack]
+fr = "{model} n'est pas dans ce pack"
+en = "{model} is not in this pack"
+
+[pack.cmd.unknown_role]
+fr = "rôle {role} inconnu : {roles}"
+en = "unknown role {role}: {roles}"
+
+[pack.cmd.removed]
+fr = "pack {name} supprimé (ses modèles restent sur le PC)"
+en = "pack {name} removed (its models stay on the PC)"
+
+[pack.cmd.changed]
+fr = "pack {name} modifié"
+en = "pack {name} changed"
+
+[pack.menu.detail]
+fr = "pack · {summary}"
+en = "pack · {summary}"
+
+[pack.menu.title]
+fr = "Packs de modèles"
+en = "Model packs"
+
+[pack.menu.use]
+fr = "utiliser {name}"
+en = "use {name}"
+
+[pack.menu.off]
+fr = "plus de pack (un seul modèle)"
+en = "no pack (one model)"
+
+[pack.menu.new]
+fr = "créer un pack…"
+en = "create a pack…"
+
+[pack.menu.new_hint]
+fr = "un nom, puis au moins deux modèles (le premier est celui par défaut)"
+en = "a name, then two models at least (the first is the default)"
+
+[pack.summary.role]
+fr = "{role} : {model}"
+en = "{role}: {model}"

@@ -69,6 +69,7 @@ pub(crate) fn save_session(
     let mut settings = agent.settings.clone();
     settings.work_mode = Some(agent.work_mode().get().label().to_owned());
     settings.model = agent.router().pinned().map(str::to_owned);
+    settings.pack = agent.pack().map(|p| p.id.clone());
     settings.last_model = agent.session_model().map(|m| m.id);
     // Whole even in the middle of a turn: calls under way are saved as an interruption would
     // leave them, with the subagents' conversations, so that a restart resumes them.
@@ -273,6 +274,10 @@ fn restore_settings(agent: &mut Agent, saved: &po_agent::SessionSettings, palett
     // The model pinned in that session answers it again, if it is still there.
     if let Some(model) = saved.model.as_ref().filter(|m| agent.router().get(m).is_some()) {
         agent.router_mut().pin(Some(model.clone()));
+    }
+    // Its pack too: each role's model is started when its work comes.
+    if let Some(pack) = saved.pack.as_ref().and_then(|id| po_agent::pack::Packs::load().get(id).cloned()) {
+        agent.set_pack(Some(pack));
     }
     if from_env.is_some() {
         agent.settings.reasoning_effort = from_env;
@@ -537,7 +542,7 @@ impl Approver for TerminalApprover {
 }
 
 /// Builds a provider for a resolved model.
-fn build_provider(model: &ResolvedModel) -> Arc<dyn Provider> {
+pub(crate) fn build_provider(model: &ResolvedModel) -> Arc<dyn Provider> {
     match model.kind.as_str() {
         "anthropic" => Arc::new(AnthropicProvider::with_base_url(
             model.provider_name.clone(),
@@ -645,7 +650,9 @@ pub async fn run(
     // first session - the setup screen then finds the engines.
     let prefs = po_local::prefs::LocalPrefs::load();
     let startable = (!local.catalog.is_empty() && local.has_server_binary()) || prefs.default_model.is_some() || !prefs.setup_seen;
-    if !can_open_session(!resolved.is_empty(), startable, single_prompt.is_some()) {
+    // A pack chosen at launch starts its models itself, a single prompt's too.
+    let pack_chosen = std::env::var("PO_PACK").ok().is_some_and(|id| po_agent::pack::Packs::load().get(&id).is_some());
+    if !can_open_session(!resolved.is_empty() || pack_chosen, startable, single_prompt.is_some()) {
         let hint = if startable {
             po_i18n::t!("chat.no_model.startable")
         } else {
@@ -910,6 +917,10 @@ pub async fn run(
     if let Some(mode) = std::env::var("PO_WORK_MODE").ok().as_deref().and_then(po_agent::work_mode::WorkMode::parse) {
         agent.work_mode().set(mode);
     }
+    // `--pack <id>` (or PO_PACK): the pack chosen at launch wins over the session's.
+    if let Some(pack) = std::env::var("PO_PACK").ok().and_then(|id| po_agent::pack::Packs::load().get(&id).cloned()) {
+        agent.set_pack(Some(pack));
+    }
     // Opened from the phone: the model last used, so that the phone answers like the PC did.
     if headless && matches!(resume, Resume::No) {
         let last = store.list().into_iter().find_map(|s| s.settings.model.or(s.settings.last_model));
@@ -918,6 +929,8 @@ pub async fn run(
         }
     }
     agent.session_key = session_id.clone();
+    // A pack's models are started by `po load`, as from the phone.
+    agent.set_switcher(crate::pack_switch::PoSwitcher::new());
     // Saved at each safe point of a turn too: a crash loses at most the step in progress.
     {
         let (store, workspace) = (SessionStore::default_location(), workspace_path.clone());
@@ -1678,6 +1691,10 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
             );
         }
         AgentEvent::Notice(text) => {
+            println!("{}  · {}{}", palette.dim, po_term::width::sanitize_line(&text), palette.reset);
+        }
+        AgentEvent::PackSwitch { role, model, stage } => {
+            let text = po_agent::pack::describe(role, &model, &stage);
             println!("{}  · {}{}", palette.dim, po_term::width::sanitize_line(&text), palette.reset);
         }
         AgentEvent::ModelHeld { model, reason } => {

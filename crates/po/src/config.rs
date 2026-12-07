@@ -285,6 +285,17 @@ pub async fn discover_local() -> Vec<ResolvedModel> {
     {
         endpoints.push((bg.engine, bg.endpoint, bg.port));
     }
+    // The Strata Po installed, on its own port, and the models kept beside the latest one
+    // (`po load --beside`): without them, a model started beside another, or by Po's Strata
+    // while another record was the latest, was served but never offered to the session.
+    let po_strata = po_local::install::PO_STRATA_PORT;
+    let mut more = vec![("strata".to_owned(), format!("http://127.0.0.1:{po_strata}/v1"), po_strata)];
+    more.extend(po_local::BackgroundServerInfo::others().into_iter().map(|o| (o.engine, o.endpoint, o.port)));
+    for (engine, url, port) in more {
+        if !endpoints.iter().any(|(_, u, p)| *u == url || *p == port) {
+            endpoints.push((engine, url, port));
+        }
+    }
 
     // Probes run in parallel: probing ports one after the other would add seconds
     // to startup when no server is running.

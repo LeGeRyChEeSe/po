@@ -507,35 +507,52 @@ pub async fn search_models(query: &str) -> Result<Vec<po_wire::ModelFoundInfo>, 
 /// Starts downloading one file of a repository (a split model whole) into the models folder,
 /// followed as the model download is.
 pub fn start_file_download(repo: String, file: String) -> Result<(), String> {
+    start_files_download(vec![(repo, file)])
+}
+
+/// Downloads files of Hugging Face repositories one after the other (a pack's models), each
+/// followed as kind `model`; a failure stops the ones after it.
+pub fn start_files_download(files: Vec<(String, String)>) -> Result<(), String> {
+    let name = |file: &str| file.rsplit('/').next().unwrap_or(file).to_owned();
+    let Some((_, first)) = files.first() else { return Ok(()) };
     {
         let mut task = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner());
         if task.as_ref().is_some_and(|t| t.stage != "done" && t.stage != "failed") {
             return Err(t!("installs.busy").to_owned());
         }
-        *task = Some(po_wire::EngineTaskInfo { kind: "model".into(), folder: file.rsplit('/').next().unwrap_or(&file).to_owned(), stage: "downloading".into(), ..Default::default() });
+        *task = Some(po_wire::EngineTaskInfo { kind: "model".into(), folder: name(first), stage: "downloading".into(), ..Default::default() });
     }
     tokio::spawn(async move {
         let into = po_local::fetch::models_dir();
-        let outcome = po_local::fetch::download(&repo, &file, &into, &|done, total| {
+        for (repo, file) in files {
             if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                t.done_bytes = done;
-                t.total_bytes = total;
+                *t = po_wire::EngineTaskInfo { kind: "model".into(), folder: name(&file), stage: "downloading".into(), ..Default::default() };
             }
-        })
-        .await;
-        if outcome.is_ok() {
-            let mut prefs = po_local::prefs::LocalPrefs::load();
-            if prefs.add_models_dir(&into.display().to_string()) {
-                let _ = prefs.save();
-            }
-        }
-        if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            match outcome {
-                Ok(_) => t.stage = "done".into(),
-                Err(error) => {
-                    t.stage = "failed".into();
-                    t.error = Some(error);
+            let outcome = po_local::fetch::download(&repo, &file, &into, &|done, total| {
+                if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.done_bytes = done;
+                    t.total_bytes = total;
                 }
+            })
+            .await;
+            if outcome.is_ok() {
+                let mut prefs = po_local::prefs::LocalPrefs::load();
+                if prefs.add_models_dir(&into.display().to_string()) {
+                    let _ = prefs.save();
+                }
+            }
+            let failed = outcome.is_err();
+            if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                match outcome {
+                    Ok(_) => t.stage = "done".into(),
+                    Err(error) => {
+                        t.stage = "failed".into();
+                        t.error = Some(error);
+                    }
+                }
+            }
+            if failed {
+                break;
             }
         }
     });

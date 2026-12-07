@@ -16,6 +16,8 @@ mod quality;
 #[cfg(test)]
 pub(crate) static PREFS_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod chat;
+mod pack_switch;
+mod packs_cmd;
 mod commands;
 mod catalog;
 mod config;
@@ -163,6 +165,15 @@ async fn run(args: &[String]) -> Result<(), String> {
                 }
                 // Read once the session is open (chat.rs), as the variable of the same name.
                 unsafe { std::env::set_var("PO_WORK_MODE", value) };
+            }
+            // A model pack for this launch (`/pack`): its models take their roles.
+            "--pack" => {
+                let value = iter.next().ok_or_else(|| po_i18n::t!("chat.main.mode_needs_value").to_owned())?;
+                if po_agent::pack::Packs::load().get(value).is_none() {
+                    return Err(po_i18n::t!("pack.cmd.unknown", id = value));
+                }
+                // SAFETY: set before any other thread reads the environment, as `--work`.
+                unsafe { std::env::set_var("PO_PACK", value) };
             }
             "-p" | "--prompt" => {
                 let value = iter.next().ok_or_else(|| po_i18n::t!("chat.main.prompt_needs_value").to_owned())?;

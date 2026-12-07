@@ -15,6 +15,7 @@ pub mod experience;
 pub mod goals;
 pub mod mentions;
 pub mod orchestrate;
+pub mod pack;
 pub mod plan;
 pub mod question;
 pub mod review;
@@ -187,6 +188,11 @@ pub const COMPACTION_WARNING_RATIO: f32 = 0.85;
 const SUBAGENT_SYSTEM_TOKENS: u32 = 1200;
 /// Successive models tried within one turn before giving up. Without this bound, a fleet that
 /// is entirely down would make the loop spin through every model on each iteration.
+/// A pack's model made ready is not asked about again for this long (a step of a turn follows
+/// another within seconds; the host's check costs a look at the servers).
+const PACK_READY_FOR: std::time::Duration = std::time::Duration::from_secs(20);
+/// A pack's model that could not start is tried again after this long.
+const PACK_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(300);
 const MAX_MODEL_SWITCHES: usize = 4;
 
 /// What the loop lets be seen. The interface subscribes to it; so do the tests.
@@ -241,6 +247,9 @@ pub enum AgentEvent {
     ModelBack { model: String, minutes: u64 },
     /// Information to display that is not a model response (compaction, fallback, quota).
     Notice(String),
+    /// A model of the session's pack takes a role: being started, ready, or not startable (the
+    /// work then goes on with another).
+    PackSwitch { role: pack::Role, model: String, stage: pack::SwitchStage },
     /// The context as the next request carries it, at each step of a turn: the gauge and its
     /// breakdown follow the work instead of waiting for the end of the turn.
     Context { used: u32, window: u32, breakdown: session::ContextBreakdown },
@@ -1096,6 +1105,9 @@ pub struct SessionSettings {
     /// The model of the last turn: a session opened from the phone starts with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_model: Option<String>,
+    /// The pack the session works with (see [`pack`]): a resumed session takes it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<String>,
     /// The profile (`/profile`) the session works with: a resumed session takes it again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
@@ -1620,6 +1632,17 @@ pub struct Agent {
     /// What the host perceives that the agent cannot (see [`awareness`]). Without it, the model
     /// is told nothing about the harness.
     senses: Option<Arc<dyn awareness::Senses>>,
+    /// The pack the session works with (see [`pack`]): each role's model in place of one model.
+    pack: Option<pack::Pack>,
+    /// Starts the pack's models: the host knows the engines.
+    switcher: Option<Arc<dyn pack::Switcher>>,
+    /// The pack's model made ready last (its name, the router's), and when: asked again only after
+    /// a while, or once another was.
+    pack_ready: Option<(String, String, std::time::Instant)>,
+    /// A pack's model that could not start, and when: not tried again for a while.
+    pack_failed: Option<(String, std::time::Instant)>,
+    /// The model a pack gives the subagent being prepared.
+    pack_subagent: Option<String>,
     /// Whether the model is told about the harness (the user's `awareness` preference, read by
     /// the host).
     pub awareness: bool,
@@ -1701,6 +1724,11 @@ impl Agent {
             refused_files: Vec::new(),
             outside_open: None,
             senses: None,
+            pack: None,
+            switcher: None,
+            pack_ready: None,
+            pack_failed: None,
+            pack_subagent: None,
             awareness: true,
             announced_state: Vec::new(),
             turn_no: 0,
@@ -2303,6 +2331,113 @@ impl Agent {
     /// about the harness, when it changes (unless the `awareness` setting is off).
     pub fn set_senses(&mut self, senses: Arc<dyn awareness::Senses>) {
         self.senses = Some(senses);
+    }
+
+    /// Works with a pack (each role's model), or with one model again (`None`).
+    pub fn set_pack(&mut self, pack: Option<pack::Pack>) {
+        self.pack = pack;
+        self.pack_ready = None;
+        self.pack_failed = None;
+    }
+
+    pub fn pack(&self) -> Option<&pack::Pack> {
+        self.pack.as_ref()
+    }
+
+    /// Plugs in what starts the pack's models.
+    pub fn set_switcher(&mut self, switcher: Arc<dyn pack::Switcher>) {
+        self.switcher = Some(switcher);
+    }
+
+    /// The model of the pack that does `role` made ready (started if it was not), its name in the
+    /// router; `None` without a pack, or when it could not start (the work goes on with the
+    /// models served). Said as it happens: started beside the others, or in their place.
+    async fn pack_model(&mut self, role: pack::Role, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
+        let target = self.pack.as_ref()?.model_for(role).to_owned();
+        let switcher = self.switcher.clone()?;
+        if let Some((name, id, at)) = &self.pack_ready
+            && *name == target
+            && at.elapsed() < PACK_READY_FOR
+            && self.router.get(id).is_some()
+            && !self.router.is_disabled(id)
+        {
+            return Some(id.clone());
+        }
+        if self.pack_failed.as_ref().is_some_and(|(name, at)| *name == target && at.elapsed() < PACK_RETRY_AFTER) {
+            return None;
+        }
+        let how = switcher.how(&target).await;
+        if how == pack::SwitchHow::Replaced {
+            // The models stopped to make room may be serving subagents in the background: they end first.
+            while self.background.iter().any(|job| !job.handle.is_finished()) {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+        }
+        if how != pack::SwitchHow::Already {
+            sink(AgentEvent::PackSwitch {
+                role,
+                model: target.clone(),
+                stage: pack::SwitchStage::Loading { how },
+            });
+        }
+        let started = std::time::Instant::now();
+        match switcher.ready(&target).await {
+            Ok(switched) => {
+                for (spec, provider) in switched.added {
+                    self.providers.insert(spec.id.clone(), provider);
+                    self.router.add_model(spec);
+                }
+                for gone in switched.gone.iter().filter(|g| **g != switched.id) {
+                    self.router.remove_model(gone);
+                }
+                self.router.enable_model(&switched.id);
+                if switched.how != pack::SwitchHow::Already {
+                    sink(AgentEvent::PackSwitch {
+                        role,
+                        model: target.clone(),
+                        stage: pack::SwitchStage::Ready { seconds: started.elapsed().as_secs() },
+                    });
+                }
+                self.pack_failed = None;
+                self.pack_ready = Some((target, switched.id.clone(), std::time::Instant::now()));
+                Some(switched.id)
+            }
+            Err(reason) => {
+                let instead = self.session_model().map(|m| m.display_name).unwrap_or_default();
+                sink(AgentEvent::PackSwitch { role, model: target.clone(), stage: pack::SwitchStage::Failed { reason, instead } });
+                self.pack_ready = None;
+                self.pack_failed = Some((target, std::time::Instant::now()));
+                None
+            }
+        }
+    }
+
+    /// Starts the pack's model for the next turn (the default one, unless the turn's role has its
+    /// own) and pins it: picking a pack starts its first model at once, as picking a model does.
+    pub async fn ready_pack(&mut self, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
+        let role = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
+        let id = self.pack_model(role, sink).await?;
+        self.router.pin(Some(id.clone()));
+        Some(id)
+    }
+
+    /// The role a pack gives the subagent a `task` call asks for, when its model is not the one
+    /// doing the turn (nothing to switch otherwise) and the user did not choose one for it.
+    fn pack_role_of_call(&self, input: &Value) -> Option<pack::Role> {
+        let pack = self.pack.as_ref()?;
+        let name = input
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| input.get("class").and_then(Value::as_str).map(|c| legacy_role(c).to_owned()))
+            .unwrap_or_else(|| "explorer".to_owned());
+        let profile = self.profiles.iter().find(|p| p.name == name)?;
+        if self.model_choice(profile) != "session" {
+            return None;
+        }
+        let role = pack::Role::of_subagent(&profile.name, profile.class());
+        let turn = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
+        (pack.model_for(role) != pack.model_for(turn)).then_some(role)
     }
 
     /// Where the snags of the session are handed, for the host to write them down. The agent
@@ -2972,6 +3107,14 @@ impl Agent {
                 }
             }
 
+            // With a pack, the turn's role decides the model: planning in plan mode, building
+            // otherwise - started first if a subagent's model took its place.
+            if self.pack.is_some() {
+                let role = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
+                if let Some(id) = self.pack_model(role, sink).await {
+                    self.router.pin(Some(id));
+                }
+            }
             let (model, decision) = match self.pick(TaskClass::Orchestration) {
                 Ok(res) => res,
                 Err(AgentError::NoModel(_label)) if self.session.messages.len() > 1 => {
@@ -4078,6 +4221,9 @@ impl Agent {
     /// A subagent's model: the user's setting, otherwise the profile's, otherwise the session's
     /// model. Also returns a note to display, if any.
     fn subagent_model(&mut self, profile: &Profile, prompt_tokens: u32) -> Result<(ModelSpec, Option<String>), String> {
+        if let Some(model) = self.pack_subagent.as_ref().and_then(|id| self.router.get(id)).filter(|m| !self.router.is_disabled(&m.id)) {
+            return Ok((model.clone(), None));
+        }
         match self.model_choice(profile).as_str() {
             "session" => self
                 .session_model()
@@ -4328,8 +4474,21 @@ impl Agent {
         let mut outcomes: Vec<Option<ToolOutcome>> = vec![None; calls.len()];
         let mut waited: Vec<(usize, SubagentJob)> = Vec::new();
         for (index, (id, input)) in calls.iter().enumerate() {
-            let (job, wants_background) = match self.prepare_subagent(id, input, sink) {
-                Ok(value) => value,
+            // A pack's model for this subagent's role, started first. One that took the place of
+            // the models loaded keeps the turn waiting for it: never in the background.
+            let mut replaced = false;
+            if let Some(role) = self.pack_role_of_call(input) {
+                let target = self.pack.as_ref().map(|p| p.model_for(role).to_owned()).unwrap_or_default();
+                replaced = match self.switcher.clone() {
+                    Some(switcher) => switcher.how(&target).await == pack::SwitchHow::Replaced,
+                    None => false,
+                };
+                self.pack_subagent = self.pack_model(role, sink).await;
+            }
+            let prepared = self.prepare_subagent(id, input, sink);
+            self.pack_subagent = None;
+            let (job, wants_background) = match prepared {
+                Ok((job, background)) => (job, background && !replaced),
                 Err(outcome) => {
                     outcomes[index] = Some(outcome);
                     continue;
@@ -6802,6 +6961,118 @@ mod tests {
         route_all_via_router(&mut agent);
         let holder = tempfile::tempdir().unwrap();
         (Harness { _dir: dir, agent, events: Vec::new() }, holder)
+    }
+
+    /// Starts the models of a pack for the tests: one served at a time, as on a single card.
+    struct OneAtATime {
+        models: Vec<(ModelSpec, Arc<dyn Provider>)>,
+        served: Mutex<String>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl pack::Switcher for OneAtATime {
+        async fn ready(&self, model: &str) -> Result<pack::Switched, String> {
+            self.asked.lock().unwrap().push(model.to_owned());
+            let mut served = self.served.lock().unwrap();
+            if *served == model {
+                return Ok(pack::Switched { id: model.to_owned(), added: Vec::new(), gone: Vec::new(), how: pack::SwitchHow::Already });
+            }
+            let (spec, provider) = self.models.iter().find(|(m, _)| m.id == model).cloned().ok_or("unknown")?;
+            let gone = std::mem::replace(&mut *served, model.to_owned());
+            Ok(pack::Switched { id: model.to_owned(), added: vec![(spec, provider)], gone: vec![gone], how: pack::SwitchHow::Replaced })
+        }
+
+        async fn how(&self, model: &str) -> pack::SwitchHow {
+            if *self.served.lock().unwrap() == model { pack::SwitchHow::Already } else { pack::SwitchHow::Replaced }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pack_gives_the_review_to_its_reviewer_and_takes_the_builder_back_after() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(Workspace::new(dir.path()));
+        let local = |id: &str, port: u16| {
+            let mut m = test_model(id, Tier::Strong, true);
+            m.origin = Origin::Local { backend: "llama.cpp".into(), endpoint: format!("http://127.0.0.1:{port}/v1") };
+            m
+        };
+        let (builder_spec, reviewer_spec) = (local("builder-model", 18101), local("reviewer-model", 18102));
+        // Only the builder is served when the session opens.
+        let router = Router::new(vec![builder_spec.clone()], BudgetMode::Offline);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Build);
+        let (builder, seen_builder) = ScriptedProvider::new(
+            "builder",
+            vec![tool_call_reply("c1", "task", json!({"task": "review the change", "agent": "reviewer"})), text_reply("done after review")],
+        );
+        let (reviewer, seen_reviewer) = ScriptedProvider::new("reviewer", vec![text_reply("looks fine")]);
+        agent.attach("builder-model", builder.clone());
+        let switcher = Arc::new(OneAtATime {
+            models: vec![(builder_spec, builder as Arc<dyn Provider>), (reviewer_spec, reviewer as Arc<dyn Provider>)],
+            served: Mutex::new("builder-model".into()),
+            asked: Mutex::new(Vec::new()),
+        });
+        agent.set_switcher(switcher.clone());
+        let mut code_review = pack::Pack::new("Code + review", vec![pack::PackModel::local("builder-model"), pack::PackModel::local("reviewer-model")]);
+        code_review.roles.insert(pack::Role::Review, "reviewer-model".into());
+        agent.set_pack(Some(code_review));
+
+        let mut events = Vec::new();
+        agent.turn("change it", &mut |e| events.push(e)).await.unwrap();
+
+        assert_eq!(seen_reviewer.lock().unwrap().len(), 1, "the review went to the pack's reviewer");
+        assert_eq!(seen_builder.lock().unwrap().len(), 2, "the turn itself stayed with the builder");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Delegated { model, agent, background: false, .. } if model == "reviewer-model" && agent == "reviewer")));
+        let switches: Vec<(pack::Role, String, bool)> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::PackSwitch { role, model, stage } => Some((*role, model.clone(), matches!(stage, pack::SwitchStage::Ready { .. }))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            switches,
+            vec![
+                (pack::Role::Review, "reviewer-model".to_owned(), false),
+                (pack::Role::Review, "reviewer-model".to_owned(), true),
+                (pack::Role::Build, "builder-model".to_owned(), false),
+                (pack::Role::Build, "builder-model".to_owned(), true),
+            ],
+            "said as it happens: to the reviewer, then back to the builder"
+        );
+        assert_eq!(*switcher.served.lock().unwrap(), "builder-model");
+    }
+
+    #[tokio::test]
+    async fn a_pack_model_that_cannot_start_leaves_the_work_to_the_models_served() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(Workspace::new(dir.path()));
+        let mut builder_spec = test_model("builder-model", Tier::Strong, true);
+        builder_spec.origin = Origin::Local { backend: "llama.cpp".into(), endpoint: "http://127.0.0.1:18101/v1".into() };
+        let router = Router::new(vec![builder_spec.clone()], BudgetMode::Offline);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Build);
+        let (builder, seen_builder) = ScriptedProvider::new(
+            "builder",
+            vec![tool_call_reply("c1", "task", json!({"task": "review", "agent": "reviewer"})), text_reply("nothing"), text_reply("done")],
+        );
+        agent.attach("builder-model", builder.clone());
+        // The reviewer is unknown to the switcher: it cannot start.
+        agent.set_switcher(Arc::new(OneAtATime {
+            models: vec![(builder_spec, builder as Arc<dyn Provider>)],
+            served: Mutex::new("builder-model".into()),
+            asked: Mutex::new(Vec::new()),
+        }));
+        let mut pack = pack::Pack::new("p", vec![pack::PackModel::local("builder-model"), pack::PackModel::local("missing")]);
+        pack.roles.insert(pack::Role::Review, "missing".into());
+        agent.set_pack(Some(pack));
+        let mut events = Vec::new();
+        agent.turn("change it", &mut |e| events.push(e)).await.unwrap();
+        assert_eq!(seen_builder.lock().unwrap().len(), 3, "the review ran on the builder instead");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::PackSwitch { stage: pack::SwitchStage::Failed { instead, .. }, .. } if instead == "builder-model")));
     }
 
     #[tokio::test]

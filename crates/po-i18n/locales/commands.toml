@@ -43,6 +43,7 @@ Modèles
   /mode [name]            change le mode de budget (sans nom : mode suivant)
   /model <id|auto>        impose un modèle, ou rend la main au routeur
   /model unload [name]    libère le modèle de la session, ou un autre modèle chargé (/models)
+  /pack [new|use|role…]   packs de modèles : un modèle par rôle (code, revue, exploration…)
   /engines [strata|llama]  serveurs de modèles locaux : trouvés, modèles, conseils, démarrer, dossiers
   /local [n|stop|status]  modèles GGUF de la machine, démarrage, arrêt
   /local unload <n>       décharge un modèle sans arrêter le serveur
@@ -133,6 +134,7 @@ Models
   /mode [name]            change the budget mode (no name: next mode)
   /model <id|auto>        pin a model, or hand control back to the router
   /model unload [name]    free the session's model, or another loaded model (/models)
+  /pack [new|use|role…]   model packs: one model per role (building, review, exploring…)
   /engines [strata|llama]  local model servers: found, models, advice, start, folders
   /local [n|stop|status]  GGUF models on this machine, start, stop
   /local unload <n>       unload a model without stopping the server

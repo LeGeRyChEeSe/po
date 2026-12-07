@@ -50,6 +50,7 @@ const CATALOGS: &[(&str, &str)] = &[
     ("installs", include_str!("../locales/installs.toml")),
     ("video", include_str!("../locales/video.toml")),
     ("support", include_str!("../locales/support.toml")),
+    ("pack", include_str!("../locales/pack.toml")),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

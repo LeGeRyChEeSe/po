@@ -148,10 +148,21 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                 .map(|m| m.name().to_owned())
                 .filter(|name| agent.router().get(name).is_none())
                 .collect();
-            let known = unload || arg.is_some_and(|a| a == "auto" || agent.router().get(a).is_some() || installed.iter().any(|n| n == a));
+            let packs = po_agent::pack::Packs::load();
+            let known = unload
+                || arg.is_some_and(|a| a == "auto" || agent.router().get(a).is_some() || installed.iter().any(|n| n == a) || packs.get(a).is_some() && a.starts_with(po_agent::pack::PICK_PREFIX));
             choose(arg, known, || {
-                let pinned = agent.router().pinned().map(str::to_owned);
-                let mut items = vec![Item::run(t!("menu.model.auto"), format!("{cmd} auto")).current(pinned.is_none())];
+                let in_pack = agent.pack().map(|p| p.id.clone());
+                let pinned = agent.router().pinned().map(str::to_owned).filter(|_| in_pack.is_none());
+                let mut items = vec![Item::run(t!("menu.model.auto"), format!("{cmd} auto")).current(pinned.is_none() && in_pack.is_none())];
+                // The packs, picked like a model: each role's model does its part.
+                for pack in &packs.packs {
+                    items.push(
+                        Item::run(format!("{} ({})", pack.name, pack.pick_id()), format!("{cmd} {}", pack.pick_id()))
+                            .detail(t!("pack.menu.detail", summary = pack.summary()))
+                            .current(in_pack.as_deref() == Some(pack.id.as_str())),
+                    );
+                }
                 for model in agent.router().models() {
                     items.push(
                         Item::run(&model.id, format!("{cmd} {}", model.id))
@@ -171,6 +182,25 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
             })
         }
         "/local" => local_menu(cmd, arg, rest, local),
+        "/pack" | "/packs" => arg.is_none().then(|| {
+            let packs = po_agent::pack::Packs::load();
+            let in_pack = agent.pack().map(|p| p.id.clone());
+            let mut items: Vec<Item> = packs
+                .packs
+                .iter()
+                .map(|p| {
+                    Item::run(t!("pack.menu.use", name = p.name.clone()), format!("{cmd} use {}", p.id))
+                        .detail(p.summary())
+                        .current(in_pack.as_deref() == Some(p.id.as_str()))
+                })
+                .collect();
+            items.push(Item::fill(t!("pack.menu.new"), format!("{cmd} new ")).detail(t!("pack.menu.new_hint")));
+            if in_pack.is_some() {
+                items.push(Item::run(t!("pack.menu.off"), format!("{cmd} off")));
+            }
+            items.push(Item::show(t!("pack.cmd.models"), format!("{cmd} list")));
+            Menu::new(t!("pack.menu.title"), items)
+        }),
         "/moteurs" | "/moteur" | "/engines" | "/engine" => {
             let words: Vec<&str> = arg.into_iter().chain(rest.iter().copied()).collect();
             crate::engines_ui::menu(cmd, &words, agent, local).await

@@ -1373,6 +1373,9 @@ impl App {
                     .push(Line::new(LineKind::Error, po_i18n::t!("tui.model.disabled", model = model, reason = reason)));
             }
             AgentEvent::Notice(text) => self.note(text),
+            // A pack's model taking its role: said in the flow of the session, never as an error
+            // (one that could not start says who does the work instead).
+            AgentEvent::PackSwitch { role, model, stage } => self.note(po_agent::pack::describe(role, &model, &stage)),
             // The pause is followed by itself (see `watch_engine_and_jobs`); the turn adds that it
             // waits, and the return when it saw it first.
             // The banner says it, the line above the input too: no note, or the pause read twice

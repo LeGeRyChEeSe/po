@@ -27,7 +27,7 @@ pub mod supervisor;
 /// every inheritable handle of its parent, not only the three it is given: a server meant to
 /// outlive Po would keep Po's output pipe open, and `po load | tail` would never end (observed).
 /// The handles get their flag back right after.
-pub(crate) fn spawn_detached<T>(spawn: impl FnOnce() -> T) -> T {
+pub fn spawn_detached<T>(spawn: impl FnOnce() -> T) -> T {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation};

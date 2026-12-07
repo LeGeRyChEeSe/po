@@ -572,6 +572,10 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             crate::engines_ui::command(agent, local, &words, &mut reply).await;
         }
         "/agents" | "/agent" | "/sous-agents" => subagents(agent, extras, argument, &rest, &mut reply).await,
+        "/pack" | "/packs" => {
+            let words: Vec<&str> = argument.into_iter().chain(rest.iter().copied()).collect();
+            crate::packs_cmd::command(agent, local, &words, &mut reply).await;
+        }
         "/catalogue" | "/catalog" => catalog(agent, extras, argument, &rest, &mut reply).await,
         "/voix" | "/voice" | "/dictee" | "/dictée" => crate::voice_cmd::command(argument, &rest, &mut reply).await,
         "/configurer" | "/setup" => {
@@ -658,10 +662,12 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 // seconds when the model is loaded again.
                 crate::unload::run(agent, local, &mut reply).await;
             }
+            Some(id) if id.starts_with(po_agent::pack::PICK_PREFIX) => crate::packs_cmd::select(agent, id, &mut reply).await,
             Some("auto") | None => {
                 crate::setup::cancel();
                 po_tui::control::mirror().loading(None);
                 po_tui::set_progress(None);
+                agent.set_pack(None);
                 agent.router_mut().pin(None);
                 reply.dim(t!("cmd.model.auto"));
             }
@@ -689,7 +695,11 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                     None => reply.warn(t!("cmd.model.reload.none")),
                 }
             }
-            Some(id) => choose_model(agent, local, id, &mut reply).await,
+            Some(id) => {
+                // One model chosen: the session leaves its pack.
+                agent.set_pack(None);
+                choose_model(agent, local, id, &mut reply).await
+            }
         },
         "/cout" | "/cost" | "/coût" => {
             let ledger = &agent.session.ledger;

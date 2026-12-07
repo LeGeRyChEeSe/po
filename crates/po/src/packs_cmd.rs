@@ -1,0 +1,293 @@
+//! `/pack`: the model packs of this PC (see `po_agent::pack`) - listed, created, changed, picked
+//! for the session like a model (`/model pack:<id>` too). A pack's models not on the PC yet
+//! (chosen on Hugging Face) are downloaded once the pack is created, one after the other.
+
+use po_agent::pack::{self, Pack, PackModel, Packs, Role};
+use po_agent::{Agent, AgentEvent};
+use po_i18n::t;
+
+use crate::commands::Reply;
+use crate::local_ui::LocalManager;
+
+/// The names of the models this PC can start.
+fn on_pc(local: &LocalManager) -> Vec<String> {
+    crate::engines_ops::all_models(local, local.engines.report.as_ref()).iter().map(|m| m.name().to_owned()).collect()
+}
+
+/// A model named in a command: one of the PC's (its whole name, or words of it naming one only),
+/// or `hf:<owner>/<repo>/<file>` for one to download.
+pub(crate) fn parse_model(token: &str, on_pc: &[String]) -> Result<PackModel, String> {
+    if let Some(rest) = token.strip_prefix("hf:") {
+        let mut parts = rest.splitn(3, '/');
+        return match (parts.next(), parts.next(), parts.next()) {
+            (Some(owner), Some(repo), Some(file)) if !owner.is_empty() && !repo.is_empty() && file.to_lowercase().ends_with(".gguf") => {
+                Ok(PackModel::from_hub(format!("{owner}/{repo}"), file))
+            }
+            _ => Err(t!("pack.cmd.bad_hub", token = token).to_owned()),
+        };
+    }
+    let wanted = token.to_lowercase();
+    if let Some(exact) = on_pc.iter().find(|m| m.to_lowercase() == wanted) {
+        return Ok(PackModel::local(exact.clone()));
+    }
+    let found: Vec<&String> = on_pc.iter().filter(|m| m.to_lowercase().contains(&wanted)).collect();
+    match found.as_slice() {
+        [one] => Ok(PackModel::local((*one).clone())),
+        [] => Err(t!("pack.cmd.unknown_model", model = token).to_owned()),
+        many => Err(t!("pack.cmd.ambiguous", model = token, names = many.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ")).to_owned()),
+    }
+}
+
+/// The files of the pack to download: chosen on Hugging Face, not on the PC.
+pub(crate) fn to_download(pack: &Pack, on_pc: &[String]) -> Vec<(String, String)> {
+    let key = crate::pack_switch::key;
+    pack.models
+        .iter()
+        .filter(|m| !on_pc.iter().any(|p| key(p) == key(&m.id)))
+        .filter_map(|m| Some((m.repo.clone()?, m.file.clone()?)))
+        .collect()
+}
+
+/// Starts downloading what the pack lacks; said in the reply.
+pub(crate) fn download_missing(pack: &Pack, on_pc: &[String], reply: &mut Reply) {
+    let files = to_download(pack, on_pc);
+    if files.is_empty() {
+        return;
+    }
+    let names: Vec<String> = files.iter().map(|(_, f)| f.rsplit('/').next().unwrap_or(f).to_owned()).collect();
+    match crate::engine_installs::start_files_download(files) {
+        Ok(()) => reply.dim(t!("pack.cmd.downloading", files = names.join(", "))),
+        Err(err) => reply.warn(err),
+    }
+}
+
+/// Works with the pack `id` in this session, its first model started at once.
+pub async fn select(agent: &mut Agent, id: &str, reply: &mut Reply) {
+    let Some(chosen) = Packs::load().get(id).cloned() else {
+        reply.warn(t!("pack.cmd.unknown", id = id));
+        return;
+    };
+    agent.set_pack(Some(chosen.clone()));
+    agent.router_mut().pin(None);
+    reply.accent(t!("pack.cmd.selected", name = chosen.name.clone()));
+    reply.dim(chosen.summary());
+    let mut events = Vec::new();
+    agent.ready_pack(&mut |e| events.push(e)).await;
+    say_switches(events, reply);
+}
+
+fn say_switches(events: Vec<AgentEvent>, reply: &mut Reply) {
+    for event in events {
+        if let AgentEvent::PackSwitch { role, model, stage } = event {
+            let line = pack::describe(role, &model, &stage);
+            if matches!(stage, pack::SwitchStage::Failed { .. }) { reply.warn(line) } else { reply.dim(line) }
+        }
+    }
+}
+
+/// The session's pack again, after its file changed.
+fn refresh(agent: &mut Agent, packs: &Packs) {
+    if let Some(active) = agent.pack().map(|p| p.id.clone()) {
+        agent.set_pack(packs.get(&active).cloned());
+    }
+}
+
+fn show(pack: &Pack, active: bool, reply: &mut Reply) {
+    let mark = if active { t!("pack.cmd.active") } else { "" };
+    reply.section(format!("{} ({}){mark}", pack.name, pack.pick_id()));
+    reply.field(t!("pack.cmd.models"), pack.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "));
+    reply.field(t!("pack.cmd.default_model"), &pack.default);
+    for role in Role::ALL {
+        let model = pack.model_for(role);
+        reply.field(role.label(), if pack.sets(role) { model.to_owned() } else { format!("{model} {}", t!("pack.cmd.by_default")) });
+    }
+}
+
+pub async fn command(agent: &mut Agent, local: &mut LocalManager, words: &[&str], reply: &mut Reply) {
+    if local.engines.report.is_none() {
+        let mut engines = std::mem::take(&mut local.engines);
+        crate::engines_ui::detect(local, &mut engines).await;
+        local.engines = engines;
+    }
+    let mut packs = Packs::load();
+    let active = agent.pack().map(|p| p.id.clone());
+    match words {
+        [] | ["list" | "liste"] => {
+            if packs.packs.is_empty() {
+                reply.dim(t!("pack.cmd.none"));
+            }
+            for pack in &packs.packs {
+                let mark = if active.as_deref() == Some(pack.id.as_str()) { t!("pack.cmd.active") } else { "" };
+                reply.item(format!("{}{mark}", pack.pick_id()), format!("{} - {}", pack.name, pack.summary()));
+            }
+            reply.dim(t!("pack.cmd.usage"));
+        }
+        ["show" | "voir", id] => match packs.get(id) {
+            Some(pack) => show(pack, active.as_deref() == Some(pack.id.as_str()), reply),
+            None => reply.warn(t!("pack.cmd.unknown", id = id)),
+        },
+        ["use" | "utiliser", id] => select(agent, id, reply).await,
+        ["off" | "aucun" | "none"] => {
+            agent.set_pack(None);
+            reply.accent(t!("pack.cmd.off"));
+        }
+        ["new" | "nouveau" | "create", name, models @ ..] => {
+            let on_pc = on_pc(local);
+            let mut chosen = Vec::new();
+            for token in models {
+                match parse_model(token, &on_pc) {
+                    Ok(model) => chosen.push(model),
+                    Err(err) => {
+                        reply.warn(err);
+                        return;
+                    }
+                }
+            }
+            let created = Pack::new(name, chosen);
+            match packs.upsert(created) {
+                Ok(id) => {
+                    if let Err(err) = packs.save() {
+                        reply.warn(err);
+                        return;
+                    }
+                    let saved = packs.get(&id).cloned().unwrap_or_else(|| unreachable!("just saved"));
+                    reply.accent(t!("pack.cmd.created", name = saved.name.clone(), id = saved.pick_id()));
+                    reply.dim(saved.summary());
+                    reply.dim(t!("pack.cmd.next", id = id));
+                    download_missing(&saved, &on_pc, reply);
+                }
+                Err(err) => reply.warn(err.to_string()),
+            }
+        }
+        ["default" | "defaut" | "défaut", id, model] => edit(agent, &mut packs, id, reply, |pack| {
+            let found = pack.models.iter().find(|m| m.id.to_lowercase().contains(&model.to_lowercase())).map(|m| m.id.clone());
+            match found {
+                Some(m) => {
+                    pack.default = m;
+                    Ok(())
+                }
+                None => Err(t!("pack.cmd.not_in_pack", model = *model).to_owned()),
+            }
+        }),
+        ["role", id, role, model] => {
+            let Some(role) = Role::parse(role) else {
+                reply.warn(t!("pack.cmd.unknown_role", role = *role, roles = Role::ALL.map(|r| r.key()).join(", ")));
+                return;
+            };
+            edit(agent, &mut packs, id, reply, |pack| {
+                if matches!(*model, "default" | "defaut" | "défaut") {
+                    pack.roles.remove(&role);
+                    return Ok(());
+                }
+                let found = pack.models.iter().find(|m| m.id.to_lowercase().contains(&model.to_lowercase())).map(|m| m.id.clone());
+                match found {
+                    Some(m) => {
+                        pack.roles.insert(role, m);
+                        Ok(())
+                    }
+                    None => Err(t!("pack.cmd.not_in_pack", model = *model).to_owned()),
+                }
+            });
+        }
+        ["add" | "ajouter", id, model] => {
+            let on_pc = on_pc(local);
+            match parse_model(model, &on_pc) {
+                Ok(new) => {
+                    edit(agent, &mut packs, id, reply, |pack| {
+                        pack.models.push(new);
+                        Ok(())
+                    });
+                    if let Some(pack) = packs.get(id) {
+                        download_missing(pack, &on_pc, reply);
+                    }
+                }
+                Err(err) => reply.warn(err),
+            }
+        }
+        ["drop" | "retirer", id, model] => edit(agent, &mut packs, id, reply, |pack| {
+            let found = pack.models.iter().find(|m| m.id.to_lowercase().contains(&model.to_lowercase())).map(|m| m.id.clone());
+            match found {
+                Some(m) => {
+                    pack.remove_model(&m);
+                    Ok(())
+                }
+                None => Err(t!("pack.cmd.not_in_pack", model = *model).to_owned()),
+            }
+        }),
+        ["rename" | "renommer", id, name @ ..] if !name.is_empty() => edit(agent, &mut packs, id, reply, |pack| {
+            pack.name = name.join(" ");
+            Ok(())
+        }),
+        ["rm" | "remove" | "supprimer", id] => match packs.remove(id) {
+            Some(gone) => {
+                if let Err(err) = packs.save() {
+                    reply.warn(err);
+                    return;
+                }
+                if active.as_deref() == Some(gone.id.as_str()) {
+                    agent.set_pack(None);
+                }
+                reply.accent(t!("pack.cmd.removed", name = gone.name));
+            }
+            None => reply.warn(t!("pack.cmd.unknown", id = id)),
+        },
+        _ => reply.warn(t!("pack.cmd.usage")),
+    }
+}
+
+/// Changes the pack `id`, saved once still valid; the session's pack follows.
+fn edit(agent: &mut Agent, packs: &mut Packs, id: &str, reply: &mut Reply, change: impl FnOnce(&mut Pack) -> Result<(), String>) {
+    let Some(mut pack) = packs.get(id).cloned() else {
+        reply.warn(t!("pack.cmd.unknown", id = id));
+        return;
+    };
+    if let Err(err) = change(&mut pack) {
+        reply.warn(err);
+        return;
+    }
+    match packs.upsert(pack) {
+        Ok(id) => {
+            if let Err(err) = packs.save() {
+                reply.warn(err);
+                return;
+            }
+            refresh(agent, packs);
+            if let Some(pack) = packs.get(&id) {
+                reply.accent(t!("pack.cmd.changed", name = pack.name.clone()));
+                reply.dim(pack.summary());
+            }
+        }
+        Err(err) => reply.warn(err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_named_by_its_name_by_words_of_it_or_on_the_hub() {
+        let on_pc = vec!["qwen3.8-flash-next-iq3_xxs".to_owned(), "qwen4-35b-a3b-compact".to_owned(), "Qwen3.5-9B-Q4_K_M".to_owned()];
+        assert_eq!(parse_model("qwen4", &on_pc).unwrap().id, "qwen4-35b-a3b-compact");
+        assert_eq!(parse_model("QWEN3.5-9B-Q4_K_M", &on_pc).unwrap().id, "Qwen3.5-9B-Q4_K_M");
+        assert!(parse_model("qwen3", &on_pc).unwrap_err().contains("qwen3.8"), "several: named");
+        assert!(parse_model("llama", &on_pc).is_err());
+        let hub = parse_model("hf:unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf", &on_pc).unwrap();
+        assert_eq!((hub.id.as_str(), hub.repo.as_deref()), ("Qwen3.5-4B-Q4_K_M", Some("unsloth/Qwen3.5-4B-GGUF")));
+        assert!(parse_model("hf:unsloth/x", &on_pc).is_err());
+    }
+
+    #[test]
+    fn only_the_hub_models_not_on_the_pc_are_downloaded() {
+        let on_pc = vec!["Qwen3.5-4B-Q4_K_M".to_owned(), "qwen4-35b-a3b-compact".to_owned()];
+        let pack = Pack::new(
+            "p",
+            vec![
+                PackModel::local("qwen4-35b-a3b-compact"),
+                PackModel::from_hub("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
+                PackModel::from_hub("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"),
+            ],
+        );
+        assert_eq!(to_download(&pack, &on_pc), vec![("unsloth/Qwen3.5-9B-GGUF".to_owned(), "Qwen3.5-9B-Q4_K_M.gguf".to_owned())]);
+    }
+}
