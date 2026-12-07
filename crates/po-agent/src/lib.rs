@@ -16,6 +16,7 @@ pub mod goals;
 pub mod mentions;
 pub mod orchestrate;
 pub mod pack;
+pub mod replay;
 pub mod plan;
 pub mod question;
 pub mod review;
@@ -247,6 +248,9 @@ pub enum AgentEvent {
     ModelBack { model: String, minutes: u64 },
     /// Information to display that is not a model response (compaction, fallback, quota).
     Notice(String),
+    /// The task the user may have replayed by other models changed (offered, running, to
+    /// compare, settled): see [`replay::desk`].
+    Replay,
     /// A model of the session's pack takes a role: being started, ready, or not startable (the
     /// work then goes on with another).
     PackSwitch { role: pack::Role, model: String, stage: pack::SwitchStage },
@@ -668,6 +672,96 @@ struct SubagentResult {
     calls: Vec<(Usage, f64)>,
     /// Paused before finishing: its conversation so far, to resume from.
     paused: Option<Vec<Message>>,
+    /// Its conversation as it ended: what a replay's comparison shows of it.
+    transcript: Vec<Message>,
+}
+
+/// A task offered for a replay: where its starting point was copied, before it ran. Dropped (the
+/// task settled, or the turn interrupted), the offer goes and the copies with it.
+struct ReplayBase {
+    index: usize,
+    call_id: String,
+    role: pack::Role,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for ReplayBase {
+    fn drop(&mut self) {
+        replay::desk().close(&self.call_id);
+        let _ = std::fs::remove_dir_all(&self.dir);
+        po_tools::checkpoint::set_apart(&self.dir, false);
+    }
+}
+
+/// A run of a task replayed: by whom, in which copy, how it ended.
+struct ReplayRun {
+    name: String,
+    dir: Option<std::path::PathBuf>,
+    result: SubagentResult,
+    seconds: u64,
+}
+
+/// What a result to compare shows: the files it changed, the diff, what it did and said.
+fn replay_preview(changes: &[po_tools::replica::Change], result: &SubagentResult) -> String {
+    let mut text = String::new();
+    if changes.is_empty() {
+        text.push_str(po_i18n::t!("replay.preview.none"));
+    } else {
+        text.push_str(po_i18n::t!("replay.preview.files"));
+        for change in changes {
+            let mark = match change.kind {
+                po_tools::replica::ChangeKind::Added => '+',
+                po_tools::replica::ChangeKind::Deleted => '-',
+                po_tools::replica::ChangeKind::Modified => '~',
+            };
+            text.push_str(&format!("
+ {mark} {} (+{} -{})", change.path, change.added, change.removed));
+        }
+    }
+    let calls: Vec<String> = result
+        .transcript
+        .iter()
+        .flat_map(|m| m.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::ToolUse { name, input, .. } => {
+                let target = ["path", "file_path", "command", "pattern", "query"]
+                    .iter()
+                    .find_map(|k| input.get(*k).and_then(Value::as_str))
+                    .unwrap_or("");
+                let target: String = target.lines().next().unwrap_or("").chars().take(60).collect();
+                Some(if target.is_empty() { name.clone() } else { format!("{name} {target}") })
+            }
+            _ => None,
+        })
+        .collect();
+    if !calls.is_empty() {
+        text.push_str(&format!("
+
+{}", po_i18n::t!("replay.preview.calls")));
+        for call in calls.iter().take(12) {
+            text.push_str(&format!("
+ · {call}"));
+        }
+        if calls.len() > 12 {
+            text.push_str(&format!("
+ · … (+{})", calls.len() - 12));
+        }
+    }
+    text.push_str(&format!("
+
+{}
+", po_i18n::t!("replay.preview.result")));
+    let said: String = result.outcome.content.trim().chars().take(1500).collect();
+    text.push_str(&said);
+    let diff: Vec<&str> = changes.iter().flat_map(|c| c.diff.lines()).take(60).collect();
+    if !diff.is_empty() {
+        text.push_str("
+
+");
+        text.push_str(&diff.join("
+"));
+    }
+    text
 }
 
 /// A subagent paused with the main agent, waiting to go on: the `task` call it answers, and its
@@ -899,7 +993,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             "{text}\n\nWhat it did before failing:\n{}\n\nIts conversation is kept: call `task` again with the same agent and `resume: \"{call_id}\"` to have a subagent go on from there, or do the rest yourself.",
             subagent_digest(messages)
         );
-        SubagentResult { outcome: ToolOutcome::error(&call_id, report), agent, model, calls, paused: None }
+        SubagentResult { outcome: ToolOutcome::error(&call_id, report), agent, model, calls, paused: None, transcript: messages.to_vec() }
     };
 
     for step in 0..TURN_STEPS {
@@ -915,6 +1009,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
                 model,
                 calls,
                 paused: Some(sub.messages),
+                transcript: Vec::new(),
             };
         }
         let tools_size = session::tools_tokens(&tools);
@@ -1074,7 +1169,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
         return fail(format!("subagent {agent} produced no result"), &sub.messages, calls, agent, model);
     }
     let outcome = ToolOutcome::ok(&call_id, last_text).with_display(po_i18n::t!("agent.display.subagent", agent = agent, model = model.display_name));
-    SubagentResult { outcome, agent, model, calls, paused: None }
+    SubagentResult { outcome, agent, model, calls, paused: None, transcript: sub.messages }
 }
 
 /// Settings changeable mid-session, applied to every request. Saved with the session:
@@ -1643,6 +1738,8 @@ pub struct Agent {
     pack_failed: Option<(String, std::time::Instant)>,
     /// The model a pack gives the subagent being prepared.
     pack_subagent: Option<String>,
+    /// Where the copies of the workspace a replay works in go (`replay`); `None`: no replay.
+    replay_root: Option<std::path::PathBuf>,
     /// Whether the model is told about the harness (the user's `awareness` preference, read by
     /// the host).
     pub awareness: bool,
@@ -1729,6 +1826,7 @@ impl Agent {
             pack_ready: None,
             pack_failed: None,
             pack_subagent: None,
+            replay_root: None,
             awareness: true,
             announced_state: Vec::new(),
             turn_no: 0,
@@ -2349,6 +2447,287 @@ impl Agent {
         self.switcher = Some(switcher);
     }
 
+    /// Where the copies of the workspace a replay works in are made: a task a pack's model does
+    /// can then be replayed by other models (`/replay`).
+    pub fn set_replay_root(&mut self, root: impl Into<std::path::PathBuf>) {
+        self.replay_root = Some(root.into());
+    }
+    /// Offers the task `id` starts for a replay by other models, when the user can be asked and
+    /// another model can do it: its starting point is copied first. `None`: no offer.
+    async fn offer_replay(&mut self, index: usize, id: &str, role: pack::Role, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<ReplayBase> {
+        let root = self.replay_root.clone()?;
+        let switcher = self.switcher.clone()?;
+        if self.asker.is_none() || self.ctx.workspace.remote().is_some() {
+            return None;
+        }
+        let pack = self.pack.as_ref()?;
+        let model = pack.model_for(role).to_owned();
+        let key = |name: &str| name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(".gguf").to_lowercase();
+        // The pack's models first, then the others the PC can start.
+        let mut choices: Vec<String> = Vec::new();
+        for name in pack.models.iter().map(|m| m.id.clone()).chain(switcher.choices().await) {
+            if key(&name) != key(&model) && !choices.iter().any(|c| key(c) == key(&name)) {
+                choices.push(name);
+            }
+        }
+        if choices.is_empty() {
+            return None;
+        }
+        let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+        let dir = root.join(safe);
+        let (workspace, base) = (self.ctx.workspace.root().to_path_buf(), dir.join("base"));
+        let copied = tokio::task::spawn_blocking(move || po_tools::replica::copy(&workspace, &base, true))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        if let Err(reason) = copied {
+            let _ = std::fs::remove_dir_all(&dir);
+            sink(AgentEvent::Notice(po_i18n::t!("replay.snapshot_failed", reason = reason)));
+            return None;
+        }
+        po_tools::checkpoint::set_apart(&dir, true);
+        replay::desk().open(id, role, &model, choices);
+        sink(AgentEvent::Replay);
+        Some(ReplayBase { index, call_id: id.to_owned(), role, dir })
+    }
+
+    /// The `task` call `input` made ready for `model_id`, in the copy `dir`.
+    fn replay_job(&mut self, id: &str, input: &Value, model_id: &str, dir: &std::path::Path, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Result<SubagentJob, String> {
+        let mut input = input.clone();
+        if let Some(fields) = input.as_object_mut() {
+            fields.remove("resume");
+            fields.remove("background");
+        }
+        self.pack_subagent = Some(model_id.to_owned());
+        let prepared = self.prepare_subagent(id, &input, sink);
+        self.pack_subagent = None;
+        let (mut job, _) = prepared.map_err(|outcome| outcome.content)?;
+        job.ctx.workspace = job.ctx.workspace.moved_to(dir);
+        job.task.push_str(&format!(
+            "\n\n[The project is in {}: work there, on its files, with paths relative to it.]",
+            job.ctx.workspace.root().display()
+        ));
+        job.resume_from = None;
+        job.pause = None;
+        Ok(job)
+    }
+
+    /// The first run of a task offered for a replay is over: if the user took the offer up, waits
+    /// for the models chosen, has them do the task again each in its copy, then asks which result
+    /// to keep - the one returned, its files put in the project.
+    async fn replay(&mut self, base: ReplayBase, first: SubagentResult, input: &Value, sink: &mut (impl FnMut(AgentEvent) + Send)) -> SubagentResult {
+        let desk = replay::desk();
+        let call_id = base.call_id.clone();
+        let taken = desk.first_done(&call_id);
+        sink(AgentEvent::Replay);
+        if !taken {
+            return first;
+        }
+        let first_name = desk.offer().map(|o| o.model).unwrap_or_else(|| first.model.display_name.clone());
+        if !desk.decided(&call_id) {
+            sink(AgentEvent::Notice(po_i18n::t!("replay.waiting", model = first_name)));
+        }
+        let verdict = desk.verdict(&call_id).await;
+        let offer = match desk.offer() {
+            Some(offer) if verdict == replay::Verdict::Go => offer,
+            _ => {
+                sink(AgentEvent::Notice(po_i18n::t!("replay.cancelled", model = first_name)));
+                return first;
+            }
+        };
+        let Some(switcher) = self.switcher.clone() else { return first };
+        let total = offer.picked.len();
+        desk.set_stage(&call_id, replay::Stage::Running { done: 0, total });
+        sink(AgentEvent::Replay);
+
+        // One copy of the starting point per model.
+        let mut planned: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for (n, name) in offer.picked.iter().enumerate() {
+            let (from, to) = (base.dir.join("base"), base.dir.join(format!("r{}", n + 1)));
+            let copied = {
+                let to = to.clone();
+                tokio::task::spawn_blocking(move || po_tools::replica::copy(&from, &to, false)).await.unwrap_or_else(|e| Err(e.to_string()))
+            };
+            match copied {
+                Ok(_) => planned.push((name.clone(), to)),
+                Err(reason) => sink(AgentEvent::Notice(po_i18n::t!("replay.not_started", model = name, reason = reason))),
+            }
+        }
+        // Together only when the cards hold them all beside the models loaded.
+        let mut together = offer.parallel && planned.len() > 1;
+        if together {
+            for (name, _) in &planned {
+                if switcher.how(name).await == pack::SwitchHow::Replaced {
+                    together = false;
+                }
+            }
+            if !together {
+                sink(AgentEvent::Notice(po_i18n::t!("replay.serial_fallback").to_owned()));
+            }
+        }
+        let mut runs: Vec<ReplayRun> = Vec::new();
+        let mut done = 0;
+        if together {
+            let mut ready: Vec<(String, std::path::PathBuf, String)> = Vec::new();
+            for (name, dir) in planned {
+                match self.switch_to(&switcher, &name, base.role, sink).await {
+                    Ok(id) => ready.push((name, dir, id)),
+                    Err(reason) => sink(AgentEvent::Notice(po_i18n::t!("replay.not_started", model = name, reason = reason))),
+                }
+            }
+            let mut jobs = Vec::new();
+            for (n, (name, dir, id)) in ready.into_iter().enumerate() {
+                // Started beside the others, but one may have pushed another out after all.
+                if self.router.get(&id).is_none() {
+                    sink(AgentEvent::Notice(po_i18n::t!("replay.not_started", model = name, reason = "-")));
+                    continue;
+                }
+                match self.replay_job(&format!("{call_id}-r{}", n + 1), input, &id, &dir, sink) {
+                    Ok(job) => {
+                        sink(AgentEvent::Notice(po_i18n::t!("replay.start", model = name)));
+                        self.replay_started(&job, input);
+                        jobs.push((name, dir, job));
+                    }
+                    Err(reason) => sink(AgentEvent::Notice(po_i18n::t!("replay.not_started", model = name, reason = reason))),
+                }
+            }
+            let ledger = self.ledger.clone();
+            let results = futures_util::future::join_all(jobs.into_iter().map(|(name, dir, job)| {
+                let ledger = ledger.clone();
+                async move {
+                    let _shared = ledger.map(|l| l.take(&endpoint_key(&job.model)));
+                    let started = std::time::Instant::now();
+                    let result = run_subagent(job).await;
+                    (name, dir, result, started.elapsed().as_secs())
+                }
+            }))
+            .await;
+            for (name, dir, result, seconds) in results {
+                runs.push(ReplayRun { name, dir: Some(dir), result, seconds });
+            }
+        } else {
+            for (n, (name, dir)) in planned.into_iter().enumerate() {
+                let id = match self.switch_to(&switcher, &name, base.role, sink).await {
+                    Ok(id) => id,
+                    Err(reason) => {
+                        sink(AgentEvent::Notice(po_i18n::t!("replay.not_started", model = name, reason = reason)));
+                        done += 1;
+                        desk.set_stage(&call_id, replay::Stage::Running { done, total });
+                        sink(AgentEvent::Replay);
+                        continue;
+                    }
+                };
+                match self.replay_job(&format!("{call_id}-r{}", n + 1), input, &id, &dir, sink) {
+                    Ok(job) => {
+                        sink(AgentEvent::Notice(po_i18n::t!("replay.start", model = name)));
+                        self.replay_started(&job, input);
+                        let _shared = self.ledger.clone().map(|l| l.take(&endpoint_key(&job.model)));
+                        let started = std::time::Instant::now();
+                        let result = run_subagent(job).await;
+                        runs.push(ReplayRun { name, dir: Some(dir), result, seconds: started.elapsed().as_secs() });
+                    }
+                    Err(reason) => sink(AgentEvent::Notice(po_i18n::t!("replay.not_started", model = name, reason = reason))),
+                }
+                done += 1;
+                desk.set_stage(&call_id, replay::Stage::Running { done, total });
+                sink(AgentEvent::Replay);
+            }
+        }
+
+        // What each did, from the same starting point.
+        let base_dir = base.dir.join("base");
+        let workspace = self.ctx.workspace.root().to_path_buf();
+        let mut kept: Vec<(ReplayRun, Vec<po_tools::replica::Change>)> = Vec::new();
+        let first_changes = po_tools::replica::changes(&base_dir, &workspace, true, 60);
+        for run in runs {
+            for (usage, elapsed) in &run.result.calls {
+                self.session.record(&run.result.model.id, *usage, &run.result.model.pricing, *elapsed);
+            }
+            let changes = po_tools::replica::changes(&base_dir, run.dir.as_deref().unwrap_or(&workspace), false, 60);
+            if run.result.outcome.is_error {
+                sink(AgentEvent::Notice(po_i18n::t!("replay.failed_run", model = run.name)));
+                continue;
+            }
+            sink(AgentEvent::Notice(po_i18n::t!("replay.finished", model = run.name, s = run.seconds, files = changes.len())));
+            kept.push((run, changes));
+        }
+        if kept.is_empty() {
+            sink(AgentEvent::Notice(po_i18n::t!("replay.cancelled", model = first_name)));
+            return first;
+        }
+        let Some(asker) = self.asker.clone() else { return first };
+        desk.set_stage(&call_id, replay::Stage::Comparing);
+        sink(AgentEvent::Replay);
+        let option = |label: String, changes: &[po_tools::replica::Change], result: &SubagentResult| {
+            let line: String = result.outcome.content.trim().lines().next().unwrap_or("").chars().take(80).collect();
+            question::QuestionOption {
+                label,
+                description: po_i18n::t!(
+                    "replay.option.desc",
+                    files = changes.len(),
+                    added = changes.iter().map(|c| c.added).sum::<usize>(),
+                    removed = changes.iter().map(|c| c.removed).sum::<usize>(),
+                    line = line
+                ),
+                preview: Some(replay_preview(changes, result)),
+            }
+        };
+        let mut options = vec![option(po_i18n::t!("replay.option.first", model = first_name), &first_changes, &first)];
+        options.extend(kept.iter().map(|(run, changes)| option(run.name.clone(), changes, &run.result)));
+        let question = question::Question { question: po_i18n::t!("replay.ask").to_owned(), options };
+        let answer = {
+            let approvals = self.approvals.clone();
+            let _turn = approvals.lock().await;
+            asker.ask(&question).await
+        };
+        let (_, shown) = question::outcome(&question, &answer);
+        sink(AgentEvent::Asked { question: question.question.clone(), answer: shown });
+        let chosen = match answer {
+            Some(question::Answer::Choice(n)) if n > 0 && n <= kept.len() => n - 1,
+            _ => {
+                sink(AgentEvent::Notice(po_i18n::t!("replay.kept_first", model = first_name)));
+                return first;
+            }
+        };
+        let (run, _) = kept.swap_remove(chosen);
+        let winner = run.dir.clone().unwrap_or_else(|| workspace.clone());
+        let applied = {
+            let (base_dir, workspace) = (base_dir.clone(), workspace.clone());
+            tokio::task::spawn_blocking(move || po_tools::replica::apply(&base_dir, &workspace, &winner, po_tools::checkpoint::remember))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+        };
+        match applied {
+            Ok(files) => {
+                sink(AgentEvent::Notice(po_i18n::t!("replay.kept", model = run.name, files = files.len())));
+                let mut result = run.result;
+                result.outcome.tool_use_id = call_id.clone();
+                result.outcome.content = format!(
+                    "[The user had this task done again by other models, each from the same starting point, and kept the result of {}: the project's files are as it left them.]\n\n{}",
+                    run.name, result.outcome.content
+                );
+                result.calls.clear();
+                result
+            }
+            Err(reason) => {
+                sink(AgentEvent::Notice(po_i18n::t!("replay.apply_failed", reason = reason)));
+                first
+            }
+        }
+    }
+
+    /// A replay's run is shown with the other subagents, by the model doing it.
+    fn replay_started(&self, job: &SubagentJob, input: &Value) {
+        if let Some(monitor) = &self.monitor {
+            let _ = monitor.send(SubagentUpdate::Started {
+                id: job.call_id.clone(),
+                agent: job.agent.clone(),
+                model: job.model.display_name.clone(),
+                task: input.get("task").and_then(Value::as_str).unwrap_or("").to_owned(),
+                background: false,
+            });
+        }
+    }
+
     /// The model of the pack that does `role` made ready (started if it was not), its name in the
     /// router; `None` without a pack, or when it could not start (the work goes on with the
     /// models served). Said as it happens: started beside the others, or in their place.
@@ -2366,41 +2745,11 @@ impl Agent {
         if self.pack_failed.as_ref().is_some_and(|(name, at)| *name == target && at.elapsed() < PACK_RETRY_AFTER) {
             return None;
         }
-        let how = switcher.how(&target).await;
-        if how == pack::SwitchHow::Replaced {
-            // The models stopped to make room may be serving subagents in the background: they end first.
-            while self.background.iter().any(|job| !job.handle.is_finished()) {
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            }
-        }
-        if how != pack::SwitchHow::Already {
-            sink(AgentEvent::PackSwitch {
-                role,
-                model: target.clone(),
-                stage: pack::SwitchStage::Loading { how },
-            });
-        }
-        let started = std::time::Instant::now();
-        match switcher.ready(&target).await {
-            Ok(switched) => {
-                for (spec, provider) in switched.added {
-                    self.providers.insert(spec.id.clone(), provider);
-                    self.router.add_model(spec);
-                }
-                for gone in switched.gone.iter().filter(|g| **g != switched.id) {
-                    self.router.remove_model(gone);
-                }
-                self.router.enable_model(&switched.id);
-                if switched.how != pack::SwitchHow::Already {
-                    sink(AgentEvent::PackSwitch {
-                        role,
-                        model: target.clone(),
-                        stage: pack::SwitchStage::Ready { seconds: started.elapsed().as_secs() },
-                    });
-                }
+        match self.switch_to(&switcher, &target, role, sink).await {
+            Ok(id) => {
                 self.pack_failed = None;
-                self.pack_ready = Some((target, switched.id.clone(), std::time::Instant::now()));
-                Some(switched.id)
+                self.pack_ready = Some((target, id.clone(), std::time::Instant::now()));
+                Some(id)
             }
             Err(reason) => {
                 let instead = self.session_model().map(|m| m.display_name).unwrap_or_default();
@@ -2410,6 +2759,45 @@ impl Agent {
                 None
             }
         }
+    }
+
+    /// Has `target` served, beside the models loaded or in their place, and known to the router:
+    /// said in the session as it goes. Returns its identifier.
+    async fn switch_to(
+        &mut self,
+        switcher: &Arc<dyn pack::Switcher>,
+        target: &str,
+        role: pack::Role,
+        sink: &mut (impl FnMut(AgentEvent) + Send),
+    ) -> Result<String, String> {
+        let how = switcher.how(target).await;
+        if how == pack::SwitchHow::Replaced {
+            // The models stopped to make room may be serving subagents in the background: they end first.
+            while self.background.iter().any(|job| !job.handle.is_finished()) {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+        }
+        if how != pack::SwitchHow::Already {
+            sink(AgentEvent::PackSwitch { role, model: target.to_owned(), stage: pack::SwitchStage::Loading { how } });
+        }
+        let started = std::time::Instant::now();
+        let switched = switcher.ready(target).await?;
+        for (spec, provider) in switched.added {
+            self.providers.insert(spec.id.clone(), provider);
+            self.router.add_model(spec);
+        }
+        for gone in switched.gone.iter().filter(|g| **g != switched.id) {
+            self.router.remove_model(gone);
+        }
+        self.router.enable_model(&switched.id);
+        if switched.how != pack::SwitchHow::Already {
+            sink(AgentEvent::PackSwitch {
+                role,
+                model: target.to_owned(),
+                stage: pack::SwitchStage::Ready { seconds: started.elapsed().as_secs() },
+            });
+        }
+        Ok(switched.id)
     }
 
     /// Starts the pack's model for the next turn (the default one, unless the turn's role has its
@@ -4473,11 +4861,24 @@ impl Agent {
     ) -> Vec<ToolOutcome> {
         let mut outcomes: Vec<Option<ToolOutcome>> = vec![None; calls.len()];
         let mut waited: Vec<(usize, SubagentJob)> = Vec::new();
+        // The task a pack's model does that the user may have replayed by other models (one per
+        // turn's batch of calls): its starting point is copied before it runs.
+        let mut offered: Option<ReplayBase> = None;
         for (index, (id, input)) in calls.iter().enumerate() {
             // A pack's model for this subagent's role, started first. One that took the place of
             // the models loaded keeps the turn waiting for it: never in the background.
             let mut replaced = false;
-            if let Some(role) = self.pack_role_of_call(input) {
+            let role_of_call = self.pack_role_of_call(input);
+            // A task a pack's model does may be replayed by other models when nothing else writes
+            // in the project meanwhile: the only call of its batch, nothing in the background - the
+            // result kept then replaces this run's alone. The session waits for it.
+            let replayable = role_of_call.is_some()
+                && calls.len() == 1
+                && self.replay_root.is_some()
+                && self.asker.is_some()
+                && self.background.is_empty()
+                && self.detached.is_empty();
+            if let Some(role) = role_of_call {
                 let target = self.pack.as_ref().map(|p| p.model_for(role).to_owned()).unwrap_or_default();
                 replaced = match self.switcher.clone() {
                     Some(switcher) => switcher.how(&target).await == pack::SwitchHow::Replaced,
@@ -4488,7 +4889,7 @@ impl Agent {
             let prepared = self.prepare_subagent(id, input, sink);
             self.pack_subagent = None;
             let (job, wants_background) = match prepared {
-                Ok((job, background)) => (job, background && !replaced),
+                Ok((job, background)) => (job, background && !replaced && !replayable),
                 Err(outcome) => {
                     outcomes[index] = Some(outcome);
                     continue;
@@ -4534,6 +4935,11 @@ impl Agent {
                     continue;
                 }
                 sink(AgentEvent::Notice(po_i18n::t!("agent.notice.no_free_slot", agent = job.agent)));
+            }
+            if replayable
+                && let Some(role) = role_of_call
+            {
+                offered = self.offer_replay(index, id, role, sink).await;
             }
             sink(AgentEvent::Delegated {
                 model: job.model.display_name.clone(),
@@ -4585,6 +4991,17 @@ impl Agent {
             for (usage, elapsed) in &result.calls {
                 self.session.record(&result.model.id, *usage, &result.model.pricing, *elapsed);
             }
+            // Offered for a replay: the user may have other models do it again, and keep one result.
+            let result = match offered.take() {
+                Some(base) if base.index == index && result.paused.is_none() => {
+                    let (_, input) = calls_by_index[index].clone();
+                    self.replay(base, result, &input, sink).await
+                }
+                other => {
+                    offered = other;
+                    result
+                }
+            };
             if let Some(messages) = result.paused {
                 let (call_id, input) = calls_by_index[index].clone();
                 self.paused_subagents.push(PausedSubagent { call_id, input, messages });
@@ -7043,6 +7460,88 @@ mod tests {
             "said as it happens: to the reviewer, then back to the builder"
         );
         assert_eq!(*switcher.served.lock().unwrap(), "builder-model");
+    }
+
+    /// The first model of a replay, as the user would use the desk meanwhile: once at work, it
+    /// has `other-model` picked and the replay started.
+    struct TakesTheOfferUp(Arc<ScriptedProvider>);
+
+    #[async_trait]
+    impl Provider for TakesTheOfferUp {
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+
+        async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
+            let desk = replay::desk();
+            if desk.offer().is_some_and(|o| o.picked.is_empty()) {
+                desk.toggle("other-model").unwrap();
+                desk.decide(replay::Verdict::Go).unwrap();
+            }
+            self.0.complete(request).await
+        }
+    }
+
+    /// A task a pack's model did, done again by another model in its own copy of the project: the
+    /// user keeps the replay, whose files replace the first run's, and the session goes on with it.
+    #[tokio::test]
+    async fn a_task_replayed_by_another_model_hands_over_the_result_kept() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(ws.join("keep.txt"), "untouched\n").unwrap();
+        let ctx = ToolContext::new(Workspace::new(&ws));
+        let local = |id: &str, port: u16| {
+            let mut m = test_model(id, Tier::Strong, true);
+            m.origin = Origin::Local { backend: "llama.cpp".into(), endpoint: format!("http://127.0.0.1:{port}/v1") };
+            m
+        };
+        let (builder_spec, tester_spec, other_spec) = (local("builder-model", 18201), local("tester-model", 18202), local("other-model", 18203));
+        let router = Router::new(vec![builder_spec.clone()], BudgetMode::Offline);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Bypass);
+        let (builder, seen_builder) = ScriptedProvider::new(
+            "builder",
+            vec![tool_call_reply("c1", "task", json!({"task": "check it", "agent": "verifier", "background": true})), text_reply("all done")],
+        );
+        let (tester, _) = ScriptedProvider::new(
+            "tester",
+            vec![tool_call_reply("w1", "write", json!({"path": "out.txt", "content": "first\n"})), text_reply("first run done")],
+        );
+        let (other, _) = ScriptedProvider::new(
+            "other",
+            vec![tool_call_reply("w2", "write", json!({"path": "out.txt", "content": "replayed\n"})), text_reply("replay done")],
+        );
+        agent.attach("builder-model", builder.clone());
+        agent.set_switcher(Arc::new(OneAtATime {
+            models: vec![
+                (builder_spec, builder as Arc<dyn Provider>),
+                (tester_spec, Arc::new(TakesTheOfferUp(tester)) as Arc<dyn Provider>),
+                (other_spec, other as Arc<dyn Provider>),
+            ],
+            served: Mutex::new("builder-model".into()),
+            asked: Mutex::new(Vec::new()),
+        }));
+        let mut pack = pack::Pack::new("p", vec![pack::PackModel::local("builder-model"), pack::PackModel::local("tester-model"), pack::PackModel::local("other-model")]);
+        pack.roles.insert(pack::Role::Test, "tester-model".into());
+        agent.set_pack(Some(pack));
+        let replays = dir.path().join("replays");
+        agent.set_replay_root(&replays);
+        // The comparison: the first run, then the replay - which the user keeps.
+        agent.set_asker(Arc::new(Answers(question::Answer::Choice(1))));
+
+        let mut events = Vec::new();
+        agent.turn("change it", &mut |e| events.push(e)).await.unwrap();
+
+        assert_eq!(std::fs::read_to_string(ws.join("out.txt")).unwrap(), "replayed\n", "the result kept is in the project");
+        assert_eq!(std::fs::read_to_string(ws.join("keep.txt")).unwrap(), "untouched\n");
+        let handed = &seen_builder.lock().unwrap()[1];
+        let told = handed.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::ToolResult { content, .. } if content.contains("kept the result of other-model") && content.contains("replay done")));
+        assert!(told, "the session goes on with the replay's result");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Asked { .. })), "the user compared");
+        assert!(replay::desk().offer().is_none(), "settled, the offer is gone");
+        assert!(std::fs::read_dir(&replays).map_or(true, |mut d| d.next().is_none()), "and the copies with it");
     }
 
     #[tokio::test]

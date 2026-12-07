@@ -360,6 +360,11 @@ pub trait Switcher: Send + Sync {
 
     /// What [`ready`](Self::ready) would do, without starting anything.
     async fn how(&self, model: &str) -> SwitchHow;
+
+    /// The models it can start, by name: those a task can be replayed with (see `replay`).
+    async fn choices(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Where a pack's switch stands, for the interfaces.

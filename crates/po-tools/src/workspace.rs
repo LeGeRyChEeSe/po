@@ -141,7 +141,7 @@ impl Workspace {
                 Err(None) => Err(PathError::Escapes(trimmed.to_owned())),
             };
         }
-        let owned = simplified(PathBuf::from(candidate.trim()));
+        let owned = simplified(PathBuf::from(native(candidate.trim()).as_ref()));
         let path = owned.as_path();
         if path.is_absolute() || has_windows_prefix(path) {
             let canonical = canonical_existing(path);
@@ -167,6 +167,12 @@ impl Workspace {
         &self.root
     }
 
+    /// The same workspace, rooted at `root` instead (a copy of the project): the folders it may
+    /// read or write besides stay the same.
+    pub fn moved_to(&self, root: impl Into<PathBuf>) -> Self {
+        Self { root: canonical(root.into()), remote: None, ..self.clone() }
+    }
+
     /// Resolves a path relative to the workspace, refusing any escape.
     ///
     /// Absolute paths are refused outright: a model that produces one has either hallucinated
@@ -184,7 +190,7 @@ impl Workspace {
                 Err(_) => Err(PathError::Absolute(candidate.to_owned())),
             };
         }
-        let owned = simplified(PathBuf::from(candidate));
+        let owned = simplified(PathBuf::from(native(candidate).as_ref()));
         let path = owned.as_path();
         if path.is_absolute() || has_windows_prefix(path) {
             // An absolute path already under the root is accepted: this is the case of a tool that
@@ -261,6 +267,21 @@ impl Workspace {
 
 /// The canonical form of a path that may not exist yet: its deepest existing folder made
 /// canonical, the rest appended. `None` for a path that climbs (`..`) past what exists.
+/// On Windows, a path as Git Bash writes it - `/c/Users/…`, what `pwd` prints in the shell a model
+/// runs - is `C:/Users/…`: taken as written, it would be a folder `c` at the root of the current
+/// drive.
+fn native(candidate: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(windows)]
+    {
+        let bytes = candidate.as_bytes();
+        if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && (bytes.len() == 2 || bytes[2] == b'/') {
+            let drive = (bytes[1] as char).to_ascii_uppercase();
+            return format!("{drive}:/{}", candidate.get(3..).unwrap_or("")).into();
+        }
+    }
+    candidate.into()
+}
+
 fn canonical_existing(path: &Path) -> Option<PathBuf> {
     let mut existing = path;
     let mut rest = Vec::new();
@@ -321,6 +342,19 @@ fn has_windows_prefix(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// Seen on 2026-12-07: a model learned its folder from `pwd` in Git Bash and wrote there.
+    #[cfg(windows)]
+    #[test]
+    fn a_git_bash_path_is_the_windows_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::new(dir.path());
+        let root = ws.root().to_string_lossy().replace('\\', "/");
+        let (drive, rest) = root.split_once(":/").unwrap();
+        let bash = format!("/{}/{rest}/out.txt", drive.to_lowercase());
+        assert_eq!(ws.resolve(&bash).unwrap(), ws.root().join("out.txt"));
+        assert_eq!(native("/usr/bin"), "/usr/bin", "not a drive: left as it is");
+    }
     use super::*;
 
     /// The path the model writes goes through a link (`/tmp` → `/private/tmp` on macOS): the

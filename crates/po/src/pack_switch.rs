@@ -97,6 +97,10 @@ impl Switcher for PoSwitcher {
         let added = served.iter().map(|m| (m.spec.clone(), crate::chat::build_provider(m))).collect();
         Ok(Switched { id, added, gone, how })
     }
+
+    async fn choices(&self) -> Vec<String> {
+        crate::model_catalog::choices().await.into_iter().map(|c| c.id).collect()
+    }
 }
 
 #[cfg(test)]

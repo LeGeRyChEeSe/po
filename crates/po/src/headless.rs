@@ -79,6 +79,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         model_label: String::new(),
         pinned: agent.router().pinned().map(str::to_owned),
         pack: agent.pack().map(|p| p.id.clone()),
+        replay: None,
         models: agent.router().models().iter().map(|m| m.id.clone()).collect(),
         model_labels: Vec::new(),
         model_engines: po_tui::model_engines(agent),
@@ -551,7 +552,10 @@ async fn turn(
                                     (po_i18n::t!("tui.control.noted").to_owned(), false)
                                 }
                             }
-                            Action::Menu(line) => (menu_json(turn_menu(&menus, &line)), false),
+                            Action::Menu(line) => match control::live_turn_menu(&line) {
+                                Some(menu) => (menu_json(Some(&menu)), false),
+                                None => (menu_json(turn_menu(&menus, &line)), false),
+                            },
                             Action::Commands => (commands_json(commands), false),
                             Action::Close => {
                                 interrupted = true;

@@ -2065,6 +2065,16 @@ fn status_widget<'a>(app: &'a App, width: usize, colors: &Palette, unicode: bool
         spans.push(Span::styled(text, colors.style(Color::Yellow, false).add_modifier(Modifier::BOLD)));
         separated = true;
     }
+    // A task other models may replay: said discreetly, while it stands, gone once settled.
+    if let Some(hint) = po_agent::replay::desk().hint() {
+        let room = width.saturating_sub(used + 3);
+        if room > 12 {
+            let text = truncate(&hint, room, UnicodeLevel::Full).to_owned();
+            used += display_width(&text, UnicodeLevel::Full) + 3;
+            spans.push(Span::styled(text, colors.style(Color::Magenta, true)));
+            separated = true;
+        }
+    }
     // A separator between two items only: the mode badge stands apart on its own.
     let dim_sep = || Span::styled(sep, colors.style(Color::DarkGray, true));
     let (activity, activity_style) = if let Some(loading) = crate::control::mirror().current_loading() {

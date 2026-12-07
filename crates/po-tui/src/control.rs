@@ -606,6 +606,14 @@ impl Mirror {
         use po_agent::AgentEvent as A;
         use po_wire::Event as E;
         let event = match event {
+            // The status says where it stands: sent again with it.
+            A::Replay => {
+                let status = self.state.lock().unwrap_or_else(|e| e.into_inner()).status.clone();
+                if let Some(status) = status {
+                    self.status(status);
+                }
+                return;
+            }
             A::ModelSelected { model, .. } => E::Model { model: model.clone() },
             A::Thinking(text) => E::Thinking { text: text.clone() },
             A::ThinkingDelta(chars) => E::ThinkingDelta { chars: *chars },
@@ -913,6 +921,7 @@ impl Mirror {
             // A loading the session is waiting for belongs to the mirror, not to whoever
             // publishes: a status going out in the middle of a load must carry it.
             status.loading = state.loading.clone();
+            status.replay = replay_info();
             if state.status.as_ref() == Some(&status) {
                 return;
             }
@@ -1072,6 +1081,63 @@ pub fn wire_lines(lines: &[crate::CardLine]) -> Vec<po_wire::OutLine> {
             C::Field(key, value) => O::Field { key, value },
         })
         .collect()
+}
+
+/// The task that may be replayed, as the phone shows it (see `po_agent::replay`).
+pub fn replay_info() -> Option<po_wire::ReplayInfo> {
+    let desk = po_agent::replay::desk();
+    let offer = desk.offer()?;
+    Some(po_wire::ReplayInfo {
+        hint: desk.hint().unwrap_or_default(),
+        role: offer.role.label().to_owned(),
+        model: offer.model,
+        accepted: offer.accepted,
+        choices: offer.choices,
+        picked: offer.picked,
+        parallel: offer.parallel,
+        stage: match offer.stage {
+            po_agent::replay::Stage::Open => "open",
+            po_agent::replay::Stage::Running { .. } => "running",
+            po_agent::replay::Stage::Comparing => "comparing",
+        }
+        .to_owned(),
+        max: po_agent::replay::MAX_OTHERS as u32,
+    })
+}
+
+/// The menu of `/replay`, built as the offer stands: the models to tick, together or one after
+/// the other, go or not. Opening it takes the offer up: the session will wait for the choice.
+pub fn replay_menu() -> crate::menu::Menu {
+    use crate::menu::{Item, Menu};
+    use po_i18n::t;
+    let desk = po_agent::replay::desk();
+    let Some(offer) = desk.accept().ok().filter(|o| o.stage == po_agent::replay::Stage::Open) else {
+        return Menu::new(t!("replay.menu.title"), vec![Item::close(t!("rc.close"))]).note(po_agent::replay::DeskError::NoOffer.to_string());
+    };
+    let mut items: Vec<Item> = offer
+        .choices
+        .iter()
+        .map(|choice| {
+            let mark = if offer.picked.contains(choice) { "☑" } else { "☐" };
+            Item::run(format!("{mark} {choice}"), format!("/replay pick {choice}")).then("/replay")
+        })
+        .collect();
+    let (mode, other) = if offer.parallel {
+        (t!("replay.menu.parallel"), "/replay sequential")
+    } else {
+        (t!("replay.menu.sequential"), "/replay parallel")
+    };
+    items.push(Item::run(t!("replay.menu.mode", mode = mode), other).then("/replay").key('m'));
+    if !offer.picked.is_empty() {
+        items.push(Item::run(t!("replay.menu.go", n = offer.picked.len()), "/replay go").key('g'));
+    }
+    items.push(Item::run(t!("replay.menu.cancel"), "/replay cancel").key('x'));
+    Menu::new(t!("replay.menu.title"), items).note(t!("replay.menu.note", role = offer.role.label(), model = offer.model, max = po_agent::replay::MAX_OTHERS))
+}
+
+/// A menu built when asked rather than at the turn's start: what it shows changes during the turn.
+pub fn live_turn_menu(line: &str) -> Option<crate::menu::Menu> {
+    (line.split_whitespace().collect::<Vec<_>>() == ["/replay"]).then(replay_menu)
 }
 
 #[cfg(test)]

@@ -289,6 +289,7 @@ pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>)
         "/verbosite" | "/verbosité" | "/verbosity" => verbosity(argument, &mut reply),
         "/rigueur" | "/rigor" => rigor(argument, &mut reply),
         "/theme" | "/thème" | "/themes" | "/thèmes" => theme(argument, &mut reply),
+        "/replay" => replay(argument, &rest.join(" "), &mut reply),
         "/raccourci" | "/shortcut" => shortcut(argument, &rest.join(" "), &mut reply),
         "/auto" | "/auto-bypass" | "/autobypass" | "/plan" | "/builder" | "/build" | "/bypass" => {
             let mode_handle = mode?;
@@ -304,6 +305,44 @@ pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>)
         _ => return None,
     }
     Some(reply)
+}
+
+/// `/replay`: the task a pack's model is doing, done again by other models (see
+/// `po_agent::replay`). Alone, it takes the offer up and says where it stands.
+fn replay(argument: Option<&str>, rest: &str, reply: &mut Reply) {
+    use po_agent::replay::{Verdict, desk};
+    use po_i18n::t;
+    let desk = desk();
+    let done = match argument {
+        None | Some("show") => desk.accept().map(|offer| {
+            reply.accent(t!("replay.menu.note", role = offer.role.label(), model = offer.model, max = po_agent::replay::MAX_OTHERS));
+            for choice in &offer.choices {
+                reply.item(format!("{} {choice}", if offer.picked.contains(choice) { "☑" } else { "☐" }), "");
+            }
+            let mode = if offer.parallel { t!("replay.menu.parallel") } else { t!("replay.menu.sequential") };
+            reply.dim(t!("replay.menu.mode", mode = mode));
+            reply.dim(t!("replay.cmd.usage"));
+        }),
+        Some("pick") => desk.toggle(rest.trim()).map(|on| {
+            reply.accent(if on { t!("replay.cmd.picked", model = rest.trim()) } else { t!("replay.cmd.unpicked", model = rest.trim()) });
+        }),
+        Some(word @ ("parallel" | "together" | "sequential" | "serial")) => {
+            let parallel = matches!(word, "parallel" | "together");
+            desk.set_parallel(parallel).map(|()| {
+                let mode = if parallel { t!("replay.menu.parallel") } else { t!("replay.menu.sequential") };
+                reply.accent(t!("replay.cmd.mode", mode = mode));
+            })
+        }
+        Some("go") => desk.decide(Verdict::Go).map(|offer| reply.accent(t!("replay.cmd.go", models = offer.picked.join(", ")))),
+        Some("cancel") => desk.decide(Verdict::Cancel).map(|_| reply.accent(t!("replay.cmd.cancelled"))),
+        Some(_) => {
+            reply.dim(t!("replay.cmd.usage"));
+            Ok(())
+        }
+    };
+    if let Err(err) = done {
+        reply.warn(err.to_string());
+    }
 }
 
 pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut Extras, line: &str) -> Reply {

@@ -206,6 +206,26 @@ impl Loading {
     }
 }
 
+/// A task that may be replayed by other models, as the phone shows it: a discreet chip while the
+/// pack's model works, the choice of models once taken up.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayInfo {
+    /// The line to show.
+    pub hint: String,
+    pub role: String,
+    /// The model doing it.
+    pub model: String,
+    pub accepted: bool,
+    pub choices: Vec<String>,
+    pub picked: Vec<String>,
+    pub parallel: bool,
+    /// `open` (the first run works, models being chosen), `running`, `comparing`.
+    pub stage: String,
+    /// At most this many models picked.
+    pub max: u32,
+}
+
 /// What the status bar of a session says.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -218,6 +238,8 @@ pub struct Status {
     pub pinned: Option<String>,
     /// The model pack the session uses (`/model pack:<id>`), if any: its identifier.
     pub pack: Option<String>,
+    /// A task the user may have replayed by other models (`/replay`), while it stands.
+    pub replay: Option<ReplayInfo>,
     /// Models the session can use, for the phone's picker.
     pub models: Vec<String>,
     /// Their names as people read them, in the same order.

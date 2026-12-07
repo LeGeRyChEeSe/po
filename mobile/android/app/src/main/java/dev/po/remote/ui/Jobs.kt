@@ -47,6 +47,7 @@ import dev.po.remote.R
 import uniffi.po_mobile.HoldRec
 import uniffi.po_mobile.InputRec
 import uniffi.po_mobile.JobRec
+import uniffi.po_mobile.ReplayRec
 
 /**
  * The jobs Po started in the background, in the top bar: how many run, a turning ring while one
@@ -189,5 +190,31 @@ internal fun HoldBanner(state: AppState, hold: HoldRec) {
                 else -> {}
             }
         }
+    }
+}
+
+/**
+ * A task a pack's model is doing that other models may replay: a discreet line while it stands,
+ * which opens the choice of models when touched (and keeps the session waiting for it).
+ */
+@Composable
+internal fun ReplayChip(state: AppState, replay: ReplayRec) {
+    val open = replay.stage == "open"
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = open) { state.command("/replay") },
+    ) {
+        Text(
+            replay.hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 2,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
     }
 }

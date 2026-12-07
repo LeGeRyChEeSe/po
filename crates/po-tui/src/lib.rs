@@ -1379,6 +1379,8 @@ impl App {
             // A pack's model taking its role: said in the flow of the session, never as an error
             // (one that could not start says who does the work instead).
             AgentEvent::PackSwitch { role, model, stage } => self.note(po_agent::pack::describe(role, &model, &stage)),
+            // The line above the input reads it from the desk itself.
+            AgentEvent::Replay => {}
             // The pause is followed by itself (see `watch_engine_and_jobs`); the turn adds that it
             // waits, and the return when it saw it first.
             // The banner says it, the line above the input too: no note, or the pause read twice
@@ -3692,6 +3694,9 @@ fn menu_key(app: &mut App, key: KeyEvent) {
 /// The menu prepared for `text`, typed during a turn.
 fn turn_menu(app: &App, text: &str) -> Option<menu::Menu> {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(menu) = control::live_turn_menu(&line) {
+        return Some(menu);
+    }
     app.menus_cache.iter().find(|(l, _)| *l == line).map(|(_, m)| m.clone())
 }
 
@@ -4204,6 +4209,7 @@ pub fn publish_status(app: &App) {
         model_label: String::new(),
         pinned: app.remote_pinned.clone(),
         pack: app.remote_pack.clone(),
+        replay: None,
         models: app.remote_models.clone(),
         model_labels: Vec::new(),
         model_engines: app.remote_engines.clone(),
@@ -6236,7 +6242,12 @@ async fn turn_menu_chosen_now(app: &mut App, host: &mut impl Host, pause: &Atomi
     {
         app.pending_command = None;
         app.pending_plain = false;
-        app.pending_then = None;
+        // A menu built when asked opens again on what changed: the user stays where they were.
+        if let Some(then) = app.pending_then.take()
+            && let Some(menu) = control::live_turn_menu(&then)
+        {
+            app.menu = Some(menu);
+        }
         return;
     }
     turn_menu_chosen(app, pause, mouse);

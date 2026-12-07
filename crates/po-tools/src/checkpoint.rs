@@ -47,8 +47,24 @@ pub fn begin_turn(messages: usize) {
     global().begin_turn(messages);
 }
 
+/// Folders whose files a turn does not keep: the copies a replay works in (see
+/// [`crate::replica`]), thrown away after it - undoing the turn must not write them again.
+static APART: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Files under `root` are no longer kept (`apart`), or kept again.
+pub fn set_apart(root: &Path, apart: bool) {
+    let mut list = APART.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|r| r != root);
+    if apart {
+        list.push(root.to_path_buf());
+    }
+}
+
 /// `path` is about to change: its content now is kept, if it is the first change this turn.
 pub fn remember(path: &Path) {
+    if APART.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|root| path.starts_with(root)) {
+        return;
+    }
     global().remember(path);
 }
 

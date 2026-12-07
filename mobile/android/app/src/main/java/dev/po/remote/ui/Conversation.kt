@@ -386,6 +386,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     Text(stringResource(R.string.labs_watching), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else if (!state.closed || readOnly) {
                     if (state.running) ActivityLine(state)
+                    state.status?.replay?.let { ReplayChip(state, it) }
                     state.status?.hold?.let { HoldBanner(state, it) }
                     ContextWarningBanner(state)
                     SetAside(state)

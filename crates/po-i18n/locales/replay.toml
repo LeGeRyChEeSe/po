@@ -1,0 +1,161 @@
+# Replaying a task with other models (`/replay`, packs phase 2).
+
+[replica.too_big]
+fr = "le projet est trop gros pour être copié ({files} fichiers, {mb} Mo)"
+en = "the project is too big to copy ({files} files, {mb} MB)"
+
+[replay.error.no_offer]
+fr = "aucune tâche à rejouer en ce moment : l'offre vient quand un modèle du pack travaille à la place de celui de la session"
+en = "no task to replay now: the offer comes while a pack's model works in place of the session's"
+
+[replay.error.full]
+fr = "{max} modèles au plus rejouent une tâche"
+en = "{max} models at most replay a task"
+
+[replay.error.unknown]
+fr = "{model} n'est pas proposé pour rejouer cette tâche"
+en = "{model} is not offered to replay this task"
+
+[replay.error.none_picked]
+fr = "choisis d'abord au moins un modèle"
+en = "pick a model first"
+
+[replay.hint.offer]
+fr = "↻ {role} : {model} travaille · /replay pour la rejouer avec d'autres modèles"
+en = "↻ {role}: {model} is at work · /replay to have other models replay it"
+
+[replay.hint.choosing]
+fr = "↻ choisis les modèles qui rejoueront la tâche : /replay"
+en = "↻ pick the models that will replay the task: /replay"
+
+[replay.hint.running]
+fr = "↻ rejeu en cours ({done}/{total})"
+en = "↻ replaying ({done}/{total})"
+
+[replay.hint.comparing]
+fr = "↻ compare les résultats et garde le meilleur"
+en = "↻ compare the results and keep the best"
+
+[replay.snapshot_failed]
+fr = "↻ cette tâche ne pourra pas être rejouée : {reason}"
+en = "↻ this task cannot be replayed: {reason}"
+
+[replay.waiting]
+fr = "↻ {model} a fini ; la session attend ton choix de modèles (/replay)"
+en = "↻ {model} is done; the session waits for your choice of models (/replay)"
+
+[replay.cancelled]
+fr = "↻ pas de rejeu : la session continue avec le résultat de {model}"
+en = "↻ no replay: the session goes on with {model}'s result"
+
+[replay.start]
+fr = "↻ {model} rejoue la tâche"
+en = "↻ {model} replays the task"
+
+[replay.serial_fallback]
+fr = "↻ les cartes ne tiennent pas ces modèles ensemble : ils passent l'un après l'autre"
+en = "↻ the cards cannot hold these models together: they go one after the other"
+
+[replay.not_started]
+fr = "↻ {model} n'a pas pu démarrer ({reason}) : il ne rejoue pas"
+en = "↻ {model} could not start ({reason}): it does not replay"
+
+[replay.finished]
+fr = "↻ {model} a fini en {s} s · {files} fichier(s) modifié(s)"
+en = "↻ {model} done in {s} s · {files} file(s) changed"
+
+[replay.failed_run]
+fr = "↻ {model} n'a pas abouti"
+en = "↻ {model} did not get through"
+
+[replay.ask]
+fr = "Quel résultat garder ? Les autres sont abandonnés."
+en = "Which result to keep? The others are dropped."
+
+[replay.option.first]
+fr = "{model} (premier)"
+en = "{model} (first)"
+
+[replay.option.desc]
+fr = "{files} fichier(s), +{added} -{removed} · {line}"
+en = "{files} file(s), +{added} -{removed} · {line}"
+
+[replay.preview.files]
+fr = "Fichiers modifiés :"
+en = "Files changed:"
+
+[replay.preview.none]
+fr = "aucun fichier modifié"
+en = "no file changed"
+
+[replay.preview.result]
+fr = "Ce qu'il en dit :"
+en = "What it says:"
+
+[replay.preview.calls]
+fr = "Ce qu'il a fait :"
+en = "What it did:"
+
+[replay.kept]
+fr = "↻ résultat retenu : {model} · {files} fichier(s) mis dans le projet"
+en = "↻ result kept: {model} · {files} file(s) put in the project"
+
+[replay.kept_first]
+fr = "↻ résultat retenu : {model} (le premier)"
+en = "↻ result kept: {model} (the first)"
+
+[replay.apply_failed]
+fr = "↻ le résultat retenu n'a pas pu être mis dans le projet ({reason}) : la session garde le premier"
+en = "↻ the result kept could not be put in the project ({reason}): the session keeps the first"
+
+[replay.menu.title]
+fr = "Rejouer la tâche"
+en = "Replay the task"
+
+[replay.menu.note]
+fr = "{role} : {model}. Coche jusqu'à {max} modèles : chacun refait la tâche depuis le même point, dans sa copie du projet. Tu compares ensuite et gardes un résultat."
+en = "{role}: {model}. Tick up to {max} models: each does the task again from the same point, in its own copy of the project. You then compare and keep one result."
+
+[replay.menu.parallel]
+fr = "ensemble (si les cartes les tiennent)"
+en = "together (if the cards hold them)"
+
+[replay.menu.sequential]
+fr = "l'un après l'autre"
+en = "one after the other"
+
+[replay.menu.mode]
+fr = "mode : {mode}"
+en = "mode: {mode}"
+
+[replay.menu.go]
+fr = "lancer le rejeu ({n})"
+en = "start the replay ({n})"
+
+[replay.menu.cancel]
+fr = "ne pas rejouer (la session continue)"
+en = "do not replay (the session goes on)"
+
+[replay.cmd.picked]
+fr = "{model} rejouera la tâche"
+en = "{model} will replay the task"
+
+[replay.cmd.unpicked]
+fr = "{model} ne rejouera pas la tâche"
+en = "{model} will not replay the task"
+
+[replay.cmd.mode]
+fr = "les modèles passeront {mode}"
+en = "the models will go {mode}"
+
+[replay.cmd.go]
+fr = "rejeu lancé : {models}"
+en = "replay started: {models}"
+
+[replay.cmd.cancelled]
+fr = "pas de rejeu : la session continue"
+en = "no replay: the session goes on"
+
+[replay.cmd.usage]
+fr = "/replay [pick <modèle> | parallel | sequential | go | cancel]"
+en = "/replay [pick <model> | parallel | sequential | go | cancel]"

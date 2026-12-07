@@ -785,6 +785,8 @@ pub struct StatusRec {
     pub jobs: Vec<JobRec>,
     /// A pause a script put on the local engine (see `po_wire::HoldRec`).
     pub hold: Option<HoldRec>,
+    /// A task other models may replay (`/replay`), while it stands.
+    pub replay: Option<ReplayRec>,
 }
 
 /// A job running detached from Po.
@@ -799,6 +801,18 @@ pub struct JobRec {
     pub command: String,
     /// The last lines of its output.
     pub tail: String,
+}
+
+/// A task that may be replayed by other models (see `po_wire::ReplayInfo`).
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct ReplayRec {
+    pub hint: String,
+    pub role: String,
+    pub model: String,
+    pub accepted: bool,
+    pub picked: Vec<String>,
+    /// `open`, `running` or `comparing`.
+    pub stage: String,
 }
 
 /// The local engine stopped on purpose by a script, and where the hand back stands.
@@ -1500,6 +1514,14 @@ impl SessionUpdate {
                     })
                     .collect(),
                 hold: s.hold.as_ref().map(|h| HoldRec { reason: h.reason.clone(), since_secs: h.since_secs, take_back: h.take_back, may_force: h.may_force }),
+                replay: s.replay.as_ref().map(|r| ReplayRec {
+                    hint: r.hint.clone(),
+                    role: r.role.clone(),
+                    model: r.model.clone(),
+                    accepted: r.accepted,
+                    picked: r.picked.clone(),
+                    stage: r.stage.clone(),
+                }),
             },
             busy: c.busy,
             approval: c.approval.as_ref().map(|a| ApprovalRec { id: a.id, tool: a.tool.clone(), summary: a.summary.clone() }),

@@ -182,6 +182,7 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
             })
         }
         "/local" => local_menu(cmd, arg, rest, local),
+        "/replay" => arg.is_none().then(po_tui::control::replay_menu),
         "/pack" | "/packs" => arg.is_none().then(|| {
             let packs = po_agent::pack::Packs::load();
             let in_pack = agent.pack().map(|p| p.id.clone());

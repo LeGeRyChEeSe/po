@@ -931,6 +931,19 @@ pub async fn run(
     agent.session_key = session_id.clone();
     // A pack's models are started by `po load`, as from the phone.
     agent.set_switcher(crate::pack_switch::PoSwitcher::new());
+    // The copies a task replayed by other models works in (`/replay`): one folder per session,
+    // those a crash left behind removed after a day.
+    {
+        let replays = SessionStore::default_location().root().join("replays");
+        for entry in std::fs::read_dir(&replays).into_iter().flatten().flatten() {
+            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 86_400);
+            if old {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+        let name: String = session_id.as_deref().unwrap_or("session").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+        agent.set_replay_root(replays.join(name));
+    }
     // Saved at each safe point of a turn too: a crash loses at most the step in progress.
     {
         let (store, workspace) = (SessionStore::default_location(), workspace_path.clone());
@@ -1697,6 +1710,7 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
             let text = po_agent::pack::describe(role, &model, &stage);
             println!("{}  · {}{}", palette.dim, po_term::width::sanitize_line(&text), palette.reset);
         }
+        AgentEvent::Replay => {}
         AgentEvent::ModelHeld { model, reason } => {
             let text = po_i18n::t!("agent.notice.model_held", model = model, reason = reason);
             println!("{}  ⏸ {}{}", palette.warn, po_term::width::sanitize_line(&text), palette.reset);
