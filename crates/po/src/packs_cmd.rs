@@ -97,9 +97,17 @@ fn show(pack: &Pack, active: bool, reply: &mut Reply) {
     reply.section(format!("{} ({}){mark}", pack.name, pack.pick_id()));
     reply.field(t!("pack.cmd.models"), pack.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "));
     reply.field(t!("pack.cmd.default_model"), &pack.default);
+    reply.field(t!("pack.auto.field"), if pack.auto { t!("pack.auto.on") } else { t!("pack.auto.off") });
+    let book = po_agent::reliability::load();
     for role in Role::ALL {
         let model = pack.model_for(role);
-        reply.field(role.label(), if pack.sets(role) { model.to_owned() } else { format!("{model} {}", t!("pack.cmd.by_default")) });
+        let set = if pack.sets(role) { model.to_owned() } else { format!("{model} {}", t!("pack.cmd.by_default")) };
+        // In auto mode, the model the role would go to now, when not the one set.
+        let line = match pack::auto_choice(pack, role, &book, false) {
+            (chosen, pack::AutoWhy::Better { score, .. }) => format!("{} · {set}", t!("pack.auto.now", model = chosen, score = score)),
+            _ => set,
+        };
+        reply.field(role.label(), line);
     }
 }
 
@@ -187,6 +195,20 @@ pub async fn command(agent: &mut Agent, local: &mut LocalManager, words: &[&str]
                     }
                     None => Err(t!("pack.cmd.not_in_pack", model = *model).to_owned()),
                 }
+            });
+        }
+        ["auto", id, switch] => {
+            let on = match switch.to_lowercase().as_str() {
+                "on" | "oui" | "yes" | "1" | "true" => true,
+                "off" | "non" | "no" | "0" | "false" => false,
+                _ => {
+                    reply.warn(t!("pack.auto.bad_switch"));
+                    return;
+                }
+            };
+            edit(agent, &mut packs, id, reply, |pack| {
+                pack.auto = on;
+                Ok(())
             });
         }
         ["add" | "ajouter", id, model] => {
@@ -289,6 +311,7 @@ pub(crate) fn to_info(pack: &Pack, on_pc: &[String]) -> po_wire::PackInfo {
             .filter(|r| pack.sets(*r))
             .map(|r| po_wire::PackRoleInfo { role: r.key().to_owned(), model: pack.model_for(r).to_owned() })
             .collect(),
+        auto: pack.auto,
     }
 }
 
@@ -306,7 +329,7 @@ pub(crate) fn from_info(info: po_wire::PackInfo) -> Result<Pack, String> {
             _ => PackModel::local(m.id),
         })
         .collect();
-    Ok(Pack { id: info.id, name: info.name, models, default: info.default, roles })
+    Ok(Pack { id: info.id, name: info.name, models, default: info.default, roles, auto: info.auto })
 }
 
 /// Every pack, as the phone shows them.
@@ -355,7 +378,9 @@ mod tests {
         let mut pack = Pack::new("p", vec![PackModel::local("a"), PackModel::from_hub("o/r", "b.gguf")]);
         pack.id = "p".into();
         pack.roles.insert(Role::Review, "b".into());
+        pack.auto = true;
         let info = to_info(&pack, &["A".to_owned()]);
+        assert!(info.auto);
         assert!(info.models[0].on_pc && !info.models[1].on_pc);
         assert_eq!(info.roles, vec![po_wire::PackRoleInfo { role: "review".into(), model: "b".into() }]);
         assert_eq!(from_info(info).unwrap(), pack);

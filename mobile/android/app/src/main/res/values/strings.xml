@@ -1029,4 +1029,7 @@
     <string name="sc_conf_medium">seen some</string>
     <string name="sc_conf_high">seen a lot</string>
     <string name="sc_trend">Latest tasks</string>
+    <string name="pk_auto">Auto mode</string>
+    <string name="pk_auto_hint">Each role goes to the pack\'s model that did best in it (Scores tab), once seen enough; until then, the model chosen above. Now and then a model little seen is tried.</string>
+    <string name="pk_auto_on_short">Auto mode: each role to its best model</string>
 </resources>

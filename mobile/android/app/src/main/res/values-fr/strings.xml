@@ -1030,4 +1030,7 @@
     <string name="sc_conf_medium">assez vu</string>
     <string name="sc_conf_high">bien vu</string>
     <string name="sc_trend">Dernières tâches</string>
+    <string name="pk_auto">Mode auto</string>
+    <string name="pk_auto_hint">Chaque rôle va au modèle du pack qui y réussit le mieux (onglet Scores), une fois assez vu ; d\'ici là, le modèle choisi plus haut. De temps en temps, un modèle peu vu est essayé.</string>
+    <string name="pk_auto_on_short">Mode auto : chaque rôle à son meilleur modèle</string>
 </resources>

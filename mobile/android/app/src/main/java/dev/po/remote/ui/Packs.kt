@@ -96,7 +96,7 @@ internal fun PacksTab(state: AppState, pc: String) {
     var editing by remember { mutableStateOf<PackRec?>(null) }
     var removing by remember { mutableStateOf<PackRec?>(null) }
     Text(stringResource(R.string.pk_intro), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    OutlinedButton(onClick = { editing = PackRec("", "", emptyList(), "", emptyList()) }, Modifier.fillMaxWidth()) {
+    OutlinedButton(onClick = { editing = PackRec("", "", emptyList(), "", emptyList(), false) }, Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.pk_new))
     }
     val packs = state.packs
@@ -138,6 +138,7 @@ private fun PackCard(p: PackRec, roles: List<String>, current: Boolean, onUse: (
             Text(packPick(p.id), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         PackLine(stringResource(R.string.pk_default), p.default, strong = true)
+        if (p.auto) Text(stringResource(R.string.pk_auto_on_short), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
         roles.forEach { role ->
             val given = p.roles.firstOrNull { it.role == role }?.model
             if (given != null) PackLine(roleLabel(role), given, strong = false)
@@ -173,6 +174,7 @@ private fun PackEditor(state: AppState, pc: String, start: PackRec, roles: List<
     val models = remember { mutableStateListOf<PackModelRec>().apply { addAll(start.models) } }
     var default by remember { mutableStateOf(start.default) }
     val given = remember { mutableStateMapOf<String, String>().apply { start.roles.forEach { put(it.role, it.model) } } }
+    var auto by remember { mutableStateOf(start.auto) }
     var adding by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     // A model taken out takes its roles with it; the default goes to the first one left.
@@ -219,6 +221,16 @@ private fun PackEditor(state: AppState, pc: String, start: PackRec, roles: List<
                     }
                 }
             }
+            // Auto mode: each role to the model that did best in it (the Scores tab), once seen enough.
+            if (models.size >= 2) {
+                Row(Modifier.fillMaxWidth().clickable { auto = !auto }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.pk_auto), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.pk_auto_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(checked = auto, onCheckedChange = { auto = it })
+                }
+            }
             if (!ready) Text(stringResource(R.string.pk_needs), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onClose, Modifier.weight(1f)) { Text(stringResource(R.string.cancel)) }
@@ -226,7 +238,7 @@ private fun PackEditor(state: AppState, pc: String, start: PackRec, roles: List<
                     onClick = {
                         saving = true
                         val roleList = roles.mapNotNull { r -> given[r]?.takeIf { it != default }?.let { PackRoleRec(r, it) } }
-                        state.savePack(pc, PackRec(start.id, name.trim(), models.toList(), default, roleList)) { saving = false; onClose() }
+                        state.savePack(pc, PackRec(start.id, name.trim(), models.toList(), default, roleList, auto)) { saving = false; onClose() }
                     },
                     enabled = ready && !saving,
                     modifier = Modifier.weight(1f),

@@ -1222,6 +1222,8 @@ pub struct PackRec {
     pub default: String,
     /// The roles given a model of their own; the others take the default.
     pub roles: Vec<PackRoleRec>,
+    /// Each role given to the pack's model that did best in it, once seen enough.
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1302,6 +1304,7 @@ impl From<po_wire::PackInfo> for PackRec {
             models: p.models.into_iter().map(|m| PackModelRec { id: m.id, repo: m.repo, file: m.file, on_pc: m.on_pc }).collect(),
             default: p.default,
             roles: p.roles.into_iter().map(|r| PackRoleRec { role: r.role, model: r.model }).collect(),
+            auto: p.auto,
         }
     }
 }
@@ -1314,6 +1317,7 @@ impl From<PackRec> for po_wire::PackInfo {
             models: p.models.into_iter().map(|m| po_wire::PackModelInfo { id: m.id, repo: m.repo, file: m.file, on_pc: m.on_pc }).collect(),
             default: p.default,
             roles: p.roles.into_iter().map(|r| po_wire::PackRoleInfo { role: r.role, model: r.model }).collect(),
+            auto: p.auto,
         }
     }
 }

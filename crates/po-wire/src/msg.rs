@@ -1134,6 +1134,8 @@ pub struct PackInfo {
     pub default: String,
     /// The roles given a model of their own (the others take the default).
     pub roles: Vec<PackRoleInfo>,
+    /// Each role given to the pack's model that did best in it, once seen enough.
+    pub auto: bool,
 }
 
 /// A model of a pack.

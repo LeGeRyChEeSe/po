@@ -113,8 +113,8 @@ fr = "aucun pack pour l'instant"
 en = "no pack yet"
 
 [pack.cmd.usage]
-fr = "/pack new <nom> <modèle> <modèle>… · use <id> · off · show <id> · default <id> <modèle> · role <id> <rôle> <modèle|default> · add|drop <id> <modèle> · rename <id> <nom> · rm <id>"
-en = "/pack new <name> <model> <model>… · use <id> · off · show <id> · default <id> <model> · role <id> <role> <model|default> · add|drop <id> <model> · rename <id> <name> · rm <id>"
+fr = "/pack new <nom> <modèle> <modèle>… · use <id> · off · show <id> · default <id> <modèle> · role <id> <rôle> <modèle|default> · auto <id> on|off · add|drop <id> <modèle> · rename <id> <nom> · rm <id>"
+en = "/pack new <name> <model> <model>… · use <id> · off · show <id> · default <id> <model> · role <id> <role> <model|default> · auto <id> on|off · add|drop <id> <model> · rename <id> <name> · rm <id>"
 
 [pack.cmd.off]
 fr = "plus de pack : la session revient à un seul modèle"
@@ -171,3 +171,43 @@ en = "a name, then two models at least (the first is the default)"
 [pack.summary.role]
 fr = "{role} : {model}"
 en = "{role}: {model}"
+
+[pack.auto.tag]
+fr = "auto"
+en = "auto"
+
+[pack.auto.set]
+fr = "auto : {role} reste à {model}, le modèle choisi pour ce rôle"
+en = "auto: {role} stays with {model}, the model set for it"
+
+[pack.auto.better]
+fr = "auto : {role} → {model}, score {score} contre {other} pour {set}"
+en = "auto: {role} → {model}, scoring {score} against {other} for {set}"
+
+[pack.auto.better_unseen]
+fr = "auto : {role} → {model}, score {score} ({set} encore trop peu vu dans ce rôle)"
+en = "auto: {role} → {model}, scoring {score} ({set} not seen enough in this role yet)"
+
+[pack.auto.explore]
+fr = "auto : {role} → {model}, essayé car encore peu vu dans ce rôle"
+en = "auto: {role} → {model}, tried as it is little seen in this role yet"
+
+[pack.auto.field]
+fr = "mode auto"
+en = "auto mode"
+
+[pack.auto.on]
+fr = "oui : chaque rôle va au modèle du pack qui y réussit le mieux (/scores), une fois assez vu"
+en = "on: each role goes to the pack's model doing best in it (/scores), once seen enough"
+
+[pack.auto.off]
+fr = "non : chaque rôle garde le modèle choisi"
+en = "off: each role keeps the model set for it"
+
+[pack.auto.now]
+fr = "{model} (auto, score {score})"
+en = "{model} (auto, scoring {score})"
+
+[pack.auto.bad_switch]
+fr = "/pack auto <id> on|off"
+en = "/pack auto <id> on|off"

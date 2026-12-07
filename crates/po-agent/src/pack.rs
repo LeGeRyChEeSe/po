@@ -9,6 +9,13 @@
 //! others when the cards hold both without spilling into the PC's memory, in their place
 //! otherwise - said in the session as it happens, never as an error.
 //!
+//! In auto mode, a pack's roles are given by how its models did (see [`crate::reliability`]):
+//! a role goes to the pack's model with the best score in it once that score is sure enough and
+//! clearly above the one of the model set for it; until then the model set keeps it. Now and
+//! then a subagent's task goes to a model of the pack little seen in its role, so that the
+//! ranking does not freeze on the first model tried. The choice is never a model's: only the
+//! figures Po kept, the user's replay votes among them.
+//!
 //! The packs are kept in `packs.json` in Po's configuration folder (`PO_PACKS_FILE` for tests).
 
 use std::collections::BTreeMap;
@@ -143,6 +150,9 @@ pub struct Pack {
     /// The model of each role set; a role absent takes the default.
     #[serde(default)]
     pub roles: BTreeMap<Role, String>,
+    /// Each role given to the pack's model that did best in it (see [`auto_choice`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 /// Why a pack is refused.
@@ -174,7 +184,7 @@ impl Pack {
     /// A new pack of these models, the first one by default, no role set yet.
     pub fn new(name: &str, models: Vec<PackModel>) -> Self {
         let default = models.first().map(|m| m.id.clone()).unwrap_or_default();
-        Self { id: String::new(), name: name.trim().to_owned(), models, default, roles: BTreeMap::new() }
+        Self { id: String::new(), name: name.trim().to_owned(), models, default, roles: BTreeMap::new(), auto: false }
     }
 
     /// The model that does `role`.
@@ -222,6 +232,9 @@ impl Pack {
     /// Who does what, in a line: `default · build: x · review: y`.
     pub fn summary(&self) -> String {
         let mut parts = vec![format!("{} {}", po_i18n::t!("pack.default"), self.default)];
+        if self.auto {
+            parts.insert(0, po_i18n::t!("pack.auto.tag").to_owned());
+        }
         for role in Role::ALL {
             if self.sets(role) {
                 parts.push(po_i18n::t!("pack.summary.role", role = role.label(), model = self.model_for(role)));
@@ -324,6 +337,78 @@ impl Packs {
             n += 1;
         }
         id
+    }
+}
+
+/// A role goes to another model in auto mode only past this many points above the model set for
+/// it: two models about as good do not take turns, each switch costing a load.
+pub const AUTO_MARGIN: u8 = 5;
+
+/// One subagent's task in this many, per role, goes to a model of the pack little seen in it.
+pub const EXPLORE_EVERY: u32 = 8;
+
+/// Why auto mode gave a role to a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoWhy {
+    /// The model set for the role: no other is sure enough and clearly better.
+    Set,
+    /// It did clearly better than the model set (`set`: that one's score, if it has one).
+    Better { score: u8, set: Option<u8> },
+    /// Tried: little seen in this role yet.
+    Explore,
+}
+
+/// The model auto mode gives `role` in `pack`, and why: the model set for it, unless another of
+/// the pack is sure enough (seen some at least) and [`AUTO_MARGIN`] points above it. With
+/// `explore`, the pack's model least seen in the role (not seen enough to be sure) instead, when
+/// there is one. Without auto mode, the model set.
+pub fn auto_choice(pack: &Pack, role: Role, book: &crate::reliability::Book, explore: bool) -> (String, AutoWhy) {
+    use crate::reliability::{self, Confidence};
+    let set = pack.model_for(role).to_owned();
+    if !pack.auto {
+        return (set, AutoWhy::Set);
+    }
+    let scored = |model: &str| {
+        book.get(&reliability::model_key(model)).and_then(|m| m.roles.get(role.key())).map(|t| (t.runs, reliability::score(t)))
+    };
+    if explore {
+        let little_seen = pack
+            .models
+            .iter()
+            .filter(|m| m.id != set)
+            .map(|m| (m, scored(&m.id)))
+            .filter(|(_, seen)| !matches!(seen, Some((_, Some(s)))if s.confidence > Confidence::Low))
+            .min_by_key(|(m, seen)| (seen.as_ref().map_or(0, |(runs, _)| *runs), m.id.clone()));
+        if let Some((model, _)) = little_seen {
+            return (model.id.clone(), AutoWhy::Explore);
+        }
+    }
+    let set_score = scored(&set).and_then(|(_, s)| s).filter(|s| s.confidence > Confidence::Low).map(|s| s.value);
+    let best = pack
+        .models
+        .iter()
+        .filter(|m| m.id != set)
+        .filter_map(|m| Some((m.id.clone(), scored(&m.id)?.1?)))
+        .filter(|(_, s)| s.confidence > Confidence::Low)
+        .max_by(|a, b| a.1.value.cmp(&b.1.value).then(a.1.confidence.cmp(&b.1.confidence)).then(b.0.cmp(&a.0)));
+    match best {
+        Some((model, score)) if score.value > set_score.unwrap_or(0).saturating_add(AUTO_MARGIN) => {
+            (model, AutoWhy::Better { score: score.value, set: set_score })
+        }
+        _ => (set, AutoWhy::Set),
+    }
+}
+
+/// What auto mode chose, in a line for the session.
+pub fn describe_auto(role: Role, model: &str, why: &AutoWhy, set: &str) -> String {
+    let role = role.label();
+    match why {
+        AutoWhy::Set => po_i18n::t!("pack.auto.set", role = role, model = model),
+        AutoWhy::Better { score, set: Some(other) } => {
+            po_i18n::t!("pack.auto.better", role = role, model = model, score = score, set = set, other = other)
+        }
+        AutoWhy::Better { score, set: None } => po_i18n::t!("pack.auto.better_unseen", role = role, model = model, score = score, set = set),
+        AutoWhy::Explore => po_i18n::t!("pack.auto.explore", role = role, model = model),
     }
 }
 
@@ -476,6 +561,37 @@ mod tests {
         assert_eq!(model.id, "Qwen3.5-9B-Q4_K_M");
         let split = PackModel::from_hub("x/y", "Q4/Big-Q4_K_M-00001-of-00002.gguf");
         assert_eq!(split.id, "Big-Q4_K_M-00001-of-00002");
+    }
+
+    #[test]
+    fn auto_mode_gives_a_role_to_a_clearly_better_model_once_sure() {
+        use crate::reliability::{Book, ModelBook, Tally};
+        let mut pack = pack();
+        pack.models.push(PackModel::local("third"));
+        let tally = |runs: u64, completed: u64| Tally { runs, completed, ..Tally::default() };
+        let mut book = Book::new();
+        let mut add = |model: &str, t: Tally| {
+            let entry = book.entry(crate::reliability::model_key(model)).or_insert_with(|| ModelBook { name: model.to_owned(), ..ModelBook::default() });
+            entry.roles.insert(Role::Build.key().to_owned(), t);
+        };
+        add("qwen3.8-flash-next-iq3_xxs", tally(20, 12));
+        add("qwen4-35b-a3b-compact", tally(20, 19));
+        let set = pack.model_for(Role::Build).to_owned();
+        assert_eq!(auto_choice(&pack, Role::Build, &book, false), (set.clone(), AutoWhy::Set), "not in auto mode: the model set");
+        pack.auto = true;
+        let (model, why) = auto_choice(&pack, Role::Build, &book, false);
+        assert_eq!(model, "qwen4-35b-a3b-compact");
+        assert!(matches!(why, AutoWhy::Better { set: Some(_), .. }));
+        assert_eq!(auto_choice(&pack, Role::Build, &book, true), ("third".to_owned(), AutoWhy::Explore), "the model never seen is tried");
+        assert_eq!(auto_choice(&pack, Role::Review, &book, false).1, AutoWhy::Set, "nothing seen in the role: the model set");
+
+        // Barely better, or not seen enough to be sure: the model set keeps the role.
+        let mut close = Book::new();
+        for (model, t) in [("qwen3.8-flash-next-iq3_xxs", tally(20, 18)), ("qwen4-35b-a3b-compact", tally(20, 19)), ("third", tally(2, 2))] {
+            let entry = close.entry(crate::reliability::model_key(model)).or_insert_with(|| ModelBook { name: model.to_owned(), ..ModelBook::default() });
+            entry.roles.insert(Role::Build.key().to_owned(), t);
+        }
+        assert_eq!(auto_choice(&pack, Role::Build, &close, false), (set, AutoWhy::Set));
     }
 
     #[test]

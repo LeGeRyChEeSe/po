@@ -1760,6 +1760,14 @@ pub struct Agent {
     pack_failed: Option<(String, std::time::Instant)>,
     /// The model a pack gives the subagent being prepared.
     pack_subagent: Option<String>,
+    /// In auto mode, the model each turn role was given for the turn going on: it does not change
+    /// hands in the middle of a turn as the figures move.
+    auto_turn: HashMap<pack::Role, String>,
+    /// In auto mode, the subagents' tasks given per role so far: one in [`pack::EXPLORE_EVERY`]
+    /// tries a model little seen.
+    auto_tasks: HashMap<pack::Role, u32>,
+    /// In auto mode, the model last said for each role: a choice is said when it changes.
+    auto_said: HashMap<pack::Role, String>,
     /// Where the copies of the workspace a replay works in go (`replay`); `None`: no replay.
     replay_root: Option<std::path::PathBuf>,
     /// Whether the model is told about the harness (the user's `awareness` preference, read by
@@ -1848,6 +1856,9 @@ impl Agent {
             pack_ready: None,
             pack_failed: None,
             pack_subagent: None,
+            auto_turn: HashMap::new(),
+            auto_tasks: HashMap::new(),
+            auto_said: HashMap::new(),
             replay_root: None,
             awareness: true,
             announced_state: Vec::new(),
@@ -2458,6 +2469,8 @@ impl Agent {
         self.pack = pack;
         self.pack_ready = None;
         self.pack_failed = None;
+        self.auto_turn.clear();
+        self.auto_said.clear();
     }
 
     pub fn pack(&self) -> Option<&pack::Pack> {
@@ -2476,19 +2489,18 @@ impl Agent {
     }
     /// Offers the task `id` starts for a replay by other models, when the user can be asked and
     /// another model can do it: its starting point is copied first. `None`: no offer.
-    async fn offer_replay(&mut self, index: usize, id: &str, role: pack::Role, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<ReplayBase> {
+    async fn offer_replay(&mut self, index: usize, id: &str, role: pack::Role, model: &str, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<ReplayBase> {
         let root = self.replay_root.clone()?;
         let switcher = self.switcher.clone()?;
         if self.asker.is_none() || self.ctx.workspace.remote().is_some() {
             return None;
         }
         let pack = self.pack.as_ref()?;
-        let model = pack.model_for(role).to_owned();
         let key = |name: &str| name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(".gguf").to_lowercase();
         // The pack's models first, then the others the PC can start.
         let mut choices: Vec<String> = Vec::new();
         for name in pack.models.iter().map(|m| m.id.clone()).chain(switcher.choices().await) {
-            if key(&name) != key(&model) && !choices.iter().any(|c| key(c) == key(&name)) {
+            if key(&name) != key(model) && !choices.iter().any(|c| key(c) == key(&name)) {
                 choices.push(name);
             }
         }
@@ -2507,7 +2519,7 @@ impl Agent {
             return None;
         }
         po_tools::checkpoint::set_apart(&dir, true);
-        replay::desk().open(id, role, &model, choices);
+        replay::desk().open(id, role, model, choices);
         sink(AgentEvent::Replay);
         Some(ReplayBase { index, call_id: id.to_owned(), role, dir })
     }
@@ -2766,8 +2778,8 @@ impl Agent {
     /// The model of the pack that does `role` made ready (started if it was not), its name in the
     /// router; `None` without a pack, or when it could not start (the work goes on with the
     /// models served). Said as it happens: started beside the others, or in their place.
-    async fn pack_model(&mut self, role: pack::Role, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
-        let target = self.pack.as_ref()?.model_for(role).to_owned();
+    async fn pack_model(&mut self, role: pack::Role, target: String, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
+        self.pack.as_ref()?;
         let switcher = self.switcher.clone()?;
         if let Some((name, id, at)) = &self.pack_ready
             && *name == target
@@ -2839,15 +2851,57 @@ impl Agent {
     /// own) and pins it: picking a pack starts its first model at once, as picking a model does.
     pub async fn ready_pack(&mut self, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
         let role = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
-        let id = self.pack_model(role, sink).await?;
+        let target = self.pack_target(role, false, sink).await?;
+        let id = self.pack_model(role, target, sink).await?;
         self.router.pin(Some(id.clone()));
         Some(id)
     }
 
-    /// The role a pack gives the subagent a `task` call asks for, when its model is not the one
-    /// doing the turn (nothing to switch otherwise) and the user did not choose one for it.
-    fn pack_role_of_call(&self, input: &Value) -> Option<pack::Role> {
+    /// The model the pack gives `role`: the one set for it, or in auto mode the one that did best
+    /// (see [`pack::auto_choice`]) - for a turn's role, kept until the turn ends; for a subagent,
+    /// now and then a model little seen in the role, unless starting it would stop the models
+    /// loaded. An auto choice is said in the session when the role changes hands.
+    async fn pack_target(&mut self, role: pack::Role, subagent: bool, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
         let pack = self.pack.as_ref()?;
+        if !pack.auto {
+            return Some(pack.model_for(role).to_owned());
+        }
+        if !subagent && let Some(model) = self.auto_turn.get(&role) {
+            return Some(model.clone());
+        }
+        let book = reliability::load();
+        let explore = subagent && (self.auto_tasks.get(&role).copied().unwrap_or(0) + 1).is_multiple_of(pack::EXPLORE_EVERY);
+        let (mut model, mut why) = pack::auto_choice(pack, role, &book, explore);
+        if why == pack::AutoWhy::Explore
+            && let Some(switcher) = &self.switcher
+            && switcher.how(&model).await == pack::SwitchHow::Replaced
+        {
+            (model, why) = pack::auto_choice(pack, role, &book, false);
+        }
+        let set = pack.model_for(role).to_owned();
+        if subagent {
+            *self.auto_tasks.entry(role).or_insert(0) += 1;
+        } else {
+            self.auto_turn.insert(role, model.clone());
+        }
+        // Said when the role changes hands; the model set taking it first goes without saying.
+        let said = self.auto_said.get(&role);
+        if said != Some(&model) && !(said.is_none() && why == pack::AutoWhy::Set) || why == pack::AutoWhy::Explore {
+            sink(AgentEvent::Notice(pack::describe_auto(role, &model, &why, &set)));
+        }
+        if why == pack::AutoWhy::Explore {
+            // The next task of the role is said again when it goes back.
+            self.auto_said.remove(&role);
+        } else {
+            self.auto_said.insert(role, model.clone());
+        }
+        Some(model)
+    }
+
+    /// The role a pack gives the subagent a `task` call asks for, when the user did not choose a
+    /// model for it.
+    fn pack_role_of_call(&self, input: &Value) -> Option<pack::Role> {
+        self.pack.as_ref()?;
         let name = input
             .get("agent")
             .and_then(Value::as_str)
@@ -2858,9 +2912,7 @@ impl Agent {
         if self.model_choice(profile) != "session" {
             return None;
         }
-        let role = pack::Role::of_subagent(&profile.name, profile.class());
-        let turn = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
-        (pack.model_for(role) != pack.model_for(turn)).then_some(role)
+        Some(pack::Role::of_subagent(&profile.name, profile.class()))
     }
 
     /// Where the snags of the session are handed, for the host to write them down. The agent
@@ -3123,6 +3175,8 @@ impl Agent {
         sink: &mut (impl FnMut(AgentEvent) + Send),
     ) -> Result<(), AgentError> {
         self.close_outside();
+        // Auto mode weighs its choices again for each turn, with the figures of the turns before.
+        self.auto_turn.clear();
         let mode = self.work_mode.get();
         if mode != self.announced_mode {
             self.pending_context.push(mode.note().to_owned());
@@ -3542,7 +3596,9 @@ impl Agent {
             // otherwise - started first if a subagent's model took its place.
             if self.pack.is_some() {
                 let role = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
-                if let Some(id) = self.pack_model(role, sink).await {
+                if let Some(target) = self.pack_target(role, false, sink).await
+                    && let Some(id) = self.pack_model(role, target, sink).await
+                {
                     self.router.pin(Some(id));
                 }
             }
@@ -4924,7 +4980,16 @@ impl Agent {
             // A pack's model for this subagent's role, started first. One that took the place of
             // the models loaded keeps the turn waiting for it: never in the background.
             let mut replaced = false;
-            let role_of_call = self.pack_role_of_call(input);
+            // The role and its model, when that is not the model doing the turn (nothing to switch otherwise).
+            let mut role_of_call = None;
+            if let Some(role) = self.pack_role_of_call(input)
+                && let Some(target) = self.pack_target(role, true, sink).await
+            {
+                let turn = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
+                if self.pack_target(turn, false, sink).await.as_ref() != Some(&target) {
+                    role_of_call = Some((role, target));
+                }
+            }
             // A task a pack's model does may be replayed by other models when nothing else writes
             // in the project meanwhile: the only call of its batch, nothing in the background - the
             // result kept then replaces this run's alone. The session waits for it.
@@ -4934,13 +4999,12 @@ impl Agent {
                 && self.asker.is_some()
                 && self.background.is_empty()
                 && self.detached.is_empty();
-            if let Some(role) = role_of_call {
-                let target = self.pack.as_ref().map(|p| p.model_for(role).to_owned()).unwrap_or_default();
+            if let Some((role, target)) = role_of_call.clone() {
                 replaced = match self.switcher.clone() {
                     Some(switcher) => switcher.how(&target).await == pack::SwitchHow::Replaced,
                     None => false,
                 };
-                self.pack_subagent = self.pack_model(role, sink).await;
+                self.pack_subagent = self.pack_model(role, target, sink).await;
             }
             let prepared = self.prepare_subagent(id, input, sink);
             self.pack_subagent = None;
@@ -4993,9 +5057,9 @@ impl Agent {
                 sink(AgentEvent::Notice(po_i18n::t!("agent.notice.no_free_slot", agent = job.agent)));
             }
             if replayable
-                && let Some(role) = role_of_call
+                && let Some((role, target)) = role_of_call.clone()
             {
-                offered = self.offer_replay(index, id, role, sink).await;
+                offered = self.offer_replay(index, id, role, &target, sink).await;
             }
             sink(AgentEvent::Delegated {
                 model: job.model.display_name.clone(),
@@ -7604,6 +7668,50 @@ mod tests {
         let test = |model: &str| book.get(model).and_then(|m| m.roles.get("test")).cloned().unwrap_or_default();
         assert!(test("other-model").wins >= 1 && test("other-model").runs >= 1, "{:?}", test("other-model"));
         assert!(test("tester-model").losses >= 1 && test("tester-model").runs >= 1, "{:?}", test("tester-model"));
+    }
+
+    /// A pack in auto mode: the review goes to the pack's model that did clearly better at it,
+    /// though the pack sets none for it - and the session is told why.
+    #[tokio::test]
+    async fn a_pack_in_auto_mode_gives_a_role_to_the_model_that_did_best() {
+        reliability::test_book();
+        po_i18n::set_lang(po_i18n::Lang::En);
+        for ok in (0..20).map(|i| i % 2 == 0) {
+            reliability::record_run("auto-builder", pack::Role::Review, ok, 0, 0);
+            reliability::record_run("auto-reviewer", pack::Role::Review, true, 0, 0);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(Workspace::new(dir.path()));
+        let local = |id: &str, port: u16| {
+            let mut m = test_model(id, Tier::Strong, true);
+            m.origin = Origin::Local { backend: "llama.cpp".into(), endpoint: format!("http://127.0.0.1:{port}/v1") };
+            m
+        };
+        let (builder_spec, reviewer_spec) = (local("auto-builder", 18301), local("auto-reviewer", 18302));
+        let router = Router::new(vec![builder_spec.clone()], BudgetMode::Offline);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Build);
+        let (builder, _) = ScriptedProvider::new(
+            "builder",
+            vec![tool_call_reply("c1", "task", json!({"task": "review the change", "agent": "reviewer"})), text_reply("done")],
+        );
+        let (reviewer, seen_reviewer) = ScriptedProvider::new("reviewer", vec![text_reply("looks fine")]);
+        agent.attach("auto-builder", builder.clone());
+        agent.set_switcher(Arc::new(OneAtATime {
+            models: vec![(builder_spec, builder as Arc<dyn Provider>), (reviewer_spec, reviewer as Arc<dyn Provider>)],
+            served: Mutex::new("auto-builder".into()),
+            asked: Mutex::new(Vec::new()),
+        }));
+        let mut pack = pack::Pack::new("p", vec![pack::PackModel::local("auto-builder"), pack::PackModel::local("auto-reviewer")]);
+        pack.auto = true;
+        agent.set_pack(Some(pack));
+
+        let mut events = Vec::new();
+        agent.turn("change it", &mut |e| events.push(e)).await.unwrap();
+
+        assert_eq!(seen_reviewer.lock().unwrap().len(), 1, "the review went to the model that did best at it");
+        let said = events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if n.contains("auto: review → auto-reviewer")));
+        assert!(said, "the choice is said: {events:?}");
     }
 
     #[tokio::test]
