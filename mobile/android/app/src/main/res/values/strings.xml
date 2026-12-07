@@ -1020,7 +1020,7 @@
     <string name="sc_overview">Overview</string>
     <string name="sc_model">Model</string>
     <string name="sc_empty">No score yet: Po rates each model as it works (subagents, turns, replays with /replay).</string>
-    <string name="sc_legend">○ little seen · ◐ seen some · ● seen a lot. Touch a task to rank its models.</string>
+    <string name="sc_legend">○ little seen · ◐ seen some · ● seen a lot. Touch a score to rank the models of that task.</string>
     <string name="sc_formula">Score = tasks done (45 %), tool calls without an error of its own (25 %), replay votes (30 %), each smoothed.</string>
     <string name="sc_runs">%1$d/%2$d tasks done</string>
     <string name="sc_calls">%1$d/%2$d calls failed</string>

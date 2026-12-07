@@ -3,20 +3,24 @@ package dev.po.remote.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,9 +88,12 @@ internal fun ReliabilityTab(state: AppState, pc: String) {
     }
     val seen = book.roles.filter { role -> book.entries.any { it.role == role } }
     var role by remember { mutableStateOf<String?>(null) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = role == null, onClick = { role = null }, label = { Text(stringResource(R.string.sc_overview)) })
-        seen.forEach { r -> FilterChip(selected = role == r, onClick = { role = r }, label = { Text(roleLabel(r)) }) }
+    // The chip of the role shown kept in sight, also when a score of the overview opened it.
+    val chips = rememberLazyListState()
+    LaunchedEffect(role) { chips.animateScrollToItem(role?.let { seen.indexOf(it) + 1 } ?: 0) }
+    LazyRow(Modifier.fillMaxWidth(), state = chips, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { FilterChip(selected = role == null, onClick = { role = null }, label = { Text(stringResource(R.string.sc_overview)) }) }
+        items(seen) { r -> FilterChip(selected = role == r, onClick = { role = r }, label = { Text(roleLabel(r)) }) }
     }
     when (val chosen = role) {
         null -> Overview(book.entries, seen) { role = it }
@@ -95,40 +102,24 @@ internal fun ReliabilityTab(state: AppState, pc: String) {
     Text(stringResource(R.string.sc_formula), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** Every model in every role seen: a table, a coloured score per cell; a column's head opens its ranking. */
+/**
+ * Every model seen, best first: its name, then a coloured score for each role it was seen in
+ * (wrapping on a narrow screen rather than hiding columns); a score opens that role's ranking.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Overview(entries: List<ReliabilityRec>, roles: List<String>, open: (String) -> Unit) {
     val models = entries.groupBy { it.model }.entries.sortedByDescending { (_, list) -> list.maxOf { it.score } }
     Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(12.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.sc_model), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.height(28.dp))
-                models.forEach { (model, _) ->
-                    Box(Modifier.height(28.dp).width(150.dp), contentAlignment = Alignment.CenterStart) {
-                        Text(model, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                roles.forEach { r ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.height(28.dp).clip(RoundedCornerShape(6.dp)).clickable { open(r) }.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                            Text(roleLabel(r), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        }
-                        models.forEach { (_, list) ->
-                            val e = list.firstOrNull { it.role == r }
-                            Box(Modifier.height(28.dp).width(64.dp), contentAlignment = Alignment.Center) {
-                                if (e == null) {
-                                    Text("·", color = MaterialTheme.colorScheme.outline)
-                                } else {
-                                    val color = scoreColor(e.score.toInt())
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = if (e.confidence == "low") 0.12f else 0.24f)).padding(horizontal = 8.dp, vertical = 3.dp),
-                                    ) {
-                                        Text("${e.score} ${sureSign(e.confidence)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = color)
-                                    }
-                                }
-                            }
+        Column(Modifier.padding(vertical = 6.dp)) {
+            models.forEachIndexed { i, (model, list) ->
+                if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(model, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        roles.forEach { r ->
+                            val e = list.firstOrNull { it.role == r } ?: return@forEach
+                            ScorePill(roleLabel(r), e) { open(r) }
                         }
                     }
                 }
@@ -136,6 +127,23 @@ private fun Overview(entries: List<ReliabilityRec>, roles: List<String>, open: (
         }
     }
     Text(stringResource(R.string.sc_legend), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A role's score, coloured, fainter when little seen. */
+@Composable
+private fun ScorePill(label: String, e: ReliabilityRec, onClick: () -> Unit) {
+    val color = scoreColor(e.score.toInt())
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = if (e.confidence == "low") 0.10f else 0.20f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${e.score} ${sureSign(e.confidence)}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = color)
+    }
 }
 
 /** One role: the models best first, each with its score as a bar, its latest tasks as a curve, and what the score rests on. */
@@ -185,20 +193,26 @@ private fun Trend(recent: List<Boolean>) {
     val bad = MaterialTheme.colorScheme.error
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.sc_trend), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Canvas(Modifier.fillMaxWidth().height(36.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(32.dp)) {
+            // The stroke's half width kept inside, so a full or empty share is not cut at the edge.
+            val inset = 3.dp.toPx()
+            val y = { share: Float -> inset + (size.height - 2 * inset) * (1 - share) }
+            val guide = Color.Gray.copy(alpha = 0.25f)
+            drawLine(guide, Offset(0f, y(1f)), Offset(size.width, y(1f)), strokeWidth = 1.dp.toPx())
+            drawLine(guide, Offset(0f, y(0f)), Offset(size.width, y(0f)), strokeWidth = 1.dp.toPx())
             if (points.size >= 2) {
-                val step = size.width / (points.size - 1)
+                val step = (size.width - 2 * inset) / (points.size - 1)
                 for (k in 1 until points.size) {
                     drawLine(
                         line,
-                        Offset(step * (k - 1), size.height * (1 - points[k - 1])),
-                        Offset(step * k, size.height * (1 - points[k])),
+                        Offset(inset + step * (k - 1), y(points[k - 1])),
+                        Offset(inset + step * k, y(points[k])),
                         strokeWidth = 3.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
                 }
             } else {
-                drawLine(line, Offset(0f, size.height * (1 - points[0])), Offset(size.width, size.height * (1 - points[0])), strokeWidth = 3.dp.toPx())
+                drawLine(line, Offset(inset, y(points[0])), Offset(size.width - inset, y(points[0])), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
             }
         }
         Canvas(Modifier.fillMaxWidth().height(6.dp)) {

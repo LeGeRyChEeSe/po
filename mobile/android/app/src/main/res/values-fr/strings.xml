@@ -1021,7 +1021,7 @@
     <string name="sc_overview">Vue d\'ensemble</string>
     <string name="sc_model">Modèle</string>
     <string name="sc_empty">Aucun score encore : Po note chaque modèle au fil des tâches (sous-agents, tours, rejeux /replay).</string>
-    <string name="sc_legend">○ peu vu · ◐ assez vu · ● bien vu. Touchez une tâche pour classer ses modèles.</string>
+    <string name="sc_legend">○ peu vu · ◐ assez vu · ● bien vu. Touchez un score pour classer les modèles de cette tâche.</string>
     <string name="sc_formula">Score = tâches abouties (45 %), appels d\'outils sans erreur de sa part (25 %), votes des rejeux (30 %), chacun lissé.</string>
     <string name="sc_runs">%1$d/%2$d tâches abouties</string>
     <string name="sc_calls">%1$d/%2$d appels ratés</string>
