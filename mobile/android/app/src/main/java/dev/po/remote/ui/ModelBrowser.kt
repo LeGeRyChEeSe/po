@@ -112,6 +112,8 @@ internal fun ModelBrowser(state: AppState, pc: String, onSettings: (ModelChoiceR
     var online by remember { mutableStateOf<List<ModelFoundRec>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var download by remember { mutableStateOf<ModelFoundRec?>(null) }
+    var askingPack by remember { mutableStateOf<uniffi.po_mobile.PackRec?>(null) }
+    LaunchedEffect(pc) { state.loadPacks(pc) }
     val q = query.trim()
     // Hugging Face is asked once the typing pauses, for the words typed then only.
     LaunchedEffect(q) {
@@ -153,6 +155,12 @@ internal fun ModelBrowser(state: AppState, pc: String, onSettings: (ModelChoiceR
             favorites.forEach { card(it) }
         }
     }
+    // The PC's packs: started as a model is, the new conversations then working with them.
+    val packs = state.packs?.packs.orEmpty().filter { packMatches(it, q) }
+    if (packs.isNotEmpty()) {
+        Overline(stringResource(R.string.pk_section), modifier = Modifier.padding(top = 4.dp))
+        packs.forEach { p -> PackLaunchCard(p, current = state.usage?.packId == p.id, launchLabel = stringResource(R.string.ml_launch)) { askingPack = p } }
+    }
     // This PC's models: installed, said so.
     val rest = shown.filter { !it.favorite }
     Overline(stringResource(R.string.ml_on_pc) + " · " + stringResource(R.string.ml_installed) + " (${shown.size})", color = LocalPo.current.ok, modifier = Modifier.padding(top = 4.dp))
@@ -177,6 +185,7 @@ internal fun ModelBrowser(state: AppState, pc: String, onSettings: (ModelChoiceR
     }
 
     asking?.let { m -> LaunchAsk(state, pc, m) { asking = null } }
+    askingPack?.let { p -> PackLaunch(state, pc, p) { askingPack = null } }
     download?.let { f ->
         AlertDialog(
             onDismissRequest = { download = null },
@@ -191,7 +200,7 @@ internal fun ModelBrowser(state: AppState, pc: String, onSettings: (ModelChoiceR
 
 /** The search bar, and beside it the sort button: its menu names each order, the current one marked. */
 @Composable
-private fun SearchAndSort(state: AppState, query: String, onQuery: (String) -> Unit) {
+internal fun SearchAndSort(state: AppState, query: String, onQuery: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(

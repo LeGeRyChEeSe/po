@@ -210,7 +210,7 @@ private fun ModelSpeed(m: ModelChoiceRec) {
  * said when the other is answering. A model Po thinks too big is said too.
  */
 @Composable
-internal fun LaunchAsk(state: AppState, pc: String, asked: ModelChoiceRec, onClose: () -> Unit) {
+internal fun LaunchAsk(state: AppState, pc: String, asked: ModelChoiceRec, loadId: String? = null, title: String? = null, onClose: () -> Unit) {
     // What runs now and the cards' memory free now, asked again: a list read before another
     // model started would offer the wrong choices.
     var fresh by remember(asked.id) { mutableStateOf(false) }
@@ -221,7 +221,7 @@ internal fun LaunchAsk(state: AppState, pc: String, asked: ModelChoiceRec, onClo
     if (!fresh) {
         AlertDialog(
             onDismissRequest = onClose,
-            title = { Text(stringResource(R.string.ml_title, asked.label)) },
+            title = { Text(stringResource(R.string.ml_title, title ?: asked.label)) },
             text = { Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) } },
             confirmButton = {},
             dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
@@ -232,10 +232,11 @@ internal fun LaunchAsk(state: AppState, pc: String, asked: ModelChoiceRec, onClo
     val others = state.usage?.models.orEmpty().filter { it.id != m.id }
     val stoppable = others.filter { it.unloadable }
     val tooBig = m.fit == "too_big" || m.fits == false
-    val go = { mode: String? -> onClose(); state.loadModelAs(pc, m.id, mode) }
+    // A pack starts by its default model (`m`), asked by the pack's own name.
+    val go = { mode: String? -> onClose(); state.loadModelAs(pc, loadId ?: m.id, mode) }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(stringResource(R.string.ml_title, m.label)) },
+        title = { Text(stringResource(R.string.ml_title, title ?: m.label)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (others.isEmpty()) Text(stringResource(R.string.ml_text), fontSize = 14.sp)
@@ -265,13 +266,26 @@ internal fun LaunchAsk(state: AppState, pc: String, asked: ModelChoiceRec, onClo
 }
 
 /**
- * The choice of a model: every model of the PC, all engines together, described in full. [onPick]
- * gets the one touched (a session switches to it, the cockpit loads it).
+ * The choice of a model: every model of the PC, all engines together, described in full, with a
+ * search and a sort as on the models page; the PC's packs first, chosen as a model is. [onPick]
+ * gets the model touched (a session switches to it, the cockpit loads it), [onPack] the pack (the
+ * cockpit starts it itself).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ModelsSheet(state: AppState, pc: String, title: String, launching: Boolean = false, onPick: (ModelChoiceRec) -> Unit, onClose: () -> Unit) {
-    LaunchedEffect(pc) { state.loadModelChoices(pc) }
+internal fun ModelsSheet(
+    state: AppState,
+    pc: String,
+    title: String,
+    launching: Boolean = false,
+    onPack: ((uniffi.po_mobile.PackRec) -> Unit)? = null,
+    onPick: (ModelChoiceRec) -> Unit,
+    onClose: () -> Unit,
+) {
+    LaunchedEffect(pc) { state.loadModelChoices(pc); state.loadPacks(pc) }
+    var query by remember { mutableStateOf("") }
+    var askingPack by remember { mutableStateOf<uniffi.po_mobile.PackRec?>(null) }
+    askingPack?.let { p -> PackLaunch(state, pc, p) { askingPack = null; onClose() } }
     // Started on the PC (the cockpit): confirmed first, beside or instead of what runs.
     var asking by remember { mutableStateOf<ModelChoiceRec?>(null) }
     asking?.let { m -> LaunchAsk(state, pc, m) { asking = null; onClose() } }
@@ -289,11 +303,26 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, launching: 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
-            val list = state.modelChoices?.sortedByDescending { it.favorite }
+            SearchAndSort(state, query) { query = it }
+            val q = query.trim()
+            // Sorted as asked, the favourites first all the same; what the search names only.
+            val list = state.modelChoices?.let { all -> ModelSort.sorted(all.filter { ModelSort.matches(it, q) }, state.modelSort, state.modelSortDesc).sortedByDescending { it.favorite } }
+            val packs = if (launching || onPack != null) state.packs?.packs.orEmpty().filter { packMatches(it, q) } else emptyList()
+            val activePack = if (launching) state.usage?.packId else state.status?.pack
             if (list == null) {
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
             } else {
-                LazyColumn(Modifier.heightIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(Modifier.heightIn(max = 620.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (packs.isNotEmpty()) {
+                        item { Overline(stringResource(R.string.pk_section)) }
+                        items(packs, key = { "pack:" + it.id }) { p ->
+                            PackLaunchCard(p, current = activePack == p.id, launchLabel = stringResource(if (launching) R.string.ml_launch else R.string.ml_use)) {
+                                if (launching) askingPack = p else onPack?.invoke(p)
+                            }
+                        }
+                        item { Overline(stringResource(R.string.ml_on_pc) + " (${list.size})", modifier = Modifier.padding(top = 4.dp)) }
+                    }
+                    if (list.isEmpty() && q.isNotEmpty()) item { Text(stringResource(R.string.ml_on_pc_none), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(list, key = { it.id }) { m ->
                         val optimize = { onClose(); state.go(dev.po.remote.Screen.Optimize(pc, m.id, m.label)) }
                         ModelChoiceCard(
@@ -308,7 +337,7 @@ internal fun ModelsSheet(state: AppState, pc: String, title: String, launching: 
                             }
                         }
                     }
-                    item { ModelOffers(state, pc) }
+                    if (q.isEmpty()) item { ModelOffers(state, pc) }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
             }
@@ -395,6 +424,10 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
     val loading = load != null && !load.done && load.error == null
     CutCard(if (loading) MaterialTheme.colorScheme.primary else if (loaded.isNotEmpty()) LocalPo.current.ok else MaterialTheme.colorScheme.outline) {
         Overline(stringResource(R.string.md_model))
+        // The pack started as a model is: the new conversations work with it.
+        usage?.packName?.let { name ->
+            Text(stringResource(R.string.pk_active_line, name), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
         when {
             loading -> LoadingRing(load!!)
             loaded.isNotEmpty() -> {

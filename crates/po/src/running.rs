@@ -193,6 +193,7 @@ pub async fn unload(port: u16, id: &str) -> Result<String, String> {
             po_local::BackgroundServerInfo::forget_port(port);
         }
     }
+    crate::packs_cmd::stopped(&model.id);
     Ok(po_i18n::t!("running.unloaded", id = model.id, engine = model.engine).to_owned())
 }
 

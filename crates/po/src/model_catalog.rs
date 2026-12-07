@@ -223,6 +223,13 @@ pub fn start(model: Option<&str>, mode: Option<&str>, spawn: impl Fn(&[&str]) ->
         Some(m) => m.to_owned(),
         None => po_local::prefs::LocalPrefs::load().default_model.ok_or_else(|| po_i18n::t!("service.no_default_model").to_owned())?,
     };
+    // A pack: `po load` is given the pack (it keeps it for the new sessions); what loads, its
+    // default model, is what the load is followed by.
+    let asked = model.clone();
+    let model = match asked.strip_prefix(po_agent::pack::PICK_PREFIX) {
+        Some(id) => po_agent::pack::Packs::load().get(id).map(|p| p.default.clone()).ok_or_else(|| po_i18n::t!("pack.cmd.unknown", id = id).to_owned())?,
+        None => asked.clone(),
+    };
     let mut job = JOB.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(running) = job.as_ref()
         && running.ended.is_none()
@@ -238,7 +245,7 @@ pub fn start(model: Option<&str>, mode: Option<&str>, spawn: impl Fn(&[&str]) ->
     };
     let mut args = vec!["load"];
     args.extend(flag);
-    args.push(&model);
+    args.push(&asked);
     let pid = spawn(&args)?;
     let now = SystemTime::now();
     *job = Some(Job {

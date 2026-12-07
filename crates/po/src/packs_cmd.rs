@@ -61,6 +61,43 @@ pub(crate) fn download_missing(pack: &Pack, on_pc: &[String], reply: &mut Reply)
     }
 }
 
+/// What `po load` starts for `target`: a pack (`pack:<id>`) is started as a model is - its
+/// default model loaded, the pack kept for the new sessions; any other model started ends that.
+pub fn launch_target(target: &str) -> Result<String, String> {
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    if let Some(id) = target.strip_prefix(pack::PICK_PREFIX) {
+        let chosen = Packs::load().get(id).cloned().ok_or_else(|| t!("pack.cmd.unknown", id = id).to_owned())?;
+        prefs.active_pack = Some(chosen.id.clone());
+        prefs.save().map_err(|e| e.to_string())?;
+        return Ok(chosen.default);
+    }
+    end_active(&mut prefs);
+    Ok(target.to_owned())
+}
+
+/// The pack started as a model is no longer in use (another model started, or all stopped).
+pub fn end_active(prefs: &mut po_local::prefs::LocalPrefs) {
+    if prefs.active_pack.take().is_some() {
+        let _ = prefs.save();
+    }
+}
+
+/// The pack started as a model is, when its default model is the one stopped.
+pub fn stopped(model: &str) {
+    let mut prefs = po_local::prefs::LocalPrefs::load();
+    let key = crate::pack_switch::key;
+    let ends = prefs.active_pack.as_ref().and_then(|id| Packs::load().get(id).cloned()).is_none_or(|p| key(&p.default) == key(model));
+    if ends {
+        end_active(&mut prefs);
+    }
+}
+
+/// The pack the new sessions work with: started as a model is, and still there.
+pub fn active() -> Option<Pack> {
+    let id = po_local::prefs::LocalPrefs::load().active_pack?;
+    Packs::load().get(&id).cloned()
+}
+
 /// Works with the pack `id` in this session, its first model started at once.
 pub async fn select(agent: &mut Agent, id: &str, reply: &mut Reply) {
     let Some(chosen) = Packs::load().get(id).cloned() else {
@@ -402,6 +439,39 @@ mod tests {
         assert_eq!(from_info(info).unwrap(), pack);
         let bad = po_wire::PackInfo { roles: vec![po_wire::PackRoleInfo { role: "dance".into(), model: "a".into() }], ..Default::default() };
         assert!(from_info(bad).is_err());
+    }
+
+    #[test]
+    fn a_pack_started_as_a_model_is_kept_until_another_starts_or_its_model_stops() {
+        let _guard = crate::PREFS_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests that touch Po's settings env vars hold PREFS_ENV.
+        unsafe {
+            std::env::set_var("PO_LOCAL_PREFS", dir.path().join("local.json"));
+            std::env::set_var("PO_PACKS_FILE", dir.path().join("packs.json"));
+        }
+        let mut packs = Packs::load();
+        let mut duo = Pack::new("Duo", vec![PackModel::local("first-model"), PackModel::local("second-model")]);
+        duo.roles.insert(Role::Review, "second-model".into());
+        let id = packs.upsert(duo).unwrap();
+        packs.save().unwrap();
+
+        assert_eq!(launch_target(&format!("pack:{id}")).unwrap(), "first-model", "its default model is what loads");
+        assert_eq!(active().map(|p| p.id), Some(id.clone()), "kept for the new sessions");
+        stopped("second-model");
+        assert!(active().is_some(), "another of its models stopped: still in use");
+        stopped("first-model");
+        assert!(active().is_none(), "its default model stopped: no longer");
+
+        launch_target(&format!("pack:{id}")).unwrap();
+        assert_eq!(launch_target("other-model").unwrap(), "other-model");
+        assert!(active().is_none(), "another model started: no longer");
+        assert!(launch_target("pack:nothing").is_err());
+        // SAFETY: as above.
+        unsafe {
+            std::env::remove_var("PO_LOCAL_PREFS");
+            std::env::remove_var("PO_PACKS_FILE");
+        }
     }
 
     #[test]

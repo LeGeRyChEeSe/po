@@ -238,7 +238,11 @@ private fun ModelSheet(state: AppState, status: StatusRec, onClose: () -> Unit) 
     if (details) ModelSheet(state, status.pinned, status.models) { details = false }
     state.open?.first?.let { pc -> if (tuning) ModelSettingsSheet(state, pc, status.model, label, status.engine.ifBlank { state.modelChoices?.firstOrNull { it.id == status.model }?.engine ?: "" }) { tuning = false } }
     val pc = state.open?.first
-    if (choosing && pc != null) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPick = {
+    if (choosing && pc != null) ModelsSheet(state, pc, stringResource(R.string.md_choose), onPack = { p ->
+        choosing = false
+        onClose()
+        state.send(InputRec.Command("/model ${packPick(p.id)}"))
+    }, onPick = {
         choosing = false
         onClose()
         state.send(InputRec.Command("/model ${it.id}"))

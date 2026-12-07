@@ -1034,4 +1034,8 @@
     <string name="pk_auto_hint">Chaque rôle va au modèle du pack qui y réussit le mieux (onglet Scores), une fois assez vu ; d\'ici là, le modèle choisi plus haut. De temps en temps, un modèle peu vu est essayé.</string>
     <string name="pk_auto_on_short">Mode auto : chaque rôle à son meilleur modèle</string>
     <string name="pk_auto_pick">%1$s (auto, %2$d)</string>
+    <string name="pk_tag">Pack</string>
+    <string name="pk_active">En service</string>
+    <string name="pk_models_count">%1$d modèles</string>
+    <string name="pk_active_line">Pack « %1$s » : les nouvelles conversations l\'utilisent</string>
 </resources>

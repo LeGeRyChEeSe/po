@@ -400,6 +400,10 @@ pub struct LocalPrefs {
     /// The setup screen was seen once: it no longer opens by itself while a model answers.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub setup_seen: bool,
+    /// The model pack started as a model is (`po load pack:<id>`, the phone's launch): the new
+    /// sessions work with it, until another model is started or its default one stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_pack: Option<String>,
 }
 
 /// Serialises the tests that point `PO_LOCAL_PREFS` at a scratch file: the variable is the

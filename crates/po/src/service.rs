@@ -758,6 +758,7 @@ impl Service {
             model,
             models,
             load: crate::model_catalog::progress(),
+            pack: crate::packs_cmd::active().map(|p| po_wire::PackRef { id: p.id, name: p.name }),
         }
     }
 

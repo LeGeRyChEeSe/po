@@ -72,6 +72,58 @@ internal fun roleLabel(role: String): String = stringResource(
 /** What `/model` takes to choose a pack, as a model. */
 internal fun packPick(id: String) = "pack:$id"
 
+/** Whether every word of `query` is in the pack's name or the names of its models. */
+internal fun packMatches(p: PackRec, query: String): Boolean {
+    val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return true
+    val text = (listOf(p.name, p.id) + p.models.map { it.id }).joinToString(" ").lowercase()
+    val loose = text.replace('-', ' ').replace('_', ' ')
+    return words.all { text.contains(it) || loose.contains(it) }
+}
+
+/**
+ * A pack among the models to start: its name, its default model (started first), who does
+ * what, and its own button - started as a model is, the new conversations then work with it.
+ */
+@Composable
+internal fun PackLaunchCard(p: PackRec, current: Boolean, launchLabel: String, onLaunch: () -> Unit) {
+    CutCard(if (current) LocalPo.current.ok else MaterialTheme.colorScheme.primary) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.pk_tag), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+        PackLine(stringResource(R.string.pk_default), p.default, strong = true)
+        val picked = p.autoPicks.associateBy { it.role }
+        val roles = (p.roles.map { it.role } + p.autoPicks.map { it.role }).distinct()
+        roles.forEach { role ->
+            val auto = picked[role]
+            val model = auto?.let { stringResource(R.string.pk_auto_pick, it.model, it.score.toInt()) } ?: p.roles.first { it.role == role }.model
+            PackLine(roleLabel(role), model, strong = false)
+        }
+        if (p.auto) Text(stringResource(R.string.pk_auto_on_short), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.pk_models_count, p.models.size), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (current) Text(stringResource(R.string.pk_active), fontSize = 13.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
+            else LaunchButton(launchLabel, onLaunch)
+        }
+    }
+}
+
+/**
+ * Starting a pack on the PC: its default model, confirmed as any model is (beside or in place of
+ * what runs); the new conversations then work with the pack. Its default model not on the PC
+ * yet: started straight away, the PC says why it cannot.
+ */
+@Composable
+internal fun PackLaunch(state: AppState, pc: String, p: PackRec, onClose: () -> Unit) {
+    val first = state.modelChoices?.firstOrNull { it.id == p.default }
+    if (first == null) {
+        LaunchedEffect(p.id) { state.loadModelAs(pc, packPick(p.id), null); onClose() }
+        return
+    }
+    LaunchAsk(state, pc, first, loadId = packPick(p.id), title = p.name, onClose = onClose)
+}
+
 /** A Hugging Face file's model name, as Po names it once downloaded: its file name without `.gguf`. */
 private fun stemOf(file: String): String = file.substringAfterLast('/').removeSuffix(".gguf").removeSuffix(".GGUF")
 

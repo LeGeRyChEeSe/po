@@ -1081,6 +1081,17 @@ pub struct MachineUsage {
     pub models: Vec<LoadedModel>,
     /// A model being loaded from the cockpit.
     pub load: Option<LoadProgress>,
+    /// The pack started as a model is (its identifier, its name): the new sessions work with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackRef>,
+}
+
+/// A pack named: its identifier and its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackRef {
+    pub id: String,
+    pub name: String,
 }
 
 /// A model loaded on the PC.

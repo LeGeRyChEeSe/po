@@ -1183,6 +1183,9 @@ pub struct UsageRec {
     pub models: Vec<LoadedModelRec>,
     /// A model being loaded from the cockpit.
     pub load: Option<LoadProgressRec>,
+    /// The pack started as a model is: the new sessions work with it.
+    pub pack_id: Option<String>,
+    pub pack_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1427,6 +1430,8 @@ impl From<po_wire::MachineUsage> for UsageRec {
                 .map(|m| LoadedModelRec { id: m.id, engine: m.engine, port: m.port, unloadable: m.unloadable, label: m.label, quant: m.quant, context: m.context, busy: m.busy })
                 .collect(),
             load: u.load.map(|l| LoadProgressRec { model: l.model, label: l.label, stage: l.stage, elapsed_ms: l.elapsed_ms, expected_ms: l.expected_ms, done: l.done, error: l.error }),
+            pack_id: u.pack.as_ref().map(|p| p.id.clone()),
+            pack_name: u.pack.map(|p| p.name),
         }
     }
 }

@@ -917,8 +917,14 @@ pub async fn run(
     if let Some(mode) = std::env::var("PO_WORK_MODE").ok().as_deref().and_then(po_agent::work_mode::WorkMode::parse) {
         agent.work_mode().set(mode);
     }
-    // `--pack <id>` (or PO_PACK): the pack chosen at launch wins over the session's.
+    // `--pack <id>` (or PO_PACK): the pack chosen at launch wins over the session's. A new
+    // session otherwise works with the pack started as a model is (`po load pack:<id>`).
     if let Some(pack) = std::env::var("PO_PACK").ok().and_then(|id| po_agent::pack::Packs::load().get(&id).cloned()) {
+        agent.set_pack(Some(pack));
+    } else if matches!(resume, Resume::No)
+        && agent.pack().is_none()
+        && let Some(pack) = crate::packs_cmd::active()
+    {
         agent.set_pack(Some(pack));
     }
     // Opened from the phone: the model last used, so that the phone answers like the PC did.

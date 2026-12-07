@@ -197,6 +197,10 @@ async fn stop_record(info: &BackgroundServerInfo, probe_known_ports: bool) -> bo
 /// Returns true if at least one server/model was unloaded.
 pub async fn unload_internal(probe_known_ports: bool) -> bool {
     let mut any = false;
+    // Everything stopped by the user: the pack started as a model is no longer in use.
+    if probe_known_ports {
+        crate::packs_cmd::end_active(&mut po_local::prefs::LocalPrefs::load());
+    }
 
     // A record whose server no longer answers is only forgotten: after a reboot its pid may
     // belong to any other program.
@@ -445,12 +449,19 @@ async fn stop_every_loaded() {
 
 /// Loads a model in the background outside of a session.
 pub async fn load(target: Option<&str>) -> Result<(), String> {
+    // Handed out as asked: the `po load` started outside the job resolves a pack itself.
     #[cfg(windows)]
     if let Some(target) = target.map(str::trim).filter(|t| !t.is_empty())
         && let Some(done) = load_outside_job(target).await
     {
         return done;
     }
+    // A pack is started as a model is: its default model, the pack kept for the new sessions.
+    let resolved = match target.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => Some(crate::packs_cmd::launch_target(t)?),
+        None => None,
+    };
+    let target = resolved.as_deref();
     let mut local = LocalManager::detect();
     let mut engines = Engines::default();
     crate::engines_ui::detect(&mut local, &mut engines).await;
