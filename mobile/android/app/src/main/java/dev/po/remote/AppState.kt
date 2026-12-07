@@ -255,6 +255,16 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.packs(pc) }, failed = { if (packs == null) packs = uniffi.po_mobile.PacksRec(emptyList(), emptyList()) }) { packs = it }
     }
 
+    /** How reliable each model has been per kind of task on the PC; null while asked. */
+    var reliability by mutableStateOf<uniffi.po_mobile.ReliabilityBookRec?>(null)
+        private set
+
+    fun loadReliability(pc: String) {
+        work(null, { app.core.reliability(pc) }, failed = {
+            if (reliability == null) reliability = uniffi.po_mobile.ReliabilityBookRec(emptyList(), emptyList(), emptyList())
+        }) { reliability = it }
+    }
+
     /** Creates or changes a pack: its Hugging Face models download on the PC after. */
     fun savePack(pc: String, pack: uniffi.po_mobile.PackRec, saved: () -> Unit) {
         work(null, { app.core.packSave(pc, pack) }) {

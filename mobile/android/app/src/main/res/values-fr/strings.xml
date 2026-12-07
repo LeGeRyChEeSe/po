@@ -1017,4 +1017,17 @@
     <string name="pk_section">Packs de modèles</string>
     <string name="question_preview">Aperçu</string>
     <string name="question_preview_hide">Masquer l\'aperçu</string>
+    <string name="pc_tab_scores">Scores</string>
+    <string name="sc_overview">Vue d\'ensemble</string>
+    <string name="sc_model">Modèle</string>
+    <string name="sc_empty">Aucun score encore : Po note chaque modèle au fil des tâches (sous-agents, tours, rejeux /replay).</string>
+    <string name="sc_legend">○ peu vu · ◐ assez vu · ● bien vu. Touchez une tâche pour classer ses modèles.</string>
+    <string name="sc_formula">Score = tâches abouties (45 %), appels d\'outils sans erreur de sa part (25 %), votes des rejeux (30 %), chacun lissé.</string>
+    <string name="sc_runs">%1$d/%2$d tâches abouties</string>
+    <string name="sc_calls">%1$d/%2$d appels ratés</string>
+    <string name="sc_votes">rejeux : %1$d gagné(s), %2$d perdu(s)</string>
+    <string name="sc_conf_low">peu vu</string>
+    <string name="sc_conf_medium">assez vu</string>
+    <string name="sc_conf_high">bien vu</string>
+    <string name="sc_trend">Dernières tâches</string>
 </resources>

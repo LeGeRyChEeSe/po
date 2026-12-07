@@ -290,6 +290,9 @@ pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>)
         "/rigueur" | "/rigor" => rigor(argument, &mut reply),
         "/theme" | "/thème" | "/themes" | "/thèmes" => theme(argument, &mut reply),
         "/replay" => replay(argument, &rest.join(" "), &mut reply),
+        "/scores" | "/score" | "/reliability" => {
+            crate::scores::command(&argument.map(|a| std::iter::once(a).chain(rest.iter().copied()).collect::<Vec<_>>().join(" ")).unwrap_or_default(), &mut reply)
+        }
         "/raccourci" | "/shortcut" => shortcut(argument, &rest.join(" "), &mut reply),
         "/auto" | "/auto-bypass" | "/autobypass" | "/plan" | "/builder" | "/build" | "/bypass" => {
             let mode_handle = mode?;
@@ -408,6 +411,10 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         "/verbosite" | "/verbosité" | "/verbosity" => verbosity(argument, &mut reply),
         "/rigueur" | "/rigor" => rigor(argument, &mut reply),
         "/theme" | "/thème" | "/themes" | "/thèmes" => theme(argument, &mut reply),
+        "/replay" => replay(argument, &rest.join(" "), &mut reply),
+        "/scores" | "/score" | "/reliability" => {
+            crate::scores::command(&argument.map(|a| std::iter::once(a).chain(rest.iter().copied()).collect::<Vec<_>>().join(" ")).unwrap_or_default(), &mut reply)
+        }
         "/statusline" | "/barre" => statusline(agent, argument, &mut reply).await,
         "/raccourci" | "/shortcut" => shortcut(argument, &rest.join(" "), &mut reply),
         "/raisonnement" | "/thinking" => {

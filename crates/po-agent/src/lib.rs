@@ -16,6 +16,7 @@ pub mod goals;
 pub mod mentions;
 pub mod orchestrate;
 pub mod pack;
+pub mod reliability;
 pub mod replay;
 pub mod plan;
 pub mod question;
@@ -154,6 +155,12 @@ fn is_ordinary_failure(tool: &str, content: &str) -> bool {
         && !content.starts_with(work_mode::PLAN_REFUSAL)
         && !content.starts_with("call refused by the harness")
         && !content.ends_with(OUTSIDE_BOUNDARY)
+}
+
+/// A failed call the model is answerable for: what [`reliability`] counts against it. Not a
+/// refusal (the user's, the harness's, the mode's), nor a shell exiting non-zero.
+fn model_fault(tool: &str, outcome: &ToolOutcome) -> bool {
+    outcome.is_error && (outcome.content == INVALID_ARGUMENTS_REPLY || is_ordinary_failure(tool, &outcome.content))
 }
 
 /// Searches the archive of compacted messages.
@@ -558,6 +565,8 @@ pub fn tool_output(outcome: &po_core::ToolOutcome) -> String {
 struct SubagentJob {
     call_id: String,
     agent: String,
+    /// The kind of task it is (see [`pack::Role`]): what its model's reliability is counted for.
+    role: pack::Role,
     model: ModelSpec,
     provider: Arc<dyn Provider>,
     registry: Registry,
@@ -955,6 +964,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
     let SubagentJob {
         call_id,
         agent,
+        role,
         model,
         provider,
         registry,
@@ -985,6 +995,8 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
     progress.keep(&call_id, &sub.messages);
     let mut calls = Vec::new();
     let mut last_text = String::new();
+    // Its tool calls, and those failed by its doing: what its model's reliability counts.
+    let (mut tool_calls, mut tool_faults) = (0u64, 0u64);
     // A failure does not lose what the subagent did: the main agent reads what it did and what
     // it got, and its conversation is kept for another subagent to go on from (`resume`).
     let fail = |text: String, messages: &[Message], calls: Vec<(Usage, f64)>, agent: String, model: ModelSpec| {
@@ -1045,6 +1057,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             Ok(value) => value,
             Err(err) => {
                 notify(SubagentUpdate::Finished { id: call_id.clone(), ok: false });
+                reliability::record_run(&model.id, role, false, tool_calls, tool_faults);
                 return fail(format!("subagent {agent}: {err}"), &sub.messages, calls, agent, model);
             }
         };
@@ -1067,6 +1080,8 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             break;
         }
 
+        let names: HashMap<String, String> =
+            response.message.tool_uses().map(|(i, n, _)| (i.to_owned(), n.to_owned())).collect();
         let mut outcomes = Vec::new();
         for (tool_id, name, input) in response
             .message
@@ -1158,6 +1173,12 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             notify(SubagentUpdate::ToolDone { id: call_id.clone(), name: tool_name, ok: !outcome.is_error });
             outcomes.push(outcome);
         }
+        for outcome in &outcomes {
+            tool_calls += 1;
+            if model_fault(names.get(&outcome.tool_use_id).map_or("", String::as_str), outcome) {
+                tool_faults += 1;
+            }
+        }
         sub.push(Message::tool_results(result_blocks(&outcomes)));
         // A whole step: what an interruption keeps, and what a restart resumes from.
         progress.keep(&call_id, &sub.messages);
@@ -1165,6 +1186,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
 
     progress.done(&call_id);
     notify(SubagentUpdate::Finished { id: call_id.clone(), ok: !last_text.is_empty() });
+    reliability::record_run(&model.id, role, !last_text.is_empty(), tool_calls, tool_faults);
     if last_text.is_empty() {
         return fail(format!("subagent {agent} produced no result"), &sub.messages, calls, agent, model);
     }
@@ -2681,6 +2703,15 @@ impl Agent {
         };
         let (_, shown) = question::outcome(&question, &answer);
         sink(AgentEvent::Asked { question: question.question.clone(), answer: shown });
+        // The user's choice is a vote: the result kept wins, the others shown lose.
+        if let Some(question::Answer::Choice(n)) = answer
+            && n <= kept.len()
+        {
+            let mut shown: Vec<String> = vec![first.model.id.clone()];
+            shown.extend(kept.iter().map(|(run, _)| run.result.model.id.clone()));
+            let winner = shown.remove(n);
+            reliability::record_vote(base.role, &winner, &shown);
+        }
         let chosen = match answer {
             Some(question::Answer::Choice(n)) if n > 0 && n <= kept.len() => n - 1,
             _ => {
@@ -3188,6 +3219,14 @@ impl Agent {
         };
         let result = self.run_loop(state, sink).await;
         self.last_turn_end = Some(std::time::Instant::now());
+        // A turn paused is not over; one without a model never ran.
+        if self.paused.is_none()
+            && !matches!(result, Err(AgentError::NoModel(_) | AgentError::NoProvider(_)))
+            && let Some(model) = &self.orchestrator
+        {
+            let role = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
+            reliability::record_run(&model.id, role, result.is_ok(), 0, 0);
+        }
         result
     }
 
@@ -3903,8 +3942,14 @@ impl Agent {
             let outcomes = self.run_tools(&response.message, sink).await;
             said = false;
             said_text.clear();
+            // The turn's own calls count for its model; a subagent's are counted with it.
+            let (mut turn_calls, mut turn_faults) = (0u64, 0u64);
             for (id, name, input) in response.message.tool_uses() {
                 if let Some(outcome) = outcomes.iter().find(|o| o.tool_use_id == id) {
+                    if name != "task" && name != orchestrate::TOOL {
+                        turn_calls += 1;
+                        turn_faults += u64::from(model_fault(name, outcome));
+                    }
                     if outcome.is_error && is_ordinary_failure(name, &outcome.content) {
                         self.note_failure(name, &outcome.content);
                     }
@@ -3914,6 +3959,12 @@ impl Agent {
                     }
                 }
             }
+            reliability::record_calls(
+                &model.id,
+                pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan),
+                turn_calls,
+                turn_faults,
+            );
             let mut blocks = result_blocks(&outcomes);
             // Background subagents that finished in the meantime hand in their result with the
             // tools': the model receives them as early as possible, without an extra message.
@@ -4750,6 +4801,7 @@ impl Agent {
             None => None,
         };
         let job = SubagentJob {
+            role: pack::Role::of_subagent(&profile.name, profile.class()),
             pause: None,
             resume_from,
             progress: self.progress.clone(),
@@ -7490,6 +7542,7 @@ mod tests {
     /// user keeps the replay, whose files replace the first run's, and the session goes on with it.
     #[tokio::test]
     async fn a_task_replayed_by_another_model_hands_over_the_result_kept() {
+        reliability::test_book();
         po_i18n::set_lang(po_i18n::Lang::En);
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
@@ -7546,6 +7599,11 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Asked { .. })), "the user compared");
         assert!(replay::desk().offer().is_none(), "settled, the offer is gone");
         assert!(std::fs::read_dir(&replays).map_or(true, |mut d| d.next().is_none()), "and the copies with it");
+        // The user's choice counts: the result kept won, the first lost; both runs are counted.
+        let book = reliability::load();
+        let test = |model: &str| book.get(model).and_then(|m| m.roles.get("test")).cloned().unwrap_or_default();
+        assert!(test("other-model").wins >= 1 && test("other-model").runs >= 1, "{:?}", test("other-model"));
+        assert!(test("tester-model").losses >= 1 && test("tester-model").runs >= 1, "{:?}", test("tester-model"));
     }
 
     #[tokio::test]

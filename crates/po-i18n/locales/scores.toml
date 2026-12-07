@@ -1,0 +1,57 @@
+# `/scores`: how reliable each model has been per kind of task (packs phase 3).
+
+[reliability.confidence.low]
+fr = "peu vu"
+en = "little seen"
+
+[reliability.confidence.medium]
+fr = "assez vu"
+en = "seen some"
+
+[reliability.confidence.high]
+fr = "bien vu"
+en = "seen a lot"
+
+[scores.empty]
+fr = "aucun score encore : Po note chaque modèle au fil des tâches (sous-agents, tours, rejeux /replay)"
+en = "no score yet: Po rates each model as it works (subagents, turns, replays with /replay)"
+
+[scores.title]
+fr = "Fiabilité des modèles par type de tâche (sur 100)"
+en = "Model reliability per kind of task (out of 100)"
+
+[scores.legend]
+fr = "○ peu vu · ◐ assez vu · ● bien vu ; /scores <rôle> pour le classement, /scores <modèle> pour le détail"
+en = "○ little seen · ◐ seen some · ● seen a lot; /scores <role> for the ranking, /scores <model> for the detail"
+
+[scores.role_title]
+fr = "Classement : {role}"
+en = "Ranking: {role}"
+
+[scores.role_empty]
+fr = "aucun modèle vu dans ce rôle"
+en = "no model seen in this role"
+
+[scores.formula]
+fr = "score = tâches abouties (45 %), appels d'outils sans erreur de sa part (25 %), votes des rejeux (30 %), chacun lissé ; la courbe suit les dernières tâches"
+en = "score = tasks done (45 %), tool calls without an error of its own (25 %), replay votes (30 %), each smoothed; the curve follows the latest tasks"
+
+[scores.runs]
+fr = "{done}/{runs} tâches abouties"
+en = "{done}/{runs} tasks done"
+
+[scores.calls]
+fr = "{faults}/{calls} appels ratés"
+en = "{faults}/{calls} calls failed"
+
+[scores.votes]
+fr = "rejeux : {wins} gagné(s), {losses} perdu(s)"
+en = "replays: {wins} won, {losses} lost"
+
+[scores.unknown]
+fr = "aucun modèle ni rôle « {what} » dans les scores"
+en = "no model or role \"{what}\" in the scores"
+
+[scores.model]
+fr = "modèle"
+en = "model"

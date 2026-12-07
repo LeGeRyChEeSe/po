@@ -555,7 +555,7 @@ fun PcPage(state: AppState) {
     Ground { Box(Modifier.fillMaxSize()) { DotSky()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         PageTop(stringResource(R.string.hardware_title), onBack = { state.back() }) {
-            androidx.compose.material3.IconButton(onClick = { state.refreshUsage(pcId); pc?.let { state.loadModelChoices(it); state.loadPacks(it) } }) {
+            androidx.compose.material3.IconButton(onClick = { state.refreshUsage(pcId); pc?.let { state.loadModelChoices(it); state.loadPacks(it); state.loadReliability(it) } }) {
                 Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
             }
         }
@@ -573,7 +573,8 @@ fun PcPage(state: AppState) {
                 when (tab) {
                     0 -> PcModelsTab(state, pc, pcId, usage?.models.orEmpty())
                     1 -> if (pc != null) PacksTab(state, pc)
-                    2 -> EngineSummaries(state, pc)
+                    2 -> if (pc != null) ReliabilityTab(state, pc)
+                    3 -> EngineSummaries(state, pc)
                     else -> PcHardwareTab(usage)
                 }
             }
@@ -582,6 +583,7 @@ fun PcPage(state: AppState) {
             listOf(
                 stringResource(R.string.pc_tab_models) to PoIcons.Brain,
                 stringResource(R.string.pc_tab_packs) to PoIcons.Agents,
+                stringResource(R.string.pc_tab_scores) to PoIcons.Bench,
                 stringResource(R.string.pc_tab_engines) to PoIcons.Tune,
                 stringResource(R.string.pc_tab_hardware) to PoIcons.Hardware,
             ),

@@ -1016,4 +1016,17 @@
     <string name="pk_section">Model packs</string>
     <string name="question_preview">Preview</string>
     <string name="question_preview_hide">Hide the preview</string>
+    <string name="pc_tab_scores">Scores</string>
+    <string name="sc_overview">Overview</string>
+    <string name="sc_model">Model</string>
+    <string name="sc_empty">No score yet: Po rates each model as it works (subagents, turns, replays with /replay).</string>
+    <string name="sc_legend">○ little seen · ◐ seen some · ● seen a lot. Touch a task to rank its models.</string>
+    <string name="sc_formula">Score = tasks done (45 %), tool calls without an error of its own (25 %), replay votes (30 %), each smoothed.</string>
+    <string name="sc_runs">%1$d/%2$d tasks done</string>
+    <string name="sc_calls">%1$d/%2$d calls failed</string>
+    <string name="sc_votes">replays: %1$d won, %2$d lost</string>
+    <string name="sc_conf_low">little seen</string>
+    <string name="sc_conf_medium">seen some</string>
+    <string name="sc_conf_high">seen a lot</string>
+    <string name="sc_trend">Latest tasks</string>
 </resources>

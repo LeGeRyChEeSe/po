@@ -1240,6 +1240,53 @@ pub struct PackRoleRec {
     pub model: String,
 }
 
+/// A model's reliability in one role, as Po saw it on the PC.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReliabilityRec {
+    pub model: String,
+    /// The role's key (`build`, `test`…).
+    pub role: String,
+    /// 0 to 100.
+    pub score: u32,
+    /// `low`, `medium`, `high`.
+    pub confidence: String,
+    pub runs: u64,
+    pub completed: u64,
+    pub calls: u64,
+    pub faults: u64,
+    pub wins: u64,
+    pub losses: u64,
+    /// The latest runs, oldest first: `true` for a result.
+    pub recent: Vec<bool>,
+}
+
+/// Every model's reliability per role, best first in each; the roles (keys, in order) and their
+/// names in the PC's language.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReliabilityBookRec {
+    pub entries: Vec<ReliabilityRec>,
+    pub roles: Vec<String>,
+    pub role_labels: Vec<String>,
+}
+
+impl From<po_wire::ReliabilityEntry> for ReliabilityRec {
+    fn from(e: po_wire::ReliabilityEntry) -> Self {
+        Self {
+            model: e.model,
+            role: e.role,
+            score: e.score,
+            confidence: e.confidence,
+            runs: e.runs,
+            completed: e.completed,
+            calls: e.calls,
+            faults: e.faults,
+            wins: e.wins,
+            losses: e.losses,
+            recent: e.recent,
+        }
+    }
+}
+
 /// The packs, and the roles a model can take (their keys, in order).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PacksRec {

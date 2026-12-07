@@ -45,6 +45,7 @@ Modèles
   /model unload [name]    libère le modèle de la session, ou un autre modèle chargé (/models)
   /pack [new|use|role…]   packs de modèles : un modèle par rôle (code, revue, exploration…)
   /replay [pick|go|cancel]  fait refaire la tâche d'un modèle du pack par d'autres, puis garde le meilleur résultat
+  /scores [rôle|modèle]     fiabilité de chaque modèle par type de tâche : tableau, classement, détail
   /engines [strata|llama]  serveurs de modèles locaux : trouvés, modèles, conseils, démarrer, dossiers
   /local [n|stop|status]  modèles GGUF de la machine, démarrage, arrêt
   /local unload <n>       décharge un modèle sans arrêter le serveur
@@ -137,6 +138,7 @@ Models
   /model unload [name]    free the session's model, or another loaded model (/models)
   /pack [new|use|role…]   model packs: one model per role (building, review, exploring…)
   /replay [pick|go|cancel]  have a pack model's task done again by other models, then keep the best result
+  /scores [role|model]      each model's reliability per kind of task: table, ranking, detail
   /engines [strata|llama]  local model servers: found, models, advice, start, folders
   /local [n|stop|status]  GGUF models on this machine, start, stop
   /local unload <n>       unload a model without stopping the server

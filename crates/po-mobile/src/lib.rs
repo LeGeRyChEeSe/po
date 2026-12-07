@@ -536,6 +536,17 @@ impl PoCore {
         }
     }
 
+    /// How reliable each model has been per kind of task, as the PC saw it.
+    pub fn reliability(&self, pc: String) -> Result<ReliabilityBookRec, CoreError> {
+        match self.call(&pc, Request::Reliability, 20)? {
+            Reply::Reliability { entries, roles, role_labels } => {
+                Ok(ReliabilityBookRec { entries: entries.into_iter().map(ReliabilityRec::from).collect(), roles, role_labels })
+            }
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// Creates (`id` empty) or changes a pack; its Hugging Face models are downloaded after.
     /// Answers its identifier.
     pub fn pack_save(&self, pc: String, pack: PackRec) -> Result<String, CoreError> {

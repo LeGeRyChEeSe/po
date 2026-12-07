@@ -18,6 +18,7 @@ pub(crate) static PREFS_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod chat;
 mod pack_switch;
 mod packs_cmd;
+mod scores;
 mod commands;
 mod catalog;
 mod config;
@@ -83,6 +84,10 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The machine's signature, found aside (nvidia-smi takes a moment): until then nothing is learned.
     std::thread::spawn(|| po_agent::experience::set_machine(machine_signature()));
+    // How reliable each model has been per kind of task, learned as Po works.
+    if let Some(book) = po_agent::reliability::default_book() {
+        po_agent::reliability::set_book(book);
+    }
     // Po runs on a thread of its own with room on its stack: the main thread has 1 MB on Windows,
     // and the session's futures, nested deep (a start of a model inside a command inside a turn),
     // overflowed it in a debug build (2026-12-05) - the release one had little margin left.

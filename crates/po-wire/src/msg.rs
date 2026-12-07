@@ -753,6 +753,8 @@ pub enum Request {
     Models,
     /// The model packs of the PC ([`Reply::Packs`]).
     Packs,
+    /// How reliable each model has been per kind of task ([`Reply::Reliability`]).
+    Reliability,
     /// Creates a pack (`id` empty) or changes one; its models not on the PC (chosen on Hugging
     /// Face) are downloaded once it is saved. Answered with its identifier.
     PackSave { pack: PackInfo },
@@ -1100,6 +1102,27 @@ pub struct LoadedModel {
     pub busy: bool,
 }
 
+/// A model's reliability in one role, as Po saw it on this PC (see `po_agent::reliability`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReliabilityEntry {
+    pub model: String,
+    /// The role's key (`build`, `test`…).
+    pub role: String,
+    /// 0 to 100.
+    pub score: u32,
+    /// `low`, `medium`, `high`.
+    pub confidence: String,
+    pub runs: u64,
+    pub completed: u64,
+    pub calls: u64,
+    pub faults: u64,
+    pub wins: u64,
+    pub losses: u64,
+    /// The latest runs, oldest first: `true` for a result.
+    pub recent: Vec<bool>,
+}
+
 /// A model pack: several models chosen together, a default one and a model per role.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1234,6 +1257,9 @@ pub enum Reply {
     Models { models: Vec<ModelChoice> },
     /// The packs, and the roles a pack's model can take (their keys, in order).
     Packs { packs: Vec<PackInfo>, roles: Vec<String> },
+    /// Each model's reliability in each role it was seen in; the roles (keys, in order) and their
+    /// names in the user's language.
+    Reliability { entries: Vec<ReliabilityEntry>, roles: Vec<String>, role_labels: Vec<String> },
     /// The PC's engines ([`Request::Engines`]), found in `millis` milliseconds.
     Engines { engines: Vec<EngineInfo>, millis: u64 },
     /// Folders of the PC ([`Request::Browse`]), or of a remote machine ([`Request::RemoteBrowse`]).

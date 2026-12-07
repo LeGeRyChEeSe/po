@@ -1279,6 +1279,10 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             Request::Models => Reply::Models { models: crate::model_catalog::choices().await },
+            Request::Reliability => {
+                let (entries, roles, role_labels) = crate::scores::infos();
+                Reply::Reliability { entries, roles, role_labels }
+            }
             Request::Packs => {
                 let (packs, roles) = crate::packs_cmd::infos().await;
                 Reply::Packs { packs, roles }
