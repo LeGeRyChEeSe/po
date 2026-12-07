@@ -96,7 +96,7 @@ internal fun PacksTab(state: AppState, pc: String) {
     var editing by remember { mutableStateOf<PackRec?>(null) }
     var removing by remember { mutableStateOf<PackRec?>(null) }
     Text(stringResource(R.string.pk_intro), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    OutlinedButton(onClick = { editing = PackRec("", "", emptyList(), "", emptyList(), false) }, Modifier.fillMaxWidth()) {
+    OutlinedButton(onClick = { editing = PackRec("", "", emptyList(), "", emptyList(), false, emptyList()) }, Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.pk_new))
     }
     val packs = state.packs
@@ -140,8 +140,13 @@ private fun PackCard(p: PackRec, roles: List<String>, current: Boolean, onUse: (
         PackLine(stringResource(R.string.pk_default), p.default, strong = true)
         if (p.auto) Text(stringResource(R.string.pk_auto_on_short), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
         roles.forEach { role ->
+            // In auto mode, the model the role goes to now when its figures say so, else the one set.
+            val picked = p.autoPicks.firstOrNull { it.role == role }
             val given = p.roles.firstOrNull { it.role == role }?.model
-            if (given != null) PackLine(roleLabel(role), given, strong = false)
+            when {
+                picked != null -> PackLine(roleLabel(role), stringResource(R.string.pk_auto_pick, picked.model, picked.score.toInt()), strong = false)
+                given != null -> PackLine(roleLabel(role), given, strong = false)
+            }
         }
         val missing = p.models.filter { !it.onPc }
         if (missing.isNotEmpty()) {
@@ -238,7 +243,7 @@ private fun PackEditor(state: AppState, pc: String, start: PackRec, roles: List<
                     onClick = {
                         saving = true
                         val roleList = roles.mapNotNull { r -> given[r]?.takeIf { it != default }?.let { PackRoleRec(r, it) } }
-                        state.savePack(pc, PackRec(start.id, name.trim(), models.toList(), default, roleList, auto)) { saving = false; onClose() }
+                        state.savePack(pc, PackRec(start.id, name.trim(), models.toList(), default, roleList, auto, emptyList())) { saving = false; onClose() }
                     },
                     enabled = ready && !saving,
                     modifier = Modifier.weight(1f),

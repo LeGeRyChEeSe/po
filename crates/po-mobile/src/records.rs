@@ -1224,6 +1224,15 @@ pub struct PackRec {
     pub roles: Vec<PackRoleRec>,
     /// Each role given to the pack's model that did best in it, once seen enough.
     pub auto: bool,
+    /// In auto mode, the roles going to another model than the one set (from the PC only).
+    pub auto_picks: Vec<PackAutoPickRec>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PackAutoPickRec {
+    pub role: String,
+    pub model: String,
+    pub score: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1305,6 +1314,7 @@ impl From<po_wire::PackInfo> for PackRec {
             default: p.default,
             roles: p.roles.into_iter().map(|r| PackRoleRec { role: r.role, model: r.model }).collect(),
             auto: p.auto,
+            auto_picks: p.auto_picks.into_iter().map(|a| PackAutoPickRec { role: a.role, model: a.model, score: a.score }).collect(),
         }
     }
 }
@@ -1318,6 +1328,7 @@ impl From<PackRec> for po_wire::PackInfo {
             default: p.default,
             roles: p.roles.into_iter().map(|r| po_wire::PackRoleInfo { role: r.role, model: r.model }).collect(),
             auto: p.auto,
+            auto_picks: Vec::new(),
         }
     }
 }

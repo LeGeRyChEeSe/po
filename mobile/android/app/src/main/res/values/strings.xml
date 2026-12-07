@@ -1032,4 +1032,5 @@
     <string name="pk_auto">Auto mode</string>
     <string name="pk_auto_hint">Each role goes to the pack\'s model that did best in it (Scores tab), once seen enough; until then, the model chosen above. Now and then a model little seen is tried.</string>
     <string name="pk_auto_on_short">Auto mode: each role to its best model</string>
+    <string name="pk_auto_pick">%1$s (auto, %2$d)</string>
 </resources>

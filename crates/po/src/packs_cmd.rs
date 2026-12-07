@@ -312,7 +312,23 @@ pub(crate) fn to_info(pack: &Pack, on_pc: &[String]) -> po_wire::PackInfo {
             .map(|r| po_wire::PackRoleInfo { role: r.key().to_owned(), model: pack.model_for(r).to_owned() })
             .collect(),
         auto: pack.auto,
+        auto_picks: auto_picks(pack),
     }
+}
+
+/// The roles auto mode gives another model than the one set, as things stand.
+fn auto_picks(pack: &Pack) -> Vec<po_wire::PackAutoPick> {
+    if !pack.auto {
+        return Vec::new();
+    }
+    let book = po_agent::reliability::load();
+    Role::ALL
+        .into_iter()
+        .filter_map(|role| match pack::auto_choice(pack, role, &book, false) {
+            (model, pack::AutoWhy::Better { score, .. }) => Some(po_wire::PackAutoPick { role: role.key().to_owned(), model, score: u32::from(score) }),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(crate) fn from_info(info: po_wire::PackInfo) -> Result<Pack, String> {

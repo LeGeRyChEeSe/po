@@ -1136,6 +1136,18 @@ pub struct PackInfo {
     pub roles: Vec<PackRoleInfo>,
     /// Each role given to the pack's model that did best in it, once seen enough.
     pub auto: bool,
+    /// In auto mode, the roles going to another model than the one set, and its score: what Po
+    /// sends (ignored when saving).
+    pub auto_picks: Vec<PackAutoPick>,
+}
+
+/// A role auto mode gives another model than the one set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackAutoPick {
+    pub role: String,
+    pub model: String,
+    pub score: u32,
 }
 
 /// A model of a pack.
