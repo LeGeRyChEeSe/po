@@ -288,6 +288,14 @@ en = "conversation memory k8v4"
 fr = "brouillon MTP (au lieu de DFlash2)"
 en = "MTP drafter (instead of DFlash2)"
 
+[optimize.s.adapt_async]
+fr = "cache d'experts réajusté en tâche de fond"
+en = "expert cache re-balanced in the background"
+
+[optimize.not_applied]
+fr = "Pas encore appliquée : le modèle tourne toujours avec ses réglages d'avant."
+en = "Not applied yet: the model still runs with its former settings."
+
 [optimize.s.no_draft]
 fr = "sans brouillon"
 en = "no drafter"

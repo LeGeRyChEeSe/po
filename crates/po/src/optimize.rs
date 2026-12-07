@@ -249,6 +249,9 @@ fn strata_tries(hardware: &po_local::Hardware, full: bool) -> Vec<(String, Vec<S
         (t!("optimize.s.no_split").to_owned(), words(&["--split-engine", "off"])),
         (t!("optimize.s.kv_q4").to_owned(), words(&["--kv", "q4_0"])),
         (t!("optimize.s.mtp").to_owned(), words(&["--drafting", "mtp"])),
+        // The expert cache re-balanced in the background while it writes, instead of between
+        // windows: 95 % of the experts found on the card with it on the user's PC (2026-12-07).
+        (t!("optimize.s.adapt_async").to_owned(), words(&["--set", "adapt-async=1"])),
     ];
     let mut cards: Vec<&po_local::Gpu> = hardware.gpus.iter().filter(|g| g.index.is_some()).collect();
     cards.sort_by_key(|g| std::cmp::Reverse(g.vram_total_mib));
@@ -744,6 +747,10 @@ pub fn describe(s: &OptimizeInfo) -> Vec<String> {
     } else {
         t!("optimize.state_done", model = s.model.clone(), done = s.done).to_owned()
     }];
+    // Said first: an optimization changes nothing until its best is kept.
+    if !s.running && s.best_label.is_some() && !s.applied {
+        out.push(t!("optimize.not_applied").to_owned());
+    }
     for step in &s.steps {
         out.push(match (step.write_tps, &step.error) {
             (Some(w), _) => format!("  {}{:<40} {w:>5.0} t/s · {:>5.0} t/s", if step.best { "★ " } else { "  " }, step.label, step.read_tps.unwrap_or(0.0)),

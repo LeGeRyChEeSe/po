@@ -224,8 +224,12 @@ pub async fn measure(port: u16, model: &str, engine: &str, context: u32, label: 
 /// answers of 200 tokens) and reading (a 6k prompt).
 pub async fn quick_measure(port: u16) -> Result<(f64, f64), String> {
     let client = reqwest::Client::new();
+    // A first answer not counted: right after a start, the engine fills its caches and its first
+    // answer can be far slower or faster than the next ones with the same settings (2026-12-07:
+    // Strata's own settings 62.8 then 56.0 t/s). Then the median of three.
+    ask(&client, port, &format!("{}\n\nExplique ce code.", slice(400, 40_000)), 48).await?;
     let mut writes = Vec::new();
-    for i in 0..2 {
+    for i in 0..3 {
         let m = ask(&client, port, &format!("{}\n\nExplique ce que fait ce code, en détail.", slice(800, 20_000 * i)), 200).await?;
         writes.push(m.write_tps);
     }

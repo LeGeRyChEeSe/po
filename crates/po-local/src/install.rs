@@ -544,8 +544,9 @@ pub fn po_strata_configs() -> Vec<crate::strata::RunConfig> {
 /// it prepared itself.
 #[derive(Debug, Clone)]
 pub enum StrataModel {
-    /// The user's model folder, and the size Strata knows it by.
-    Files { dir: PathBuf, size: String },
+    /// The user's model folder, the size Strata knows it by, and the expert profile their own
+    /// Strata learned for it (`--expert-profile-save` of their config), if it learns one.
+    Files { dir: PathBuf, size: String, learned: Option<PathBuf> },
     /// Downloaded and prepared by it: its family, size and data folder.
     Own(crate::strata::PoLaunch),
 }
@@ -557,8 +558,83 @@ impl StrataModel {
         }
         let dir = config.model_files.first().and_then(|f| f.parent())?.to_path_buf();
         let size = config.quant.clone().unwrap_or_else(|| config.model_name.rsplit('-').next().unwrap_or_default().to_owned()).to_lowercase();
-        Some(Self::Files { dir, size })
+        let learned = std::fs::read_to_string(&config.path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| {
+                let args: Vec<String> = v["args"].as_array()?.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+                let at = args.iter().position(|a| a == "--expert-profile-save")?;
+                args.get(at + 1).map(PathBuf::from)
+            })
+            .filter(|p| p.is_file());
+        Some(Self::Files { dir, size, learned })
     }
+
+    /// The name its learned expert profile is kept under: the size, after the family if any.
+    fn profile_key(&self) -> String {
+        match self {
+            Self::Files { size, .. } => size.to_lowercase(),
+            Self::Own(own) => format!("{}-{}", own.family, own.size).to_lowercase(),
+        }
+    }
+}
+
+/// The shape of a Strata expert profile (`STRP`: version, layers, experts, slots, pairs, then the
+/// ranked pairs and a table per layer), when the file is a whole one.
+fn profile_shape(path: &Path) -> Option<(u32, u32)> {
+    let bytes = std::fs::read(path).ok()?;
+    let word = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if bytes.get(..4)? != b"STRP" {
+        return None;
+    }
+    let (layers, experts, pairs) = (word(8)?, word(12)?, word(20)?);
+    let whole = 24 + 4 * pairs as u64 + 4 * u64::from(layers) * u64::from(experts);
+    (bytes.len() as u64 == whole && layers > 0 && experts > 0).then_some((layers, experts))
+}
+
+/// The expert profile Strata's setup gave a model (`--expert-profile` of its installed config):
+/// the one it ships, learned from nobody's use.
+fn shipped_profile(key: &str) -> Option<PathBuf> {
+    let config = engine_dir(STRATA).join("install").join(format!("strata-{key}.json"));
+    let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config).ok()?).ok()?;
+    let args: Vec<&str> = value["args"].as_array()?.iter().filter_map(|a| a.as_str()).collect();
+    let at = args.iter().position(|a| *a == "--expert-profile")?;
+    Some(PathBuf::from(args.get(at + 1)?)).filter(|p| p.is_file())
+}
+
+/// The expert profile the Strata Po installed learns for a model, in Po's data folder: which
+/// experts it keeps on the card is learned from the user's own use and kept from one start to the
+/// next (`--expert-profile-save`), and across Strata's updates (the shipped one lives in a version
+/// folder an update removes). Without it, every start ranked the experts by the shipped profile
+/// and learned nothing: 72 % of the experts found on the card instead of 95 %, 57 tok/s instead
+/// of 87 with the same engine and card (2026-12-07).
+///
+/// Its first start begins from what the user's own Strata learned for the model when it learns
+/// one, else from the shipped profile. A profile left damaged (a start stopped while it wrote) is
+/// put back from the copy made at the previous start. `None` when there is nothing to start from
+/// (the model's first start ever): Strata's own choice then.
+pub fn learned_profile(model: &StrataModel) -> Option<PathBuf> {
+    learned_profile_in(&strata_data_dir().join("expert-profiles"), model, shipped_profile(&model.profile_key()).as_deref())
+}
+
+fn learned_profile_in(dir: &Path, model: &StrataModel, shipped: Option<&Path>) -> Option<PathBuf> {
+    let shape = shipped.and_then(profile_shape);
+    // A profile for this model: whole, and of the shipped one's shape when that one is known.
+    let fits = |p: &Path| profile_shape(p).is_some_and(|s| shape.is_none_or(|want| want == s));
+    let file = dir.join(format!("{}.bin", model.profile_key()));
+    let backup = file.with_extension("bin.bak");
+    if !fits(&file) {
+        let seed = match model {
+            _ if fits(&backup) => backup.as_path(),
+            StrataModel::Files { learned: Some(learned), .. } if fits(learned) => learned.as_path(),
+            _ => shipped.filter(|p| fits(p))?,
+        };
+        std::fs::create_dir_all(dir).ok()?;
+        std::fs::copy(seed, &file).ok()?;
+    }
+    // What the engine may leave half-written if it is stopped while saving.
+    let _ = std::fs::copy(&file, &backup);
+    Some(file)
 }
 
 /// The environment of a Strata Po installed: every folder it would take in the user's profile
@@ -646,7 +722,7 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
     let context = format!("{context_k}k");
     let port = port.to_string();
     let (path, size, family, data) = match model {
-        StrataModel::Files { dir, size } => (Some(strata_model_link(dir)?.display().to_string()), size.clone(), None, strata_data_dir()),
+        StrataModel::Files { dir, size, .. } => (Some(strata_model_link(dir)?.display().to_string()), size.clone(), None, strata_data_dir()),
         StrataModel::Own(own) => {
             // Strata prepares it in `<data>/models/<family>`: a link of that name to the user's
             // files (made for one of their models) would have it write among them - removed first
@@ -675,6 +751,12 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
         }
     }
     args.extend(extra.iter().map(String::as_str));
+    // The expert profile learned from the user's use, kept by Po (unless a kept flag names one).
+    let profile_sets: Vec<String> = learned_profile(model)
+        .filter(|_| !extra.iter().any(|e| e.starts_with("expert-profile")))
+        .map(|p| vec!["--set".into(), format!("expert-profile={}", p.display()), "--set".into(), format!("expert-profile-save={}", p.display())])
+        .unwrap_or_default();
+    args.extend(profile_sets.iter().map(String::as_str));
     args.extend(["--access", "local", "--port", &port, "--no-tui", "--yes"]);
     run_strata(program, &args)
 }
@@ -1110,6 +1192,50 @@ pub fn adopt_existing() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A whole expert profile of `layers` x `experts`, its first pair `first`.
+    fn profile(path: &Path, layers: u32, experts: u32, first: u16) {
+        let pairs = layers * experts;
+        let mut bytes = b"STRP".to_vec();
+        for w in [1, layers, experts, pairs, pairs] {
+            bytes.extend(w.to_le_bytes());
+        }
+        bytes.extend(first.to_le_bytes());
+        bytes.resize(24 + 4 * pairs as usize + 4 * (layers * experts) as usize, 0);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_learned_expert_profile_starts_from_the_user_s_and_survives_a_damaged_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shipped, theirs, keep) = (dir.path().join("shipped.bin"), dir.path().join("theirs.bin"), dir.path().join("po"));
+        profile(&shipped, 4, 8, 1);
+        profile(&theirs, 4, 8, 2);
+        let files = |learned: Option<PathBuf>| StrataModel::Files { dir: dir.path().into(), size: "IQ3_XXS".into(), learned };
+        let first = |p: &Path| std::fs::read(p).unwrap()[24];
+
+        // The user's own Strata learned one: it is where Po's begins, copied (theirs never written).
+        let file = learned_profile_in(&keep, &files(Some(theirs.clone())), Some(&shipped)).unwrap();
+        assert_eq!(file, keep.join("iq3_xxs.bin"));
+        assert_eq!(first(&file), 2);
+        // Learned since: kept as it is at the next start, whatever the seeds say.
+        profile(&file, 4, 8, 3);
+        assert_eq!(first(&learned_profile_in(&keep, &files(Some(theirs.clone())), Some(&shipped)).unwrap()), 3);
+        // Cut short while the engine wrote it: put back from the copy of the previous start.
+        std::fs::write(&file, b"STRP").unwrap();
+        assert_eq!(first(&learned_profile_in(&keep, &files(None), Some(&shipped)).unwrap()), 3);
+
+        // Another model, theirs of another shape: the shipped one.
+        profile(&theirs, 2, 8, 2);
+        let other = StrataModel::Own(crate::strata::PoLaunch { family: "qwen4".into(), size: "Compact".into(), data_dir: dir.path().into() });
+        let file = learned_profile_in(&keep, &files(Some(theirs)), None).unwrap();
+        assert_eq!(first(&file), 3, "no shipped one known: the kept one stays");
+        let file = learned_profile_in(&keep, &other, Some(&shipped)).unwrap();
+        assert_eq!(file, keep.join("qwen4-compact.bin"));
+        assert_eq!(first(&file), 1);
+        // Nothing to start from: Strata's own choice.
+        assert!(learned_profile_in(&dir.path().join("none"), &files(None), None).is_none());
+    }
 
     /// Tests that touch the engines folder each get their own, through `PO_ENGINES_DIR`: run one at a time.
     static ROOT: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -136,8 +136,12 @@ pub struct ModelProfile {
 /// The engine flags a model's kept optimization may hold (llama.cpp's, then Strata's).
 pub const TUNED_FLAGS: &[&str] = &[
     "-ngl", "--n-gpu-layers", "--gpu-layers", "--n-cpu-moe", "-ncmoe", "-ub", "--ubatch-size", "-b", "--batch-size",
-    "--split-engine", "--kv", "--drafting", "--gpu", "--mtp", "--parallel",
+    "--split-engine", "--kv", "--drafting", "--gpu", "--mtp", "--parallel", "--set",
 ];
+
+/// The engine settings an optimization of Strata may keep through `--set KEY=VALUE`: never a
+/// file it reads or writes.
+pub const TUNED_SETS: &[&str] = &["adapt-async"];
 
 /// The flags of a kept optimization that say how many layers (and experts) go on the cards: true
 /// only on the cards they were measured with.
@@ -335,8 +339,11 @@ impl ModelProfile {
                 let plain = value.split_whitespace().all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ',' | '=')));
                 // Only the flags an optimization tries: how the model is placed and computed, never
                 // where the server listens, which files it reads or writes, who may reach it.
-                let known = value.split_whitespace().filter(|w| w.starts_with('-')).all(|w| TUNED_FLAGS.contains(&w));
-                if !plain || !known || !value.trim_start().starts_with('-') {
+                let words: Vec<&str> = value.split_whitespace().collect();
+                let known = words.iter().filter(|w| w.starts_with('-')).all(|w| TUNED_FLAGS.contains(w));
+                let sets = words.windows(2).filter(|w| w[0] == "--set").all(|w| w[1].split_once('=').is_some_and(|(k, _)| TUNED_SETS.contains(&k)));
+                let set_last = words.last() == Some(&"--set");
+                if !plain || !known || !sets || set_last || !value.trim_start().starts_with('-') {
                     return false;
                 }
                 self.tuned = Some(value.to_owned());
@@ -816,10 +823,14 @@ mod tests {
         let mut p = ModelProfile::default();
         assert!(p.set("tuned", "-ngl 41 --n-cpu-moe 0 -ub 1024"));
         assert!(p.set("tuned", "--split-engine off --kv q4_0"));
+        assert!(p.set("tuned", "--split-engine off --set adapt-async=1"));
+        for bad in ["--set expert-profile=C:/x.bin", "--set", "--kv q4_0 --set port=1"] {
+            assert!(!p.set("tuned", bad), "{bad} refused");
+        }
         for bad in ["--host 0.0.0.0", "--port 9", "-m other.gguf", "--slot-save-path x", "--access lan", "--data-dir x", "-ub 512 --api-key k", "rm -rf"] {
             assert!(!p.set("tuned", bad), "{bad} refused");
         }
-        assert_eq!(p.tuned.as_deref(), Some("--split-engine off --kv q4_0"), "a refused value changes nothing");
+        assert_eq!(p.tuned.as_deref(), Some("--split-engine off --set adapt-async=1"), "a refused value changes nothing");
         assert!(p.set("tuned", "default") && p.tuned.is_none());
     }
 
