@@ -205,8 +205,8 @@ fr = "non : chaque rôle garde le modèle choisi"
 en = "off: each role keeps the model set for it"
 
 [pack.auto.now]
-fr = "{model} (auto, score {score})"
-en = "{model} (auto, scoring {score})"
+fr = "{model} (auto, score {score}), au lieu de {set}"
+en = "{model} (auto, scoring {score}), instead of {set}"
 
 [pack.auto.bad_switch]
 fr = "/pack auto <id> on|off"

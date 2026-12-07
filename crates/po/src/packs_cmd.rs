@@ -104,7 +104,7 @@ fn show(pack: &Pack, active: bool, reply: &mut Reply) {
         let set = if pack.sets(role) { model.to_owned() } else { format!("{model} {}", t!("pack.cmd.by_default")) };
         // In auto mode, the model the role would go to now, when not the one set.
         let line = match pack::auto_choice(pack, role, &book, false) {
-            (chosen, pack::AutoWhy::Better { score, .. }) => format!("{} · {set}", t!("pack.auto.now", model = chosen, score = score)),
+            (chosen, pack::AutoWhy::Better { score, .. }) => t!("pack.auto.now", model = chosen, score = score, set = set),
             _ => set,
         };
         reply.field(role.label(), line);
