@@ -908,7 +908,16 @@ impl Supervisor {
             .iter()
             .map(|(f, v)| if f == "--mmproj" { (f.clone(), v.as_ref().map(|p| self.launcher.path_for(Path::new(p)).display().to_string())) } else { (f.clone(), v.clone()) })
             .collect();
-        let args = override_args(command_args(&self.launcher.path_for(model_path), &plan, port), &overrides);
+        let mut args = override_args(command_args(&self.launcher.path_for(model_path), &plan, port), &overrides);
+        // One slot: a conversation's cache is lost to any other request, so Po saves it to disk
+        // and loads it back (`po_local::kvstore`) - which the server allows only with a folder.
+        if plan.parallel == 1 && !args.iter().any(|a| a == "--slot-save-path") {
+            let sessions = sessions_dir();
+            if std::fs::create_dir_all(&sessions).is_ok() {
+                args.push("--slot-save-path".to_owned());
+                args.push(self.launcher.path_for(&sessions).display().to_string());
+            }
+        }
 
         let mut command = self.command();
         command.args(&args).envs(options.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -1208,6 +1217,11 @@ pub fn knows_mtp(binary: &Path) -> bool {
     }
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).push((binary.to_path_buf(), known));
     known
+}
+
+/// Where a `llama-server` Po starts saves a conversation's cache for Po.
+pub fn sessions_dir() -> PathBuf {
+    crate::install::root().join(crate::install::LLAMA).join("sessions")
 }
 
 /// Builds the `llama-server` arguments. Pure function, hence testable without a binary.

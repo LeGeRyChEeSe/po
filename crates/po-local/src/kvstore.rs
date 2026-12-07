@@ -114,6 +114,11 @@ impl KvStore {
         &self.dir
     }
 
+    /// The server's root, without `/v1`.
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
     fn load(&self) -> Register {
         std::fs::read_to_string(&self.register).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }

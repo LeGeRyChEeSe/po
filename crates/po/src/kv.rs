@@ -2,20 +2,37 @@
 //! agent, and the session switch of `/resume`.
 //!
 //! Finding where the server saves its files means reading its command line, which takes about a
-//! second on Windows: it runs in the background at startup, and the first park or unpark waits
-//! for it at most a few seconds.
+//! second on Windows: it runs in the background. The server may not run yet when the session
+//! opens (Po starts the model itself, or the user does later): the search is then made again,
+//! at most every few seconds, until the server is found - before, a session opened before its
+//! server never saved its cache at all.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use po_local::kvstore::{self, KvStore};
 
-/// The parking of the session's server, once detected (`None`: the server cannot save).
-static STORE: OnceLock<Option<KvStore>> = OnceLock::new();
+/// The parking of the session's server, once found.
+static STORE: Mutex<Option<KvStore>> = Mutex::new(None);
+/// The search for it, while it is not found.
+static SEARCH: Mutex<Option<Search>> = Mutex::new(None);
 /// Session to switch to when Po restarts (`/resume`).
 static RESUME_TARGET: Mutex<Option<String>> = Mutex::new(None);
+
+/// A search made again no sooner than this after the last one that found nothing.
+const SEARCH_AGAIN: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone)]
+struct Search {
+    base: String,
+    port: u16,
+    register: PathBuf,
+    /// When the last search ended (`None`: none ended yet).
+    ended: Option<Instant>,
+    running: bool,
+}
 
 /// Po's registers of parked conversations.
 pub fn register_dir() -> Option<PathBuf> {
@@ -37,18 +54,41 @@ pub fn setup(agent: &mut po_agent::Agent, endpoint: &str, base_url: &str) {
     if !local {
         return;
     }
-    let base = base_url.to_owned();
+    *SEARCH.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(Search { base: base_url.to_owned(), port, register: registers.join(format!("register-{port}.json")), ended: None, running: false });
+    search();
+    agent.set_parking(endpoint, Arc::new(DiskParking));
+}
+
+/// Starts a search in the background, unless one runs, the parking is found, or the last one
+/// ended a moment ago.
+fn search() {
+    if STORE.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        return;
+    }
+    let search = {
+        let mut guard = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(search) = guard.as_mut() else { return };
+        if search.running || search.ended.is_some_and(|at| at.elapsed() < SEARCH_AGAIN) {
+            return;
+        }
+        search.running = true;
+        search.clone()
+    };
     std::thread::spawn(move || {
-        let store = kvstore::detect_save_dir(port).map(|dir| {
-            KvStore::new(&base, dir, registers.join(format!("register-{port}.json")))
+        let store = kvstore::detect_save_dir(search.port).map(|dir| {
+            KvStore::new(&search.base, dir, search.register.clone())
                 .with_limits(pref_number("kv_quota_gb"), pref_number("kv_max_days"))
         });
-        if let Some(store) = &store {
+        if let Some(store) = store {
             store.sweep();
+            *STORE.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
         }
-        let _ = STORE.set(store);
+        if let Some(search) = SEARCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            search.running = false;
+            search.ended = Some(Instant::now());
+        }
     });
-    agent.set_parking(endpoint, Arc::new(DiskParking));
 }
 
 /// Plugs the parking already set up into another agent (the Po Labs session).
@@ -62,35 +102,52 @@ fn port_of(base_url: &str) -> Option<u16> {
     host.rsplit(':').next()?.parse().ok()
 }
 
-/// The parking once detected, waiting for the detection a few seconds at most.
-async fn store() -> Option<&'static KvStore> {
+fn searching() -> bool {
+    SEARCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.running)
+}
+
+/// The parking, searched for again if it is not found yet, waiting for the search a few seconds
+/// at most.
+async fn store() -> Option<KvStore> {
+    search();
     for _ in 0..60 {
-        if let Some(found) = STORE.get() {
-            return found.as_ref();
+        if let Some(found) = STORE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Some(found);
+        }
+        if !searching() {
+            return None;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     None
 }
 
-/// The parking, if already known (for display).
-pub fn current() -> Option<&'static KvStore> {
-    STORE.get().and_then(Option::as_ref)
+/// The parking, if already known (for display); a search starts in the background if not.
+pub fn current() -> Option<KvStore> {
+    search();
+    STORE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 struct DiskParking;
 
+/// The parking, if its server holds one conversation at a time: one with several slots keeps
+/// each conversation's cache itself, and its slot 0 may hold another one.
+async fn single_slot_store() -> Option<KvStore> {
+    let store = store().await?;
+    (crate::chat::server_slots_at(store.root()).await == Some(1)).then_some(store)
+}
+
 #[async_trait]
 impl po_agent::Parking for DiskParking {
     async fn park(&self, key: &str) -> bool {
-        match store().await {
+        match single_slot_store().await {
             Some(store) => store.park(key).await.is_ok(),
             None => false,
         }
     }
 
     async fn unpark(&self, key: &str) -> bool {
-        match store().await {
+        match single_slot_store().await {
             Some(store) => store.unpark(key).await.is_some(),
             None => false,
         }

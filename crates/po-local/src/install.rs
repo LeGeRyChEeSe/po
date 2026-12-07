@@ -641,6 +641,8 @@ pub const PO_STRATA_PORT: u16 = 18090;
 /// `extra`: Strata's own flags an optimization kept (`--split-engine off --kv q4_0`); they replace
 /// Po's defaults of the same name.
 pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: u16, extra: &[String]) -> Result<String, String> {
+    // Never a reason not to start: without it, a conversation is only read again in full.
+    let _ = enable_strata_sessions(&engine_dir(STRATA).join("install"), &strata_sessions_dir());
     let context = format!("{context_k}k");
     let port = port.to_string();
     let (path, size, family, data) = match model {
@@ -675,6 +677,43 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
     args.extend(extra.iter().map(String::as_str));
     args.extend(["--access", "local", "--port", &port, "--no-tui", "--yes"]);
     run_strata(program, &args)
+}
+
+/// Where the Strata Po installed saves a conversation's cache for Po (`POST /slots/0?action=save`).
+pub fn strata_sessions_dir() -> PathBuf {
+    strata_data_dir().join("sessions")
+}
+
+/// Turns Strata's session files on for each model the Strata Po installed runs: its installed
+/// run configs (`strata-<model>.json`, which every start derives its own from) get
+/// `slot_save_path` when they have none. Strata has no launch option for it and leaves it off:
+/// Po could not save a conversation's cache, and a long one was read again in full after every
+/// load of the model (tens of seconds at 100k tokens instead of under a second, 2026-12-07).
+/// Done before each start: an update of Strata writes its configs again. A path set by hand is
+/// kept. Returns how many configs were changed.
+pub fn enable_strata_sessions(install: &Path, sessions: &Path) -> Result<usize, String> {
+    std::fs::create_dir_all(sessions).map_err(|e| e.to_string())?;
+    let mut changed = 0;
+    for entry in std::fs::read_dir(install).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with("strata-") && name.ends_with(".json")) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(mut config) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { continue };
+        let Some(object) = config.as_object_mut() else { continue };
+        if object.get("slot_save_path").and_then(|v| v.as_str()).is_some_and(|v| !v.trim().is_empty()) {
+            continue;
+        }
+        object.insert("slot_save_path".into(), serde_json::Value::String(sessions.display().to_string()));
+        let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+        // Written aside then swapped in: a start reading it never sees half a file.
+        let fresh = path.with_extension("json.po-new");
+        std::fs::write(&fresh, text).map_err(|e| e.to_string())?;
+        std::fs::rename(&fresh, &path).map_err(|e| e.to_string())?;
+        changed += 1;
+    }
+    Ok(changed)
 }
 
 /// The user's model folder seen from Po's Strata data (`<po data>/models/<tag>`): a junction on
@@ -1091,6 +1130,28 @@ mod tests {
         assert_eq!(backend_for(None, false), "cpu");
         assert_eq!(asset_names("b12774", "cuda-13.5"), vec!["llama-b12774-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip"]);
         assert_eq!(asset_names("b12774", "vulkan"), vec!["llama-b12774-bin-win-vulkan-x64.zip"]);
+    }
+
+    #[test]
+    fn the_strata_po_installed_saves_its_sessions_in_po_s_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("install");
+        std::fs::create_dir_all(&install).unwrap();
+        let sessions = dir.path().join("data").join("sessions");
+        std::fs::write(install.join("strata-iq3_xxs.json"), r#"{"port": 8080, "args": ["--kv", "int8"], "slot_save_path": null}"#).unwrap();
+        std::fs::write(install.join("strata-own.json"), r#"{"port": 8080, "slot_save_path": "D:/mine"}"#).unwrap();
+        std::fs::write(install.join("strata-broken.json"), "{ not json").unwrap();
+        std::fs::write(install.join("other.json"), r#"{"port": 1}"#).unwrap();
+        assert_eq!(enable_strata_sessions(&install, &sessions).unwrap(), 1);
+        assert!(sessions.is_dir(), "the folder exists before the server checks it");
+        let read = |name: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(install.join(name)).unwrap()).unwrap();
+        let config = read("strata-iq3_xxs.json");
+        assert_eq!(config["slot_save_path"].as_str().unwrap(), sessions.display().to_string());
+        assert_eq!(config["args"][1], "int8", "the rest kept");
+        assert_eq!(read("strata-own.json")["slot_save_path"], "D:/mine", "a path set by hand is kept");
+        assert_eq!(std::fs::read_to_string(install.join("strata-broken.json")).unwrap(), "{ not json", "never rewritten");
+        assert!(read("other.json").get("slot_save_path").is_none(), "only Strata's run configs");
+        assert_eq!(enable_strata_sessions(&install, &sessions).unwrap(), 0, "once is enough");
     }
 
     #[test]
