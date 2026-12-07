@@ -1015,4 +1015,6 @@
     <string name="pk_role_summarize">Résumés</string>
     <string name="pk_role_other">Autre</string>
     <string name="pk_section">Packs de modèles</string>
+    <string name="question_preview">Aperçu</string>
+    <string name="question_preview_hide">Masquer l\'aperçu</string>
 </resources>

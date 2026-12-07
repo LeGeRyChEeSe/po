@@ -2698,7 +2698,11 @@ impl Agent {
         };
         match applied {
             Ok(files) => {
-                sink(AgentEvent::Notice(po_i18n::t!("replay.kept", model = run.name, files = files.len())));
+                sink(AgentEvent::Notice(if files.is_empty() {
+                    po_i18n::t!("replay.kept_same", model = run.name)
+                } else {
+                    po_i18n::t!("replay.kept", model = run.name, files = files.len())
+                }));
                 let mut result = run.result;
                 result.outcome.tool_use_id = call_id.clone();
                 result.outcome.content = format!(

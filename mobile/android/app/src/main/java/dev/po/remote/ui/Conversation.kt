@@ -575,13 +575,28 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     var free by remember(state.question?.id) { mutableStateOf("") }
     state.question?.takeIf { it.id !in state.setAside }?.let { question ->
         ModalBottomSheet(onDismissRequest = { state.setAside += question.id }) {
-            Column(Modifier.padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(20.dp).navigationBarsPadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(question.question, style = MaterialTheme.typography.titleMedium)
+                // One option looked at closer at a time: its preview under it (results to compare).
+                var looked by remember(question.id) { mutableStateOf(-1) }
                 question.options.forEachIndexed { i, option ->
                     Card(Modifier.fillMaxWidth().clip(CardShape).clickable { state.send(InputRec.Answer(question.id, i.toUInt(), null)) }, shape = CardShape) {
                         Column(Modifier.padding(12.dp)) {
                             Text(option.label, fontWeight = FontWeight.SemiBold)
                             if (option.description.isNotBlank()) Text(option.description, style = MaterialTheme.typography.bodySmall)
+                            option.preview?.takeIf { it.isNotBlank() }?.let { preview ->
+                                TextButton(onClick = { looked = if (looked == i) -1 else i }, contentPadding = PaddingValues(0.dp)) {
+                                    Text(stringResource(if (looked == i) R.string.question_preview_hide else R.string.question_preview))
+                                }
+                                if (looked == i) {
+                                    Text(
+                                        preview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

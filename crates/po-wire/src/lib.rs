@@ -169,6 +169,9 @@ pub struct QuestionOption {
     pub label: String,
     #[serde(default)]
     pub description: String,
+    /// What the option shows when looked at closer (a result to compare, a code excerpt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 /// A row of a command's report, with its shape.

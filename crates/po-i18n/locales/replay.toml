@@ -100,6 +100,10 @@ en = "What it did:"
 fr = "↻ résultat retenu : {model} · {files} fichier(s) mis dans le projet"
 en = "↻ result kept: {model} · {files} file(s) put in the project"
 
+[replay.kept_same]
+fr = "↻ résultat retenu : {model} · le projet avait déjà les mêmes fichiers"
+en = "↻ result kept: {model} · the project already had the same files"
+
 [replay.kept_first]
 fr = "↻ résultat retenu : {model} (le premier)"
 en = "↻ result kept: {model} (the first)"

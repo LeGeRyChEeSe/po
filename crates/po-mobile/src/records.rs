@@ -587,7 +587,7 @@ impl From<po_wire::SessionInfo> for SessionRec {
             question: s.question.map(|q| QuestionRec {
                 id: q.id,
                 question: q.question,
-                options: q.options.into_iter().map(|o| OptionRec { label: o.label, description: o.description }).collect(),
+                options: q.options.into_iter().map(|o| OptionRec { label: o.label, description: o.description, preview: o.preview }).collect(),
             }),
         }
     }
@@ -1416,6 +1416,8 @@ pub struct ApprovalRec {
 pub struct OptionRec {
     pub label: String,
     pub description: String,
+    /// What it shows when looked at closer: the results a replay compares, a code excerpt.
+    pub preview: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1528,7 +1530,7 @@ impl SessionUpdate {
             question: c.question.as_ref().map(|q| QuestionRec {
                 id: q.id,
                 question: q.question.clone(),
-                options: q.options.iter().map(|o| OptionRec { label: o.label.clone(), description: o.description.clone() }).collect(),
+                options: q.options.iter().map(|o| OptionRec { label: o.label.clone(), description: o.description.clone(), preview: o.preview.clone() }).collect(),
             }),
             closed: c.closed,
             subagents: subagents.then(|| c.subagents.iter().map(SubagentRec::from).collect()),

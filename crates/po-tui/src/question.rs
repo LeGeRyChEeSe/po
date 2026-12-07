@@ -48,7 +48,7 @@ impl Asker for ChannelAsker {
         let (responder, receiver) = oneshot::channel();
         let mirror = crate::control::mirror();
         let id = mirror.next_id();
-        let options = question.options.iter().map(|o| po_wire::QuestionOption { label: o.label.clone(), description: o.description.clone() }).collect();
+        let options = question.options.iter().map(|o| po_wire::QuestionOption { label: o.label.clone(), description: o.description.clone(), preview: o.preview.clone() }).collect();
         mirror.push(po_wire::Event::Question { id, question: question.question.clone(), options });
         if self.sender.send(QuestionRequest { id, question: question.clone(), responder: Some(responder) }).is_err() {
             // The interface has closed: nobody to answer.
