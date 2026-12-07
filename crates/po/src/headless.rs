@@ -78,6 +78,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         model: model_name,
         model_label: String::new(),
         pinned: agent.router().pinned().map(str::to_owned),
+        pack: agent.pack().map(|p| p.id.clone()),
         models: agent.router().models().iter().map(|m| m.id.clone()).collect(),
         model_labels: Vec::new(),
         model_engines: po_tui::model_engines(agent),

@@ -247,6 +247,27 @@ class AppState(private val app: PoApp) : Listener {
         work(null, { app.core.modelSettingSet(pc, id, "favorite", if (on) "1" else "") }, failed = { toast = it.message; loadModelChoices(pc) })
     }
 
+    /** The PC's model packs, and the roles a pack's model can take; null while asked. */
+    var packs by mutableStateOf<uniffi.po_mobile.PacksRec?>(null)
+        private set
+
+    fun loadPacks(pc: String) {
+        work(null, { app.core.packs(pc) }, failed = { if (packs == null) packs = uniffi.po_mobile.PacksRec(emptyList(), emptyList()) }) { packs = it }
+    }
+
+    /** Creates or changes a pack: its Hugging Face models download on the PC after. */
+    fun savePack(pc: String, pack: uniffi.po_mobile.PackRec, saved: () -> Unit) {
+        work(null, { app.core.packSave(pc, pack) }) {
+            saved()
+            loadPacks(pc)
+            loadModelChoices(pc)
+        }
+    }
+
+    fun removePack(pc: String, id: String) {
+        work(null, { app.core.packRemove(pc, id) }) { toast = it; loadPacks(pc) }
+    }
+
     /** How the models page sorts its models (one of [ModelSort]), and in which direction. */
     var modelSort by mutableStateOf("name")
     var modelSortDesc by mutableStateOf(false)

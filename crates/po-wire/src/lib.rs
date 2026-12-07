@@ -216,6 +216,8 @@ pub struct Status {
     pub model_label: String,
     /// The model pinned with `/model`, if any.
     pub pinned: Option<String>,
+    /// The model pack the session uses (`/model pack:<id>`), if any: its identifier.
+    pub pack: Option<String>,
     /// Models the session can use, for the phone's picker.
     pub models: Vec<String>,
     /// Their names as people read them, in the same order.

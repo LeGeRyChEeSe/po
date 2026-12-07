@@ -751,6 +751,13 @@ pub enum Request {
     Engines,
     /// The models the PC can start, described in full.
     Models,
+    /// The model packs of the PC ([`Reply::Packs`]).
+    Packs,
+    /// Creates a pack (`id` empty) or changes one; its models not on the PC (chosen on Hugging
+    /// Face) are downloaded once it is saved. Answered with its identifier.
+    PackSave { pack: PackInfo },
+    /// Removes a pack; its models stay on the PC.
+    PackRemove { id: String },
     /// Po installs an engine itself (`llama.cpp`): the version it checked, or the latest stable
     /// one (`latest`). Followed with [`Request::EngineTask`].
     EngineInstall {
@@ -1093,6 +1100,40 @@ pub struct LoadedModel {
     pub busy: bool,
 }
 
+/// A model pack: several models chosen together, a default one and a model per role.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackInfo {
+    pub id: String,
+    pub name: String,
+    pub models: Vec<PackModelInfo>,
+    /// The model for anything no role names, started first.
+    pub default: String,
+    /// The roles given a model of their own (the others take the default).
+    pub roles: Vec<PackRoleInfo>,
+}
+
+/// A model of a pack.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackModelInfo {
+    /// Its name on the PC (what `/model` and `po load` take).
+    pub id: String,
+    /// The Hugging Face repository and file it comes from, when chosen there.
+    pub repo: Option<String>,
+    pub file: Option<String>,
+    /// It is on the PC (downloaded already, or never needed to be).
+    pub on_pc: bool,
+}
+
+/// A role and the model that takes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackRoleInfo {
+    pub role: String,
+    pub model: String,
+}
+
 /// A model this PC can start, described in full for the choice: nothing about it is cut.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1191,6 +1232,8 @@ pub enum Reply {
     Projects { projects: Vec<ProjectInfo> },
     /// The models the PC can start ([`Request::Models`]).
     Models { models: Vec<ModelChoice> },
+    /// The packs, and the roles a pack's model can take (their keys, in order).
+    Packs { packs: Vec<PackInfo>, roles: Vec<String> },
     /// The PC's engines ([`Request::Engines`]), found in `millis` milliseconds.
     Engines { engines: Vec<EngineInfo>, millis: u64 },
     /// Folders of the PC ([`Request::Browse`]), or of a remote machine ([`Request::RemoteBrowse`]).

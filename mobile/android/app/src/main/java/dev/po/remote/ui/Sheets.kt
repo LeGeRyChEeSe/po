@@ -555,7 +555,7 @@ fun PcPage(state: AppState) {
     Ground { Box(Modifier.fillMaxSize()) { DotSky()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         PageTop(stringResource(R.string.hardware_title), onBack = { state.back() }) {
-            androidx.compose.material3.IconButton(onClick = { state.refreshUsage(pcId); pc?.let { state.loadModelChoices(it) } }) {
+            androidx.compose.material3.IconButton(onClick = { state.refreshUsage(pcId); pc?.let { state.loadModelChoices(it); state.loadPacks(it) } }) {
                 Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
             }
         }
@@ -572,7 +572,8 @@ fun PcPage(state: AppState) {
             ) {
                 when (tab) {
                     0 -> PcModelsTab(state, pc, pcId, usage?.models.orEmpty())
-                    1 -> EngineSummaries(state, pc)
+                    1 -> if (pc != null) PacksTab(state, pc)
+                    2 -> EngineSummaries(state, pc)
                     else -> PcHardwareTab(usage)
                 }
             }
@@ -580,6 +581,7 @@ fun PcPage(state: AppState) {
         BottomTabs(
             listOf(
                 stringResource(R.string.pc_tab_models) to PoIcons.Brain,
+                stringResource(R.string.pc_tab_packs) to PoIcons.Agents,
                 stringResource(R.string.pc_tab_engines) to PoIcons.Tune,
                 stringResource(R.string.pc_tab_hardware) to PoIcons.Hardware,
             ),
@@ -1149,13 +1151,28 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                 modifier = Modifier.padding(top = 4.dp)
             )
 
-            ModelCard(stringResource(R.string.model_auto), stringResource(R.string.model_auto_hint), pinned == null) {
+            val inPack = state.status?.pack
+            ModelCard(stringResource(R.string.model_auto), stringResource(R.string.model_auto_hint), pinned == null && inPack == null) {
                 onClose()
                 state.send(InputRec.Command("/model auto"))
             }
 
+            // The PC's packs, chosen like a model: each role's model does its part.
+            val pcOfSession = state.open?.first
+            LaunchedEffect(pcOfSession) { pcOfSession?.let { state.loadPacks(it) } }
+            state.packs?.packs?.takeIf { it.isNotEmpty() }?.let { packs ->
+                Text(stringResource(R.string.pk_section), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+                packs.forEach { p ->
+                    val hint = (listOf(stringResource(R.string.pk_default) + " " + p.default) + p.roles.map { r -> roleLabel(r.role) + " " + r.model }).joinToString(" · ")
+                    ModelCard(p.name, hint, inPack == p.id) {
+                        onClose()
+                        state.send(InputRec.Command("/model ${packPick(p.id)}"))
+                    }
+                }
+            }
+
             models.forEach { m ->
-                ModelCard(m, "", m == pinned) {
+                ModelCard(m, "", m == pinned && inPack == null) {
                     onClose()
                     state.send(InputRec.Command("/model $m"))
                 }

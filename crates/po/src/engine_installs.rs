@@ -540,6 +540,8 @@ pub fn start_files_download(files: Vec<(String, String)>) -> Result<(), String> 
                 if prefs.add_models_dir(&into.display().to_string()) {
                     let _ = prefs.save();
                 }
+                // Listed at once, not after the catalog's minute of cache.
+                crate::model_catalog::forget();
             }
             let failed = outcome.is_err();
             if let Some(t) = MODEL_TASK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {

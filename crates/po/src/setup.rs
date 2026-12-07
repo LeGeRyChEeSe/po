@@ -275,6 +275,10 @@ pub fn menu(cmd: &str, words: &[&str], local: &mut LocalManager) -> Option<Menu>
     let cards_word = "cards";
     let hardware = report.hardware.clone();
     let mut items = Vec::new();
+    // The packs first: picked like a model, each role's model started when its work comes.
+    for pack in &po_agent::pack::Packs::load().packs {
+        items.push(Item::run(format!("◆ {} ({})", pack.name, pack.pick_id()), format!("/model {}", pack.pick_id())).detail(t!("pack.menu.detail", summary = pack.summary())));
+    }
     let default_name = prefs.default_model.as_deref();
     // The default model first at the very top, then recommended, then the others as found.
     let mut ordered: Vec<&Model> = Vec::new();

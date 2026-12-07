@@ -1279,6 +1279,18 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             Request::Models => Reply::Models { models: crate::model_catalog::choices().await },
+            Request::Packs => {
+                let (packs, roles) = crate::packs_cmd::infos().await;
+                Reply::Packs { packs, roles }
+            }
+            Request::PackSave { pack } => match crate::packs_cmd::save(pack).await {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
+            Request::PackRemove { id } => match crate::packs_cmd::remove(&id) {
+                Ok(text) => Reply::Done { text },
+                Err(message) => Reply::Error { message },
+            },
             Request::LoadModel { id, mode } => {
                 let binary = crate::labs::installed_binary();
                 match crate::model_catalog::start(id.as_deref(), mode.as_deref(), |args| spawn_program(&binary, args, None, "po-load.log")) {

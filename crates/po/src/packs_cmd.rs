@@ -261,9 +261,107 @@ fn edit(agent: &mut Agent, packs: &mut Packs, id: &str, reply: &mut Reply, chang
     }
 }
 
+// ---- The phone (service) ----
+
+/// The names of the models the PC can start, from the catalog the phone reads.
+async fn catalog_names() -> Vec<String> {
+    crate::model_catalog::choices().await.into_iter().map(|c| c.id).collect()
+}
+
+pub(crate) fn to_info(pack: &Pack, on_pc: &[String]) -> po_wire::PackInfo {
+    let key = crate::pack_switch::key;
+    po_wire::PackInfo {
+        id: pack.id.clone(),
+        name: pack.name.clone(),
+        models: pack
+            .models
+            .iter()
+            .map(|m| po_wire::PackModelInfo {
+                id: m.id.clone(),
+                repo: m.repo.clone(),
+                file: m.file.clone(),
+                on_pc: on_pc.iter().any(|p| key(p) == key(&m.id)),
+            })
+            .collect(),
+        default: pack.default.clone(),
+        roles: Role::ALL
+            .into_iter()
+            .filter(|r| pack.sets(*r))
+            .map(|r| po_wire::PackRoleInfo { role: r.key().to_owned(), model: pack.model_for(r).to_owned() })
+            .collect(),
+    }
+}
+
+pub(crate) fn from_info(info: po_wire::PackInfo) -> Result<Pack, String> {
+    let mut roles = std::collections::BTreeMap::new();
+    for given in info.roles {
+        let role = Role::parse(&given.role).ok_or_else(|| t!("pack.cmd.unknown_role", role = given.role.clone(), roles = Role::ALL.map(|r| r.key()).join(", ")))?;
+        roles.insert(role, given.model);
+    }
+    let models = info
+        .models
+        .into_iter()
+        .map(|m| match (m.repo, m.file) {
+            (Some(repo), Some(file)) if !repo.is_empty() && !file.is_empty() => PackModel { id: m.id, repo: Some(repo), file: Some(file) },
+            _ => PackModel::local(m.id),
+        })
+        .collect();
+    Ok(Pack { id: info.id, name: info.name, models, default: info.default, roles })
+}
+
+/// Every pack, as the phone shows them.
+pub async fn infos() -> (Vec<po_wire::PackInfo>, Vec<String>) {
+    let on_pc = catalog_names().await;
+    let packs = Packs::load();
+    // A model a pack still lacks is downloaded once the one downloading before is done: a pack
+    // saved during another download is not left waiting for ever.
+    let missing: Vec<(String, String)> = packs.packs.iter().flat_map(|p| to_download(p, &on_pc)).collect();
+    if !missing.is_empty() {
+        let _ = crate::engine_installs::start_files_download(missing);
+    }
+    (packs.packs.iter().map(|p| to_info(p, &on_pc)).collect(), Role::ALL.iter().map(|r| r.key().to_owned()).collect())
+}
+
+/// Saves a pack from the phone; what it lacks is downloaded. Its identifier.
+pub async fn save(info: po_wire::PackInfo) -> Result<String, String> {
+    let pack = from_info(info)?;
+    let mut packs = Packs::load();
+    let id = packs.upsert(pack).map_err(|e| e.to_string())?;
+    packs.save()?;
+    if let Some(saved) = packs.get(&id) {
+        let files = to_download(saved, &catalog_names().await);
+        // Busy with another download: the pack is saved all the same, and what it lacks is
+        // downloaded at a later listing (see `infos`).
+        if !files.is_empty() {
+            let _ = crate::engine_installs::start_files_download(files);
+        }
+    }
+    Ok(id)
+}
+
+pub fn remove(id: &str) -> Result<String, String> {
+    let mut packs = Packs::load();
+    let gone = packs.remove(id).ok_or_else(|| t!("pack.cmd.unknown", id = id).to_owned())?;
+    packs.save()?;
+    Ok(t!("pack.cmd.removed", name = gone.name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_goes_to_the_phone_and_back_unchanged() {
+        let mut pack = Pack::new("p", vec![PackModel::local("a"), PackModel::from_hub("o/r", "b.gguf")]);
+        pack.id = "p".into();
+        pack.roles.insert(Role::Review, "b".into());
+        let info = to_info(&pack, &["A".to_owned()]);
+        assert!(info.models[0].on_pc && !info.models[1].on_pc);
+        assert_eq!(info.roles, vec![po_wire::PackRoleInfo { role: "review".into(), model: "b".into() }]);
+        assert_eq!(from_info(info).unwrap(), pack);
+        let bad = po_wire::PackInfo { roles: vec![po_wire::PackRoleInfo { role: "dance".into(), model: "a".into() }], ..Default::default() };
+        assert!(from_info(bad).is_err());
+    }
 
     #[test]
     fn a_model_is_named_by_its_name_by_words_of_it_or_on_the_hub() {

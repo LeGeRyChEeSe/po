@@ -364,6 +364,8 @@ pub struct App {
     /// What serves each of them, in the same order.
     pub remote_engines: Vec<String>,
     pub remote_pinned: Option<String>,
+    /// The session's model pack, for the phone.
+    pub remote_pack: Option<String>,
     pub remote_effort: Option<String>,
     /// What serves the session's model, for the phone.
     pub remote_engine: String,
@@ -699,6 +701,7 @@ impl App {
             remote_models: Vec::new(),
             remote_engines: Vec::new(),
             remote_pinned: None,
+            remote_pack: None,
             remote_effort: None,
             remote_engine: String::new(),
             model_engines: std::collections::HashMap::new(),
@@ -4151,6 +4154,7 @@ fn refresh_context(app: &mut App, agent: &Agent) {
     app.remote_models = agent.router().models().iter().map(|m| m.id.clone()).collect();
     app.remote_engines = model_engines(agent);
     app.remote_pinned = agent.router().pinned().map(str::to_owned);
+    app.remote_pack = agent.pack().map(|p| p.id.clone());
     app.remote_effort = agent.settings.reasoning_effort.clone();
     app.remote_engine = engine_of(agent);
     app.model_engines = agent
@@ -4199,6 +4203,7 @@ pub fn publish_status(app: &App) {
         // Set by the mirror, in one place for every status.
         model_label: String::new(),
         pinned: app.remote_pinned.clone(),
+        pack: app.remote_pack.clone(),
         models: app.remote_models.clone(),
         model_labels: Vec::new(),
         model_engines: app.remote_engines.clone(),

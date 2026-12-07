@@ -17,6 +17,11 @@ use crate::engines_ui::Engines;
 static FOUND: Mutex<Option<(Instant, Vec<ModelChoice>)>> = Mutex::new(None);
 
 /// Every model Po can start, from both its engines, the loaded ones and the user's default first.
+/// The models on disk are looked for again at the next listing: one was just downloaded.
+pub fn forget() {
+    *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 pub async fn choices() -> Vec<ModelChoice> {
     let cached = FOUND.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(at, _)| at.elapsed().as_secs() < 60).map(|(_, list)| list.clone());
     let found = match cached {

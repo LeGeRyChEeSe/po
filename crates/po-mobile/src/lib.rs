@@ -527,6 +527,26 @@ impl PoCore {
         }
     }
 
+    /// The model packs of the PC.
+    pub fn packs(&self, pc: String) -> Result<PacksRec, CoreError> {
+        match self.call(&pc, Request::Packs, 20)? {
+            Reply::Packs { packs, roles } => Ok(PacksRec { packs: packs.into_iter().map(PackRec::from).collect(), roles }),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
+    /// Creates (`id` empty) or changes a pack; its Hugging Face models are downloaded after.
+    /// Answers its identifier.
+    pub fn pack_save(&self, pc: String, pack: PackRec) -> Result<String, CoreError> {
+        self.done(&pc, Request::PackSave { pack: pack.into() }, 30)
+    }
+
+    /// Removes a pack; its models stay on the PC.
+    pub fn pack_remove(&self, pc: String, id: String) -> Result<String, CoreError> {
+        self.done(&pc, Request::PackRemove { id }, 20)
+    }
+
     /// Loads a model on the PC from the cockpit (the default one without `id`); its progress comes
     /// with [`Self::usage`].
     pub fn load_model(&self, pc: String, id: Option<String>) -> Result<String, CoreError> {

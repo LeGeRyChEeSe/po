@@ -732,6 +732,8 @@ pub struct StatusRec {
     /// The model as people read it.
     pub model_label: String,
     pub pinned: Option<String>,
+    /// The model pack the session uses, if any.
+    pub pack: Option<String>,
     pub models: Vec<String>,
     pub work_mode: String,
     pub effort: Option<String>,
@@ -1196,6 +1198,65 @@ pub struct LoadProgressRec {
     pub error: Option<String>,
 }
 
+/// A model pack of the PC: several models chosen together, a default one and a model per role.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PackRec {
+    /// Empty for a pack to create.
+    pub id: String,
+    pub name: String,
+    pub models: Vec<PackModelRec>,
+    pub default: String,
+    /// The roles given a model of their own; the others take the default.
+    pub roles: Vec<PackRoleRec>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PackModelRec {
+    pub id: String,
+    /// The Hugging Face repository and file, for a model to download.
+    pub repo: Option<String>,
+    pub file: Option<String>,
+    pub on_pc: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PackRoleRec {
+    /// "plan", "build", "review", "explore", "test", "summarize".
+    pub role: String,
+    pub model: String,
+}
+
+/// The packs, and the roles a model can take (their keys, in order).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PacksRec {
+    pub packs: Vec<PackRec>,
+    pub roles: Vec<String>,
+}
+
+impl From<po_wire::PackInfo> for PackRec {
+    fn from(p: po_wire::PackInfo) -> Self {
+        Self {
+            id: p.id,
+            name: p.name,
+            models: p.models.into_iter().map(|m| PackModelRec { id: m.id, repo: m.repo, file: m.file, on_pc: m.on_pc }).collect(),
+            default: p.default,
+            roles: p.roles.into_iter().map(|r| PackRoleRec { role: r.role, model: r.model }).collect(),
+        }
+    }
+}
+
+impl From<PackRec> for po_wire::PackInfo {
+    fn from(p: PackRec) -> Self {
+        Self {
+            id: p.id,
+            name: p.name,
+            models: p.models.into_iter().map(|m| po_wire::PackModelInfo { id: m.id, repo: m.repo, file: m.file, on_pc: m.on_pc }).collect(),
+            default: p.default,
+            roles: p.roles.into_iter().map(|r| po_wire::PackRoleInfo { role: r.role, model: r.model }).collect(),
+        }
+    }
+}
+
 /// A model the PC can start, described in full.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ModelChoiceRec {
@@ -1379,6 +1440,7 @@ impl SessionUpdate {
                 model: s.model.clone(),
                 model_label: s.model_label.clone(),
                 pinned: s.pinned.clone(),
+                pack: s.pack.clone(),
                 models: s.models.clone(),
                 work_mode: s.work_mode.clone(),
                 effort: s.effort.clone(),
