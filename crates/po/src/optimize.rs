@@ -225,9 +225,15 @@ async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &p
 fn pick_by_quality(ranked: &[String], qualities: &[(String, QualityScore)], baseline: Option<&QualityScore>) -> Option<String> {
     let quality = |label: &str| qualities.iter().rev().find(|(l, _)| l == label).map(|(_, q)| q);
     let Some(baseline) = baseline else { return ranked.first().cloned() };
+    // One question missed may be chance; the same one missed at every check of a setting (two at
+    // least) that the plain setting answered is not: ROUTE_PRIOR missed "rust" at each of its four.
+    let missed_each_time = |label: &str| {
+        let checks: Vec<&QualityScore> = qualities.iter().filter(|(l, _)| l == label).map(|(_, q)| q).collect();
+        checks.len() >= 2 && checks[0].missed.iter().any(|m| !baseline.missed.contains(m) && checks.iter().all(|q| q.missed.contains(m)))
+    };
     ranked
         .iter()
-        .find(|l| quality(l).is_some_and(|q| !crate::quality::worse(q, baseline)))
+        .find(|l| quality(l).is_some_and(|q| !crate::quality::worse(q, baseline)) && !missed_each_time(l))
         .or_else(|| ranked.iter().find(|l| quality(l).is_none()))
         .or(ranked.first())
         .cloned()
@@ -1575,6 +1581,13 @@ mod tests {
         assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base)).as_deref(), Some("cache q4_0"));
         // No baseline (it failed): the fastest.
         assert_eq!(pick_by_quality(&ranked, &[], None).as_deref(), Some("cache q4_0"));
+        // One question missed once is chance; the same one at both checks, answered by the plain
+        // setting, is a loss (ROUTE_PRIOR and "rust", 2026-12-08).
+        let base = q(12, &[]);
+        let once = vec![("cache q4_0".to_owned(), q(11, &["rust"])), ("cache q4_0".to_owned(), q(12, &[]))];
+        assert_eq!(pick_by_quality(&ranked, &once, Some(&base)).as_deref(), Some("cache q4_0"));
+        let twice = vec![("cache q4_0".to_owned(), q(11, &["rust"])), ("cache q4_0".to_owned(), q(11, &["rust"])), ("experts 1".to_owned(), q(12, &[]))];
+        assert_eq!(pick_by_quality(&ranked, &twice, Some(&base)).as_deref(), Some("experts 1"));
     }
 
     #[test]

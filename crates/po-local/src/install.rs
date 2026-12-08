@@ -604,7 +604,12 @@ pub fn user_picture_reader(model: &StrataModel) -> Option<PathBuf> {
 /// start but carries over the keys it does not write and a picture file of the user's own
 /// (`carry_over`): what is written here stays. `card` None: the reader where Strata puts it (an
 /// earlier card taken out). Returns whether the file changed.
-pub fn place_picture_reader(config: &Path, reader: Option<&Path>, card: Option<u32>) -> Result<bool, String> {
+///
+/// The launcher skips Strata's setup when the section already says the picture place asked for
+/// (no `"gpu": true` reads as the processor): a section without its reader (`exe`) then started
+/// the server on half a section (`KeyError: 'exe'`, 2026-12-08). Such a section is marked with the
+/// other place, so the setup runs and writes it whole, keeping what Po put there.
+pub fn place_picture_reader(config: &Path, reader: Option<&Path>, card: Option<u32>, mode: &str) -> Result<bool, String> {
     let text = std::fs::read_to_string(config).map_err(|e| e.to_string())?;
     let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let object = value.as_object_mut().ok_or("not a JSON object")?;
@@ -620,6 +625,15 @@ pub fn place_picture_reader(config: &Path, reader: Option<&Path>, card: Option<u
     }
     if let Some(reader) = reader {
         vision.insert("mmproj".into(), serde_json::Value::String(reader.display().to_string()));
+    }
+    if !vision.is_empty() && !vision.contains_key("exe") {
+        match mode {
+            "gpu" | "cpu" => {
+                vision.insert("gpu".into(), serde_json::Value::Bool(mode == "cpu"));
+            }
+            // "on": Strata's choice, never compared with the section: without one, its setup runs.
+            _ => vision.clear(),
+        }
     }
     if vision == before {
         return Ok(false);
@@ -641,7 +655,7 @@ pub fn clear_picture_reader(config: &Path) -> Result<bool, String> {
     let text = std::fs::read_to_string(config).map_err(|e| e.to_string())?;
     let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let object = value.as_object_mut().ok_or("not a JSON object")?;
-    let only_po = object.get("vision").and_then(|v| v.as_object()).is_some_and(|v| v.keys().all(|k| k == "mmproj" || k == "cuda_device"));
+    let only_po = object.get("vision").and_then(|v| v.as_object()).is_some_and(|v| !v.contains_key("exe"));
     if !only_po {
         return Ok(false);
     }
@@ -688,6 +702,31 @@ fn take_vision_card(extra: &[String]) -> (Option<u32>, Vec<String>) {
         }
     }
     (card, out)
+}
+
+/// Strata's own picture reader (one it downloaded: its finish mark `.done` beside it, so under the
+/// name Strata pins) put where the Strata Po installed looks for it (`<data>/models/`): copied once,
+/// with its mark (links to a file need the administrator here). Strata looks for it only there and
+/// beside the folder it is given, Po's link to the model, not the user's folder: it downloaded its
+/// own (907 MB, 2026-12-08) while the user's was there, and a path in its config is kept only for a
+/// file named otherwise. Returns whether it is there.
+fn share_picture_reader(reader: &Path, models: &Path) -> Result<bool, String> {
+    let (Some(name), mark) = (reader.file_name(), PathBuf::from(format!("{}.done", reader.display()))) else { return Ok(false) };
+    if !mark.is_file() {
+        return Ok(false);
+    }
+    let target = models.join(name);
+    if !target.is_file() {
+        std::fs::create_dir_all(models).map_err(|e| e.to_string())?;
+        let part = target.with_extension("gguf.po-part");
+        std::fs::copy(reader, &part).map_err(|e| e.to_string())?;
+        std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
+    }
+    let mark_target = PathBuf::from(format!("{}.done", target.display()));
+    if !mark_target.is_file() {
+        std::fs::copy(&mark, &mark_target).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
 }
 
 /// The context a model starts with when its settings name none, in thousands of tokens: the one its
@@ -868,7 +907,10 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
     let pictures = extra.iter().position(|e| e == "--vision").and_then(|i| extra.get(i + 1)).is_some_and(|v| v != "off");
     if let Some(config) = installed_config(model) {
         if pictures {
-            place_picture_reader(&config, user_picture_reader(model).as_deref(), card)?;
+            let mode = extra.iter().position(|e| e == "--vision").and_then(|i| extra.get(i + 1)).map_or("on", String::as_str);
+            // Strata's own file, where Strata looks for it: no download. Another, named in its config.
+            let reader = user_picture_reader(model).filter(|r| !share_picture_reader(r, &data.join("models")).unwrap_or(false));
+            place_picture_reader(&config, reader.as_deref(), card, mode)?;
         } else {
             clear_picture_reader(&config)?;
         }
@@ -1345,7 +1387,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pictures_go_on_the_card_asked_for_their_file_read_where_it_is() {
+    fn the_pictures_go_on_the_card_asked_for_and_strata_s_own_file_is_never_downloaded_again() {
         let dir = tempfile::tempdir().unwrap();
         let theirs = dir.path().join("theirs").join("models");
         std::fs::create_dir_all(theirs.join("IQ3_XXS")).unwrap();
@@ -1358,19 +1400,37 @@ mod tests {
 
         let config = dir.path().join("strata-iq3_xxs.json");
         std::fs::write(&config, r#"{"args": ["--kv", "int8"], "gpu": 1, "vision": {"exe": "v.exe", "max_tokens": 300}}"#).unwrap();
-        assert!(place_picture_reader(&config, Some(&reader), Some(0)).unwrap());
+        assert!(place_picture_reader(&config, Some(&reader), Some(0), "gpu").unwrap());
         let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&config).unwrap()).unwrap();
         assert_eq!(read()["vision"]["cuda_device"], 0);
         assert_eq!(read()["vision"]["mmproj"], reader.display().to_string());
         assert_eq!(read()["vision"]["max_tokens"], 300, "the rest of the section stays");
         assert_eq!(read()["gpu"], 1);
-        assert!(!place_picture_reader(&config, Some(&reader), Some(0)).unwrap(), "unchanged: not written");
-        assert!(place_picture_reader(&config, None, None).unwrap());
+        assert!(!place_picture_reader(&config, Some(&reader), Some(0), "gpu").unwrap(), "unchanged: not written");
+        assert!(place_picture_reader(&config, None, None, "gpu").unwrap());
         assert!(read()["vision"].get("cuda_device").is_none(), "no card asked: Strata's choice");
         assert!(!clear_picture_reader(&config).unwrap(), "a section Strata wrote stays");
         std::fs::write(&config, r#"{"args": [], "vision": {"mmproj": "m.gguf", "cuda_device": 0}}"#).unwrap();
         assert!(clear_picture_reader(&config).unwrap());
         assert!(read().get("vision").is_none(), "only Po's: taken out with the pictures off");
+        // Half a section (no reader) says the other place: Strata's setup then runs and writes it
+        // whole, instead of a start on it (KeyError: 'exe').
+        std::fs::write(&config, r#"{"args": [], "vision": {"mmproj": "m.gguf"}}"#).unwrap();
+        assert!(place_picture_reader(&config, None, None, "cpu").unwrap());
+        assert_eq!(read()["vision"]["gpu"], true);
+        assert!(place_picture_reader(&config, None, Some(0), "gpu").unwrap());
+        assert_eq!(read()["vision"]["gpu"], false);
+        assert!(place_picture_reader(&config, None, None, "on").unwrap());
+        assert!(read().get("vision").is_none(), "Strata's choice: no half section");
+
+        // Strata's own file (its finish mark beside it) copied once where Po's Strata looks for it.
+        let models = dir.path().join("po-data").join("models");
+        assert!(!share_picture_reader(&reader, &models).unwrap(), "no mark: a file of the user's own, named in the config");
+        std::fs::write(theirs.join("mmproj-M-BF16.gguf.done"), b"sha256 x").unwrap();
+        assert!(share_picture_reader(&reader, &models).unwrap());
+        assert_eq!(std::fs::read(models.join("mmproj-M-BF16.gguf")).unwrap(), b"reader");
+        assert!(models.join("mmproj-M-BF16.gguf.done").is_file());
+        assert!(share_picture_reader(&reader, &models).unwrap(), "there already: nothing copied again");
 
         let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
         assert_eq!(take_vision_card(&words(&["--set", "a=1", "--vision-card", "0"])), (Some(0), words(&["--set", "a=1", "--vision", "gpu"])));
