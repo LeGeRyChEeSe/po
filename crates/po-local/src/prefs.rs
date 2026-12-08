@@ -136,7 +136,7 @@ pub struct ModelProfile {
 /// The engine flags a model's kept optimization may hold (llama.cpp's, then Strata's).
 pub const TUNED_FLAGS: &[&str] = &[
     "-ngl", "--n-gpu-layers", "--gpu-layers", "--n-cpu-moe", "-ncmoe", "-ub", "--ubatch-size", "-b", "--batch-size",
-    "--split-engine", "--kv", "--drafting", "--gpu", "--mtp", "--parallel", "--set",
+    "--split-engine", "--kv", "--drafting", "--gpu", "--mtp", "--parallel", "--set", "--vision",
 ];
 
 /// The engine settings an optimization of Strata may keep through `--set KEY=VALUE`: never a

@@ -579,6 +579,50 @@ impl StrataModel {
     }
 }
 
+/// The picture reader of the user's model (`mmproj*.gguf` in its folder or the one above, as
+/// Strata's own data folder keeps it), if they have one.
+pub fn user_picture_reader(model: &StrataModel) -> Option<PathBuf> {
+    let StrataModel::Files { dir, .. } = model else { return None };
+    let found = |d: &Path| -> Option<PathBuf> {
+        let mut readers: Vec<PathBuf> = std::fs::read_dir(d)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.file_name().is_some_and(|n| { let n = n.to_string_lossy().to_lowercase(); n.starts_with("mmproj") && n.ends_with(".gguf") }))
+            .collect();
+        readers.sort();
+        readers.into_iter().next()
+    };
+    found(dir).or_else(|| dir.parent().and_then(found))
+}
+
+/// Puts the user's picture reader where the Strata Po installed looks for it (`<data>/models/`,
+/// beside the model's folder): a link to their file, else a copy made once (another disk, links
+/// not allowed). Without it, Strata downloaded its own copy (907 MB for Qwen3.8-Flash-Next) while
+/// the user's was there. Its finish mark (`.done`) goes with it.
+fn share_picture_reader(reader: &Path, models: &Path) -> Result<(), String> {
+    let name = reader.file_name().ok_or("no file name")?;
+    let target = models.join(name);
+    if !target.is_file() {
+        std::fs::create_dir_all(models).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(reader, &target).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(reader, &target).is_ok();
+        if !linked {
+            let part = target.with_extension("gguf.po-part");
+            std::fs::copy(reader, &part).map_err(|e| e.to_string())?;
+            std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    let mark = PathBuf::from(format!("{}.done", reader.display()));
+    let mark_target = PathBuf::from(format!("{}.done", target.display()));
+    if mark.is_file() && !mark_target.is_file() {
+        std::fs::copy(&mark, &mark_target).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The context a model starts with when its settings name none, in thousands of tokens: the one its
 /// own run config gives (`--max-context`: the user's Strata config, 131072 for theirs), else 64.
 /// Before, always 64: a model set up for 128k started at half of it (2026-12-08).
@@ -750,6 +794,11 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
             (None, own.size.to_lowercase(), Some(own.family.clone()), own.data_dir.clone())
         }
     };
+    // Pictures asked (a kept setting): the user's reader, where Strata looks, rather than a download.
+    let pictures = extra.iter().position(|e| e == "--vision").and_then(|i| extra.get(i + 1)).is_some_and(|v| v != "off");
+    if pictures && let Some(reader) = user_picture_reader(model) {
+        share_picture_reader(&reader, &data.join("models"))?;
+    }
     let data = data.display().to_string();
     let mut args: Vec<&str> = vec!["launch"];
     if let Some(path) = &path {
@@ -1219,6 +1268,26 @@ mod tests {
         bytes.extend(first.to_le_bytes());
         bytes.resize(24 + 4 * pairs as usize + 4 * (layers * experts) as usize, 0);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn the_user_s_picture_reader_is_put_where_strata_looks_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = dir.path().join("theirs").join("models");
+        std::fs::create_dir_all(theirs.join("IQ3_XXS")).unwrap();
+        std::fs::write(theirs.join("mmproj-M-BF16.gguf"), b"reader").unwrap();
+        std::fs::write(theirs.join("mmproj-M-BF16.gguf.done"), b"sha").unwrap();
+        let model = StrataModel::Files { dir: theirs.join("IQ3_XXS"), size: "iq3_xxs".into(), learned: None };
+        let reader = user_picture_reader(&model).unwrap();
+        assert_eq!(reader, theirs.join("mmproj-M-BF16.gguf"), "found in the folder above the model's");
+        let po = dir.path().join("po").join("models");
+        share_picture_reader(&reader, &po).unwrap();
+        assert_eq!(std::fs::read(po.join("mmproj-M-BF16.gguf")).unwrap(), b"reader");
+        assert!(po.join("mmproj-M-BF16.gguf.done").is_file());
+        share_picture_reader(&reader, &po).unwrap();
+        assert_eq!(std::fs::read(&reader).unwrap(), b"reader", "theirs untouched");
+        let own = StrataModel::Own(crate::strata::PoLaunch { family: "f".into(), size: "s".into(), data_dir: dir.path().into() });
+        assert!(user_picture_reader(&own).is_none(), "a model Strata downloaded has its own");
     }
 
     #[test]

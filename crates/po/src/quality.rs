@@ -163,6 +163,56 @@ pub async fn probe(port: u16) -> Result<QualityScore, String> {
     Ok(score)
 }
 
+/// A picture with one right answer: its left half red, its right half blue, as PNG.
+fn test_picture() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(320, 200, |x, _| if x < 160 { image::Rgb([220, 20, 20]) } else { image::Rgb([20, 40, 220]) });
+    let mut png = std::io::Cursor::new(Vec::new());
+    let _ = picture.write_to(&mut png, image::ImageFormat::Png);
+    png.into_inner()
+}
+
+/// Whether a reply names red then blue (in French or English).
+fn colours_right(reply: &str) -> bool {
+    let reply = reply.rsplit("</think>").next().unwrap_or(reply).to_lowercase();
+    let at = |words: &[&str]| words.iter().filter_map(|w| reply.find(w)).min();
+    matches!((at(&["rouge", "red"]), at(&["bleu", "blue"])), (Some(r), Some(b)) if r < b)
+}
+
+/// The model served on `port` reads a picture: the seconds its answer took (the reader started
+/// once before, as it is in use), and whether it was right. An error when it cannot read pictures.
+pub async fn picture_probe(port: u16) -> Result<(f64, bool), String> {
+    use base64::Engine;
+    let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(test_picture()));
+    let client = reqwest::Client::new();
+    let ask = || async {
+        let body = serde_json::json!({
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "Quelles sont les deux couleurs de cette image, de gauche à droite ? Réponds par deux mots."},
+                {"type": "image_url", "image_url": {"url": url}}
+            ]}],
+            "max_tokens": 48, "temperature": 0, "reasoning_effort": "off",
+            "chat_template_kwargs": {"enable_thinking": false}, "cache_prompt": false, "stream": false,
+        });
+        let started = std::time::Instant::now();
+        let reply: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(600))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let text = reply["choices"][0]["message"]["content"].as_str().map(str::to_owned);
+        text.map(|t| (started.elapsed().as_secs_f64(), t)).ok_or_else(|| reply["error"]["message"].as_str().unwrap_or("no answer").to_owned())
+    };
+    // The first one starts the reader (an on-demand reader starts with the first picture).
+    ask().await?;
+    let (seconds, text) = ask().await?;
+    Ok(((seconds * 10.0).round() / 10.0, colours_right(&text)))
+}
+
 /// Whether `new` answers worse than `reference`: two questions more missed, or a fact of the long
 /// text lost (one question may flip between two runs; a fact found is found).
 pub fn worse(new: &QualityScore, reference: &QualityScore) -> bool {
@@ -233,5 +283,16 @@ mod tests {
         assert!(worse(&QualityScore { copy_errors: Some(3), ..base.clone() }, &base));
         assert!(worse(&QualityScore { repeats: Some(12.0), ..base.clone() }, &base));
         assert!(!worse(&QualityScore { copy_errors: None, repeats: None, ..base.clone() }, &base), "not measured: not judged");
+    }
+
+    #[test]
+    fn the_test_picture_is_red_then_blue_and_its_answer_read_so() {
+        let picture = image::load_from_memory(&test_picture()).unwrap().to_rgb8();
+        assert_eq!(picture.get_pixel(10, 10).0, [220, 20, 20]);
+        assert_eq!(picture.get_pixel(310, 190).0, [20, 40, 220]);
+        assert!(colours_right("Rouge et bleu."));
+        assert!(colours_right("Red, blue"));
+        assert!(!colours_right("Bleu et rouge"));
+        assert!(!colours_right("Je ne vois pas d'image."));
     }
 }

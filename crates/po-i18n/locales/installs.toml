@@ -629,3 +629,19 @@ en = "Choosing another measured setting is for a Strata model only: run the opti
 [optimize.no_step]
 fr = "Pas de réglage mesuré n° {n} : po optimize show <modèle> les numérote."
 en = "No measured setting number {n}: po optimize show <model> numbers them."
+
+[optimize.v.strata_cpu]
+fr = "{label} · images lues par le processeur"
+en = "{label} · pictures read by the processor"
+
+[optimize.v.strata_gpu]
+fr = "{label} · images lues par la carte du modèle"
+en = "{label} · pictures read by the model's card"
+
+[optimize.v.read_right]
+fr = "image lue juste en {secs} s"
+en = "picture read right in {secs} s"
+
+[optimize.v.read_wrong]
+fr = "image mal lue ({secs} s)"
+en = "picture read wrong ({secs} s)"

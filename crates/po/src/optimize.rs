@@ -333,7 +333,9 @@ async fn run_strata(ask: Ask, config: po_local::strata::RunConfig, hardware: po_
     // Held for the whole run, between two tries too (its port free then): every process of Po
     // reads it and starts nothing on it meanwhile.
     crate::po_strata::begin(&ask.model, crate::po_strata::OPTIMIZING);
-    let run = StrataRun { program, model, context_k, port, at_start, ram_at_start };
+    // Pictures tried when the model has its reader (the user's file beside it) or they were asked.
+    let pictures = ask.vision || po_local::install::user_picture_reader(&model).is_some();
+    let run = StrataRun { program, model, context_k, port, at_start, ram_at_start, pictures };
     let result = strata_tries_run(ask, &hardware, run).await;
     crate::po_strata::clear_if_mine();
     result
@@ -347,11 +349,51 @@ struct StrataRun {
     port: u16,
     at_start: Vec<u64>,
     ram_at_start: u64,
+    /// Where the pictures are read is tried on the best setting.
+    pictures: bool,
+}
+
+/// What a try of where the pictures are read gave: writing and reading speeds, the picture's
+/// seconds and whether it was read right.
+type PictureTry = ((f64, f64), (f64, bool));
+
+/// One start of the model with `flags` on Po's Strata: its speeds and a picture read, then stopped.
+async fn strata_picture_try(run: &StrataRun, flags: &[String]) -> Result<PictureTry, String> {
+    let launched = tokio::task::spawn_blocking({
+        let (program, model, flags, context_k, port) = (run.program.clone(), run.model.clone(), flags.to_vec(), run.context_k, run.port);
+        move || po_local::install::launch_strata(&program, &model, context_k, port, &flags)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    let outcome = match launched {
+        Ok(_) => match crate::bench::quick_measure(run.port).await {
+            Ok(m) => crate::quality::picture_probe(run.port).await.map(|p| (m, p)),
+            Err(e) => Err(e),
+        },
+        Err(why) => Err(why.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect()),
+    };
+    let _ = tokio::task::spawn_blocking({
+        let (program, port) = (run.program.clone(), run.port);
+        move || po_local::install::stop_strata(&program, port)
+    })
+    .await;
+    wait_for_ram(run.ram_at_start).await;
+    outcome
+}
+
+/// Of the places tried for the pictures, the one kept: read right, the text written at least
+/// 90 % as fast as without pictures, the fastest text first, then the quickest picture. None:
+/// pictures stay off.
+fn pick_picture_place(text_write: f64, tried: &[(String, PictureTry)]) -> Option<usize> {
+    let mut ok: Vec<usize> = (0..tried.len()).filter(|&i| tried[i].1.1.1 && tried[i].1.0.0 >= 0.9 * text_write).collect();
+    ok.sort_by(|&a, &b| tried[b].1.0.0.total_cmp(&tried[a].1.0.0).then(tried[a].1.1.0.total_cmp(&tried[b].1.1.0)));
+    ok.first().copied()
 }
 
 /// The tries of a Strata optimization, the Strata Po installed held meanwhile.
 async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRun) -> Result<(), String> {
-    let StrataRun { program, model, context_k, port, at_start, ram_at_start } = run;
+    let StrataRun { ref program, ref model, context_k, port, ref at_start, ram_at_start, pictures } = run;
+    let (program, model, at_start) = (program.clone(), model.clone(), at_start.clone());
     let mut tries: Vec<(String, Vec<String>, bool)> = strata_tries(hardware, ask.full).into_iter().map(|(l, f)| (l, f, false)).collect();
     let started = Instant::now();
     // The two best are measured again at the end: one start of Strata can be 25 % faster or slower
@@ -449,7 +491,53 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     // One that changes the answers and could not be checked is out.
     ranked.retain(|m| !changes_answers(&m.1) || qualities.iter().any(|(l, _)| *l == m.0));
     let chosen = pick_by_quality(&ranked.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
-    let best = ranked.into_iter().find(|m| Some(&m.0) == chosen.as_ref());
+    let mut best = ranked.into_iter().find(|m| Some(&m.0) == chosen.as_ref());
+    // Where the pictures are read, on the best setting: on the processor, on the model's card
+    // (Strata's launcher puts its reader on no other card). Kept when read right at little cost.
+    let mut picture_place: Option<String> = None;
+    if pictures
+        && let Some((label, flags, (w, _))) = best.clone()
+        && !CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        let mut tried: Vec<(String, PictureTry)> = Vec::new();
+        for place in ["cpu", "gpu"] {
+            if CANCEL.load(std::sync::atomic::Ordering::Relaxed) || cards_taken(&at_start) {
+                break;
+            }
+            let shown = if place == "cpu" { t!("optimize.v.strata_cpu", label = label.clone()).to_owned() } else { t!("optimize.v.strata_gpu", label = label.clone()).to_owned() };
+            update(|s| {
+                s.current = Some(shown.clone());
+                s.total = s.done + 1;
+            });
+            let mut try_flags = flags.clone();
+            try_flags.extend(["--vision".to_owned(), place.to_owned()]);
+            let outcome = strata_picture_try(&run, &try_flags).await;
+            let (write, read, error, label_done) = match &outcome {
+                Ok(((tw, tr), (secs, right))) => {
+                    let secs = format!("{secs:.1}");
+                    let said = if *right { t!("optimize.v.read_right", secs = secs).to_owned() } else { t!("optimize.v.read_wrong", secs = secs).to_owned() };
+                    (Some(*tw), Some(*tr), None, format!("{shown} · {said}"))
+                }
+                Err(e) => (None, None, Some(e.clone()), shown.clone()),
+            };
+            update(|s| {
+                s.steps.push(OptimizeStep { label: label_done, settings: try_flags.join(" "), write_tps: write, read_tps: read, error, best: false, quality: None });
+                s.done = s.steps.len() as u32;
+                s.current = None;
+                s.elapsed_secs = started.elapsed().as_secs();
+            });
+            if let Ok(m) = outcome {
+                tried.push((place.to_owned(), m));
+            }
+        }
+        if let Some(i) = pick_picture_place(w, &tried) {
+            let (place, ((tw, tr), _)) = tried[i].clone();
+            let mut kept = flags.clone();
+            kept.extend(["--vision".to_owned(), place.clone()]);
+            best = Some((label, kept, (tw, tr)));
+            picture_place = Some(place);
+        }
+    }
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
         s.running = false;
@@ -463,9 +551,11 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             s.best_tuned = flags.join(" ");
             s.best_placement = None;
             s.best_cache = None;
+            s.best_vision = picture_place.clone();
             s.best_quality = qualities.iter().rev().find(|(l, _)| l == label).map(|(_, q)| q.clone());
+            let kept = flags.join(" ");
             for step in s.steps.iter_mut() {
-                step.best = step.label == *label || step.label == t!("optimize.again", label = label.clone());
+                step.best = step.settings == kept || (picture_place.is_none() && (step.label == *label || step.label == t!("optimize.again", label = label.clone())));
             }
         }
     });
@@ -1564,6 +1654,19 @@ mod tests {
         assert!(choose(&mut o, 5).is_err(), "a check's step is not a setting");
         assert!(choose(&mut o, 9).is_err() && choose(&mut o, 0).is_err());
         assert!(choose(&mut OptimizeInfo { strata: false, ..o.clone() }, 2).is_err());
+    }
+
+    #[test]
+    fn pictures_are_read_where_they_are_right_and_cost_the_text_least() {
+        let t = |w: f64, secs: f64, right: bool| ((w, 1000.0), (secs, right));
+        let tried = vec![("cpu".to_owned(), t(68.0, 6.0, true)), ("gpu".to_owned(), t(64.0, 1.0, true))];
+        assert_eq!(pick_picture_place(70.0, &tried), Some(0), "the text first");
+        let tried = vec![("cpu".to_owned(), t(68.0, 6.0, false)), ("gpu".to_owned(), t(64.0, 1.0, true))];
+        assert_eq!(pick_picture_place(70.0, &tried), Some(1), "a wrong reading never");
+        let tried = vec![("cpu".to_owned(), t(60.0, 6.0, true))];
+        assert_eq!(pick_picture_place(70.0, &tried), None, "more than a tenth of the text's speed: off");
+        let tried = vec![("cpu".to_owned(), t(68.0, 6.0, true)), ("gpu".to_owned(), t(68.0, 1.0, true))];
+        assert_eq!(pick_picture_place(70.0, &tried), Some(1), "as fast: the quicker picture");
     }
 
     #[test]
