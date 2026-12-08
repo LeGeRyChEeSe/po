@@ -566,11 +566,15 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 reply.dim(po_i18n::t!("optimize.stopping"));
             }
             Some(model) => {
-                let context = rest.iter().find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024)).unwrap_or(32_768);
+                let context = rest.iter().find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024));
                 let full = rest.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
                 let vision = rest.iter().any(|w| matches!(*w, "vision" | "images"));
-                match crate::optimize::start(crate::optimize::Ask { model: model.to_owned(), context, full, vision }) {
-                    Ok(()) => reply.accent(po_i18n::t!("optimize.starting", model = model)),
+                match crate::optimize::start_named(model, context, full, vision) {
+                    Ok(models) => {
+                        for model in models {
+                            reply.accent(po_i18n::t!("optimize.starting", model = model));
+                        }
+                    }
                     Err(e) => reply.warn(e),
                 }
             }

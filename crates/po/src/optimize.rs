@@ -222,13 +222,22 @@ async fn measure(binary: &std::path::Path, model: &std::path::Path, hardware: &p
 /// Of the settings ranked fastest first, the first whose answers are not worse than the plainest
 /// setting's (`baseline`); one not checked counts as unknown and is passed over while a checked one
 /// remains. None checked, or no baseline: the fastest.
-fn pick_by_quality(ranked: &[String], qualities: &[(String, QualityScore)], baseline: Option<&QualityScore>) -> Option<String> {
+///
+/// `strict`: the settings that change the answers (routing, cache format). For those, one check
+/// missing a question the plain setting answered is enough to pass them over: ROUTE_PRIOR missed
+/// "rust" at 5 of its 6 checks over three optimizations (2026-12-08), one in two each time, and
+/// the user wants a model never less right for its speed.
+fn pick_by_quality(ranked: &[String], qualities: &[(String, QualityScore)], baseline: Option<&QualityScore>, strict: &dyn Fn(&str) -> bool) -> Option<String> {
     let quality = |label: &str| qualities.iter().rev().find(|(l, _)| l == label).map(|(_, q)| q);
     let Some(baseline) = baseline else { return ranked.first().cloned() };
     // One question missed may be chance; the same one missed at every check of a setting (two at
-    // least) that the plain setting answered is not: ROUTE_PRIOR missed "rust" at each of its four.
+    // least) that the plain setting answered is not.
     let missed_each_time = |label: &str| {
         let checks: Vec<&QualityScore> = qualities.iter().filter(|(l, _)| l == label).map(|(_, q)| q).collect();
+        let lost = |q: &QualityScore| q.missed.iter().any(|m| !baseline.missed.contains(m));
+        if strict(label) {
+            return checks.iter().any(|q| lost(q));
+        }
         checks.len() >= 2 && checks[0].missed.iter().any(|m| !baseline.missed.contains(m) && checks.iter().all(|q| q.missed.contains(m)))
     };
     ranked
@@ -496,7 +505,8 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     ranked.sort_by(|a, b| score(b.2).total_cmp(&score(a.2)));
     // One that changes the answers and could not be checked is out.
     ranked.retain(|m| !changes_answers(&m.1) || qualities.iter().any(|(l, _)| *l == m.0));
-    let chosen = pick_by_quality(&ranked.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
+    let strict = |label: &str| ranked.iter().any(|m| m.0 == label && changes_answers(&m.1));
+    let chosen = pick_by_quality(&ranked.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref(), &strict);
     let mut best = ranked.into_iter().find(|m| Some(&m.0) == chosen.as_ref());
     // Where the pictures are read, on the best setting: on the processor, on the model's card, on
     // a card it does not use. Kept when read right at little cost.
@@ -740,7 +750,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     }
     // The fastest whose answers are not worse than with Po's own plan.
     let ranked: Vec<usize> = ranked_candidates(&done);
-    let chosen = pick_by_quality(&ranked.iter().map(|i| done[*i].0.label.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
+    let chosen = pick_by_quality(&ranked.iter().map(|i| done[*i].0.label.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref(), &|_| false);
     let best = ranked.into_iter().find(|i| Some(&done[*i].0.label) == chosen.as_ref()).map(|i| (&done[i].0, averaged_of(&tries_of(&done), &done[i].0.label)));
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
     update(|s| {
@@ -1466,6 +1476,36 @@ pub fn start(ask: Ask) -> Result<(), String> {
     Ok(())
 }
 
+/// What a session's `/optimize <name>` starts: a model, or each model of a pack in turn, each at
+/// the context asked or its own. Returns the models it will optimize.
+pub fn start_named(name: &str, context: Option<u32>, full: bool, vision: bool) -> Result<Vec<String>, String> {
+    let Some(pack) = find_pack(&po_agent::pack::Packs::load(), name) else {
+        let context = context.unwrap_or_else(|| model_context(name));
+        start(Ask { model: name.to_owned(), context, full, vision })?;
+        return Ok(vec![name.to_owned()]);
+    };
+    let models: Vec<String> = pack.models.iter().map(|m| m.id.clone()).collect();
+    let (first, rest) = models.split_first().ok_or_else(|| t!("optimize.pack_none").to_owned())?;
+    start(Ask { model: first.clone(), context: context.unwrap_or_else(|| model_context(first)), full, vision })?;
+    let rest = rest.to_vec();
+    tokio::spawn(async move {
+        for model in rest {
+            // The one before, to its end (kept in STATE for the screens until the next starts).
+            while state().is_some_and(|s| s.running) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let ask = Ask { model: model.clone(), context: context.unwrap_or_else(|| model_context(&model)), full, vision };
+            if start(ask).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(models)
+}
+
 /// `po optimize <model> [contexte] [complet]`: the same, in the terminal, its steps printed.
 pub async fn command(argument: Option<&str>) -> Result<(), String> {
     let words: Vec<&str> = argument.unwrap_or("").split_whitespace().collect();
@@ -1512,14 +1552,55 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         }
         _ => {}
     }
-    let Some(model) = words.first().map(|w| (*w).to_owned()) else {
+    let Some(first) = words.first().map(|w| (*w).to_owned()) else {
         return Err(t!("optimize.usage").to_owned());
     };
-    let context = words.iter().skip(1).find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024)).unwrap_or(32_768);
+    let context = words.iter().skip(1).find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024));
     let full = words.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
     let vision = words.iter().any(|w| matches!(*w, "vision" | "images"));
-    println!("{}", t!("optimize.starting", model = model.clone()));
-    let ask = Ask { model, context, full, vision };
+    // A pack: each of its models in turn, as the pack starts it (its own context, its settings).
+    let packs = po_agent::pack::Packs::load();
+    let Some(pack) = find_pack(&packs, &first) else {
+        let context = context.unwrap_or_else(|| model_context(&first));
+        return optimize_one(Ask { model: first, context, full, vision }).await;
+    };
+    println!("{}", t!("optimize.pack_starting", name = pack.name.clone(), n = pack.models.len()));
+    let mut failed = Vec::new();
+    for model in pack.models.iter().map(|m| m.id.clone()) {
+        if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let context = context.unwrap_or_else(|| model_context(&model));
+        if let Err(e) = optimize_one(Ask { model: model.clone(), context, full, vision }).await {
+            println!("{}", t!("optimize.pack_model_failed", model = model.clone(), why = e));
+            failed.push(model);
+        }
+    }
+    if failed.len() == pack.models.len() {
+        return Err(t!("optimize.pack_none").to_owned());
+    }
+    Ok(())
+}
+
+/// The pack a word names: its identifier (`pack:` before it or not), or its name.
+fn find_pack(packs: &po_agent::pack::Packs, word: &str) -> Option<po_agent::pack::Pack> {
+    packs.get(word).or_else(|| packs.packs.iter().find(|p| p.name.eq_ignore_ascii_case(word.trim()))).cloned()
+}
+
+/// The context a model is measured at when none is asked: the one it starts with (its settings',
+/// else its Strata config's). Before, always 32k: a model kept at 128k was measured at a quarter
+/// of it, its cache and its cards' room not those it runs with.
+fn model_context(model: &str) -> u32 {
+    let prefs = po_local::prefs::LocalPrefs::load();
+    if let Some(context) = prefs.model(model).context {
+        return context;
+    }
+    strata_model(&model.to_lowercase(), &prefs).map_or(32_768, |c| po_local::install::default_context_k(&c) * 1024)
+}
+
+/// One model optimized, its best offered to keep.
+async fn optimize_one(ask: Ask) -> Result<(), String> {
+    println!("{}", t!("optimize.starting", model = ask.model.clone()));
     let printer = tokio::spawn(async {
         let mut seen = 0usize;
         loop {
@@ -1575,19 +1656,27 @@ mod tests {
         let base = q(11, &["a"]);
         // The fastest loses a fact of the long text: the next, checked and as right, wins.
         let qualities = vec![("plan".to_owned(), base.clone()), ("cache q4_0".to_owned(), q(11, &["needle-end"])), ("experts 1".to_owned(), q(11, &["b"]))];
-        assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base)).as_deref(), Some("experts 1"));
+        assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base), &|_| false).as_deref(), Some("experts 1"));
         // As right: the fastest.
         let qualities = vec![("cache q4_0".to_owned(), q(10, &["a", "b"]))];
-        assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base)).as_deref(), Some("cache q4_0"));
+        assert_eq!(pick_by_quality(&ranked, &qualities, Some(&base), &|_| false).as_deref(), Some("cache q4_0"));
         // No baseline (it failed): the fastest.
-        assert_eq!(pick_by_quality(&ranked, &[], None).as_deref(), Some("cache q4_0"));
+        assert_eq!(pick_by_quality(&ranked, &[], None, &|_| false).as_deref(), Some("cache q4_0"));
         // One question missed once is chance; the same one at both checks, answered by the plain
         // setting, is a loss (ROUTE_PRIOR and "rust", 2026-12-08).
         let base = q(12, &[]);
         let once = vec![("cache q4_0".to_owned(), q(11, &["rust"])), ("cache q4_0".to_owned(), q(12, &[]))];
-        assert_eq!(pick_by_quality(&ranked, &once, Some(&base)).as_deref(), Some("cache q4_0"));
+        assert_eq!(pick_by_quality(&ranked, &once, Some(&base), &|_| false).as_deref(), Some("cache q4_0"));
         let twice = vec![("cache q4_0".to_owned(), q(11, &["rust"])), ("cache q4_0".to_owned(), q(11, &["rust"])), ("experts 1".to_owned(), q(12, &[]))];
-        assert_eq!(pick_by_quality(&ranked, &twice, Some(&base)).as_deref(), Some("experts 1"));
+        assert_eq!(pick_by_quality(&ranked, &twice, Some(&base), &|_| false).as_deref(), Some("experts 1"));
+        // A setting that changes the answers: one check missing it is enough.
+        assert_eq!(pick_by_quality(&ranked, &once, Some(&base), &|l| l == "cache q4_0").as_deref(), Some("experts 1"));
+        // A model's packs: found by identifier or name, else none (a model of that name).
+        let packs = po_agent::pack::Packs { packs: vec![po_agent::pack::Pack { id: "qwen-family".into(), ..po_agent::pack::Pack::new("Qwen Family", vec![po_agent::pack::PackModel::local("a"), po_agent::pack::PackModel::local("b")]) }] };
+        assert_eq!(find_pack(&packs, "qwen-family").map(|p| p.models.len()), Some(2));
+        assert!(find_pack(&packs, "pack:qwen-family").is_some());
+        assert!(find_pack(&packs, "qwen family").is_some());
+        assert!(find_pack(&packs, "qwen3.8-flash-next-iq3_xxs").is_none());
     }
 
     #[test]

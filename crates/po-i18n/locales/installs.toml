@@ -385,8 +385,8 @@ fr = "/optimize apply garde le meilleur pour ce modèle."
 en = "/optimize apply keeps the best for this model."
 
 [optimize.usage]
-fr = "po optimize <modèle> [contexte, ex. 64k] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle> [n° d'un réglage mesuré] · po optimize check <modèle> (après une mise à jour du moteur) · po optimize back <modèle>"
-en = "po optimize <model> [context, e.g. 64k] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model> [number of a measured setting] · po optimize check <model> (after an engine update) · po optimize back <model>"
+fr = "po optimize <modèle ou pack> [contexte, ex. 64k ; sinon celui du modèle] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle> [n° d'un réglage mesuré] · po optimize check <modèle> (après une mise à jour du moteur) · po optimize back <modèle>"
+en = "po optimize <model or pack> [context, e.g. 64k; else the model's] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model> [number of a measured setting] · po optimize check <model> (after an engine update) · po optimize back <model>"
 
 [installs.strata.started]
 fr = "Installation de Strata (version recommandée par Po) en arrière-plan : /engines strata montre où elle en est."
@@ -649,3 +649,15 @@ en = "picture read wrong ({secs} s)"
 [optimize.v.strata_spare]
 fr = "{label} · images lues par la {card} (carte libre)"
 en = "{label} · pictures read by the {card} (spare card)"
+
+[optimize.pack_starting]
+fr = "Pack {name} : ses {n} modèles optimisés l'un après l'autre, chacun à son propre contexte, comme le pack les démarre."
+en = "Pack {name}: its {n} models optimized one after the other, each at its own context, as the pack starts them."
+
+[optimize.pack_model_failed]
+fr = "{model} n'a pas pu être optimisé : {why}"
+en = "{model} could not be optimized: {why}"
+
+[optimize.pack_none]
+fr = "Aucun modèle du pack n'a pu être optimisé."
+en = "No model of the pack could be optimized."
