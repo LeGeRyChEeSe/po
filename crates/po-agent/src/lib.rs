@@ -253,8 +253,12 @@ pub enum AgentEvent {
     ModelHeld { model: String, reason: String },
     /// It is back after a pause of `minutes`; the call went again.
     ModelBack { model: String, minutes: u64 },
-    /// Information to display that is not a model response (compaction, fallback, quota).
+    /// Information to display that is not a model response (fallback, quota).
     Notice(String),
+    /// A compaction of the conversation, followed live: said when it starts, then every second
+    /// while the summary is read and written (what it reached, for how long), then its result.
+    /// `text` is the line to show as it stands. Seen: the only word of it came once it was over.
+    Compaction { stage: CompactionStage, text: String },
     /// The task the user may have replayed by other models changed (offered, running, to
     /// compare, settled): see [`replay::desk`].
     Replay,
@@ -282,6 +286,117 @@ pub enum AgentEvent {
         /// Local compute seconds accumulated over the session. Zero when everything goes through the cloud.
         local_seconds: f64,
     },
+}
+
+/// Where a compaction stands (see [`AgentEvent::Compaction`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionStage {
+    /// It starts: the first word of it.
+    Started,
+    /// It runs: the same line, updated.
+    Running,
+    /// It is over: the line says what it gave.
+    Done,
+}
+
+/// A compaction as the interfaces see it while it runs.
+struct CompactionLive {
+    started: std::time::Instant,
+    messages: usize,
+    tokens: u32,
+    window: u32,
+    /// The model writing the summary, once one is asked.
+    model: Option<String>,
+    thinking_chars: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    text_chars: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CompactionLive {
+    fn new(messages: usize, tokens: u32, window: u32) -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            messages,
+            tokens,
+            window,
+            model: None,
+            thinking_chars: Default::default(),
+            text_chars: Default::default(),
+        }
+    }
+
+    /// The line as it stands: who sums up what, what was written, for how long.
+    fn text(&self) -> String {
+        use std::sync::atomic::Ordering::Relaxed;
+        let secs = self.started.elapsed().as_secs();
+        let thinking = self.thinking_chars.load(Relaxed);
+        let text = self.text_chars.load(Relaxed);
+        let tokens = short_tokens(self.tokens);
+        match &self.model {
+            None => po_i18n::t!(
+                "agent.compaction.started",
+                messages = self.messages,
+                tokens = tokens,
+                window = short_tokens(self.window),
+                secs = secs
+            ),
+            Some(model) if thinking + text == 0 => {
+                po_i18n::t!("agent.compaction.reading", model = model, messages = self.messages, tokens = tokens, secs = secs)
+            }
+            Some(model) if text == 0 => po_i18n::t!(
+                "agent.compaction.thinking",
+                model = model,
+                written = short_tokens(thinking.div_ceil(4) as u32),
+                secs = secs
+            ),
+            Some(model) => po_i18n::t!(
+                "agent.compaction.writing",
+                model = model,
+                written = short_tokens(text.div_ceil(4) as u32),
+                secs = secs
+            ),
+        }
+    }
+
+    /// The result line.
+    fn done(&self, before: u32, after: u32) -> String {
+        let secs = self.started.elapsed().as_secs();
+        let (before, after) = (short_tokens(before), short_tokens(after));
+        match &self.model {
+            Some(model) => po_i18n::t!("agent.compaction.done", before = before, after = after, model = model, secs = secs),
+            None => po_i18n::t!("agent.compaction.truncated", before = before, after = after, secs = secs),
+        }
+    }
+}
+
+/// Waits for a summary's answer, its fragments counted, and tells where it stands every second:
+/// the summary of a long conversation takes minutes on a local model, the screen follows it.
+async fn stream_followed(
+    provider: &dyn Provider,
+    request: &Completion,
+    live: &CompactionLive,
+    sink: &mut (impl FnMut(AgentEvent) + Send),
+) -> Result<po_core::CompletionResponse, ProviderError> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (thinking, text) = (live.thinking_chars.clone(), live.text_chars.clone());
+    let mut on_delta = move |delta: po_provider::Delta| match delta {
+        po_provider::Delta::Thinking(t) => {
+            thinking.fetch_add(t.len(), Relaxed);
+        }
+        po_provider::Delta::Text(t) => {
+            text.fetch_add(t.len(), Relaxed);
+        }
+        _ => {}
+    };
+    let answer = provider.stream(request, &mut on_delta);
+    tokio::pin!(answer);
+    let mut beat = tokio::time::interval(std::time::Duration::from_secs(1));
+    beat.tick().await;
+    loop {
+        tokio::select! {
+            result = &mut answer => return result,
+            _ = beat.tick() => sink(AgentEvent::Compaction { stage: CompactionStage::Running, text: live.text() }),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -3573,15 +3688,7 @@ impl Agent {
             let target_window = self.compaction_target_window();
             let prompt = self.prompt_for_routing();
             if target_window > 0 && prompt + RESERVE_TOKENS > target_window {
-                let by_model = self.compact_history(target_window).await;
-                sink(AgentEvent::Notice(
-                    if by_model {
-                        po_i18n::t!("agent.notice.history_summarized")
-                    } else {
-                        po_i18n::t!("agent.notice.history_truncated")
-                    }
-                    .to_owned(),
-                ));
+                self.compact_history(target_window, sink).await;
 
                 let beyond_history = prompt.saturating_sub(self.session.estimated_prompt_tokens());
                 if self
@@ -3606,15 +3713,7 @@ impl Agent {
                 Ok(res) => res,
                 Err(AgentError::NoModel(_label)) if self.session.messages.len() > 1 => {
                     let fallback = if target_window > 0 { target_window } else { 8192 };
-                    let by_model = self.compact_history(fallback).await;
-                    sink(AgentEvent::Notice(
-                        if by_model {
-                            po_i18n::t!("agent.notice.history_summarized")
-                        } else {
-                            po_i18n::t!("agent.notice.history_truncated")
-                        }
-                        .to_owned(),
-                    ));
+                    self.compact_history(fallback, sink).await;
                     self.session.shrink_to(fallback.saturating_sub(RESERVE_TOKENS));
                     self.pick(TaskClass::Orchestration)?
                 }
@@ -3681,12 +3780,7 @@ impl Agent {
             // Second pass: the chosen model may have a shorter window than the largest in the
             // fleet - which is the case when switching to a local model.
             if prompt + RESERVE_TOKENS > model.context_window {
-                let by_model = self.compact_history(model.context_window).await;
-                sink(AgentEvent::Notice(if by_model {
-                    po_i18n::t!("agent.notice.history_summarized_for", model = model.display_name)
-                } else {
-                    po_i18n::t!("agent.notice.history_truncated_for", model = model.display_name)
-                }));
+                self.compact_history(model.context_window, sink).await;
                 let beyond_history = prompt.saturating_sub(self.session.estimated_prompt_tokens());
                 if self
                     .session
@@ -5245,21 +5339,15 @@ impl Agent {
 
     /// Compaction requested by the user (`/compact`). Returns the estimated sizes before and
     /// after, and whether the summary comes from a model (otherwise, from truncation).
-    pub async fn compact_now(&mut self) -> (u32, u32, bool) {
+    pub async fn compact_now(&mut self, sink: &mut (impl FnMut(AgentEvent) + Send)) -> (u32, u32, bool) {
         let before = self.session.estimated_prompt_tokens();
         if self.session.messages.len() <= 6 {
             return (before, before, false);
         }
-        let original = (self.session.messages.clone(), self.session.archive.len());
         let window = self.session_model().map_or(32_768, |m| m.context_window);
-        let by_model = self.compact_history(window).await;
+        let by_model = self.compact_history_with(window, sink, true).await;
         let after = self.session.estimated_prompt_tokens();
-        // On a short history, the summary can be longer than what it replaces (observed:
-        // 456 → 473 tokens). Compacting would then only have drawbacks: we keep the original,
-        // and its cache.
         if after >= before {
-            self.session.messages = original.0;
-            self.session.archive.truncate(original.1);
             return (before, before, by_model);
         }
         self.context_warning_emitted = false;
@@ -5279,13 +5367,42 @@ impl Agent {
     /// Compacts so that the conversation fits `window` again: the latest fifth of the window
     /// stays word for word, the rest becomes a summary - of that part only - and goes to the
     /// archive that `recall` searches. Returns whether a model wrote the summary.
-    async fn compact_history(&mut self, window: u32) -> bool {
+    async fn compact_history(&mut self, window: u32, sink: &mut (impl FnMut(AgentEvent) + Send)) -> bool {
+        self.compact_history_with(window, sink, false).await
+    }
+
+    /// [`Agent::compact_history`]; `only_if_smaller`: the history is kept as it was when its
+    /// summary is not shorter than what it replaces - on a short history it can be longer
+    /// (observed: 456 → 473 tokens), and compacting would then only lose the cache.
+    async fn compact_history_with(
+        &mut self,
+        window: u32,
+        sink: &mut (impl FnMut(AgentEvent) + Send),
+        only_if_smaller: bool,
+    ) -> bool {
         let cut = self.session.cut_for_budget(window / 5);
         if cut == 0 {
             return false;
         }
-        let (summary, by_model) = self.summarize_history(cut).await;
+        let before = self.session.estimated_prompt_tokens();
+        let mut live = CompactionLive::new(cut, session::estimate_messages("", &self.session.messages[..cut]), window);
+        sink(AgentEvent::Compaction { stage: CompactionStage::Started, text: live.text() });
+        let original = only_if_smaller.then(|| (self.session.messages.clone(), self.session.archive.len()));
+        let (summary, by_model) = self.summarize_history(cut, &mut live, sink).await;
+        if !by_model {
+            live.model = None;
+        }
         self.session.compact_at(summary, cut);
+        let after = self.session.estimated_prompt_tokens();
+        if let Some((messages, archived)) = original
+            && after >= before
+        {
+            self.session.messages = messages;
+            self.session.archive.truncate(archived);
+            sink(AgentEvent::Compaction { stage: CompactionStage::Done, text: live.done(before, before) });
+            return by_model;
+        }
+        sink(AgentEvent::Compaction { stage: CompactionStage::Done, text: live.done(before, after) });
         // What the model read about the session may be among what was summed up: told again.
         self.announced_state.clear();
         // The parked cache was of the history before: it matches nothing anymore.
@@ -5337,7 +5454,12 @@ impl Agent {
         )
     }
 
-    async fn summarize_history(&mut self, cut: usize) -> (String, bool) {
+    async fn summarize_history(
+        &mut self,
+        cut: usize,
+        live: &mut CompactionLive,
+        sink: &mut (impl FnMut(AgentEvent) + Send),
+    ) -> (String, bool) {
         // On the session's local model, the summary is asked at the end of the conversation
         // itself: everything up to there is already in the server's cache, so the summary costs
         // no rereading - where sending the transcript apart meant reading it all again.
@@ -5346,7 +5468,9 @@ impl Agent {
         {
             let request = self.side_request(&model, &format!("{SUMMARY_INSTRUCTION} Summarize the conversation above."), cut);
             let started = std::time::Instant::now();
-            if let Ok(response) = provider.complete(&request).await {
+            live.model = Some(model.display_name.clone());
+            sink(AgentEvent::Compaction { stage: CompactionStage::Running, text: live.text() });
+            if let Ok(response) = stream_followed(provider.as_ref(), &request, live, sink).await {
                 self.session.record(&model.id, response.usage, &model.pricing, started.elapsed().as_secs_f64());
                 let text = response.message.visible_text();
                 if !text.trim().is_empty() {
@@ -5384,7 +5508,11 @@ impl Agent {
         );
 
         let started = std::time::Instant::now();
-        match provider.complete(&request).await {
+        live.model = Some(model.display_name.clone());
+        live.thinking_chars.store(0, std::sync::atomic::Ordering::Relaxed);
+        live.text_chars.store(0, std::sync::atomic::Ordering::Relaxed);
+        sink(AgentEvent::Compaction { stage: CompactionStage::Running, text: live.text() });
+        match stream_followed(provider.as_ref(), &request, live, sink).await {
             Ok(response) => {
                 let text = response.message.visible_text();
                 self.session.record(
@@ -5535,8 +5663,7 @@ impl Agent {
                     Err(AgentError::Provider(err)) if err.is_context_overflow() => {
                         let window = current.context_window;
                         self.friction(awareness::FrictionKind::ContextOverflow, "server_refused", "the server refused a request as too long");
-                        sink(AgentEvent::Notice(po_i18n::t!("agent.notice.history_summarized").to_owned()));
-                        let _ = self.compact_history(window).await;
+                        self.compact_history(window, sink).await;
                         let beyond = self.prompt_for_routing().saturating_sub(self.session.estimated_prompt_tokens());
                         self.session.shrink_to(window.saturating_sub(RESERVE_TOKENS + beyond));
                         continue;
@@ -6644,9 +6771,22 @@ mod tests {
         agent.turn("next", &mut |e| events.push(e)).await.unwrap();
 
         assert!(
-            events.iter().any(|e| matches!(e, AgentEvent::Notice(t) if t.contains("summarized"))),
-            "compaction must go through a model when possible"
+            events.iter().any(|e| matches!(e, AgentEvent::Compaction { stage: CompactionStage::Done, text } if text.contains("summarized by small"))),
+            "compaction must go through a model when possible: {events:?}"
         );
+        // Said when it starts, not only once over (reported: the only word of it came at the end),
+        // and who writes the summary is said while it runs.
+        let stages: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Compaction { stage, text } => Some((*stage, text.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stages.first().map(|s| s.0), Some(CompactionStage::Started), "{stages:?}");
+        assert!(stages[0].1.contains("Context compaction started") && stages[0].1.contains("messages (~"), "{stages:?}");
+        assert!(stages.iter().any(|(stage, text)| *stage == CompactionStage::Running && text.contains("small")), "{stages:?}");
+        assert_eq!(stages.last().map(|s| s.0), Some(CompactionStage::Done), "{stages:?}");
         // The first call is the summary, the second is the turn itself.
         let requests = seen.lock().unwrap();
         assert!(requests.len() >= 2, "{} requests", requests.len());
@@ -6689,7 +6829,8 @@ mod tests {
         let result = agent.turn("next", &mut |e| events.push(e)).await;
 
         assert!(result.is_ok(), "an impossible summary must not take the session down");
-        assert!(events.iter().any(|e| matches!(e, AgentEvent::Notice(t) if t.contains("truncated"))));
+        // One message too big for any window: nothing to sum up, it is shortened (and said so).
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Notice(t) if t.contains("shortened"))), "{events:?}");
         assert_eq!(seen.lock().unwrap().len(), 1, "no call wasted on a summary");
     }
 
@@ -6789,8 +6930,8 @@ mod tests {
             "the share is of the whole window, as the status bar shows it (~10.6k of 20k), not of the budget"
         );
         assert!(
-            !events.iter().any(|e| matches!(e, AgentEvent::Notice(t) if t.contains("truncated") || t.contains("summar"))),
-            "and not compacted yet: {:?}", events.iter().filter(|e| matches!(e, AgentEvent::Notice(_))).collect::<Vec<_>>()
+            !events.iter().any(|e| matches!(e, AgentEvent::Compaction { .. })),
+            "and not compacted yet: {:?}", events.iter().filter(|e| matches!(e, AgentEvent::Compaction { .. })).collect::<Vec<_>>()
         );
 
         // A second turn while still above the threshold must NOT repeat the warning
@@ -8786,7 +8927,7 @@ EOF"});
         let result = agent.turn("and now?", &mut |e| events.push(e)).await;
 
         assert!(result.is_ok(), "the session must compact for local model and succeed");
-        assert!(events.iter().any(|e| matches!(e, AgentEvent::Notice(msg) if msg.contains("history"))));
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Notice(t) if t.contains("shortened"))), "{events:?}");
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Text(_))));
     }
 

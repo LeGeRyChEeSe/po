@@ -68,13 +68,29 @@ en = "{model} was stopped on purpose by a script ({reason}): it starts it again 
 fr = "{model} est de retour après {minutes} min de pause : Po reprend."
 en = "{model} is back after a {minutes} min pause: Po goes on."
 
-[agent.notice.history_summarized]
-fr = "historique résumé par un modèle pour tenir dans la fenêtre"
-en = "history summarized by a model to fit the window"
+[agent.compaction.started]
+fr = "Compaction du contexte lancée · {messages} messages (~{tokens} tokens) à résumer pour tenir dans une fenêtre de {window} tokens · {secs} s"
+en = "Context compaction started · {messages} messages (~{tokens} tokens) to summarize to fit a {window}-token window · {secs} s"
 
-[agent.notice.history_truncated]
-fr = "historique tronqué pour tenir dans la fenêtre (résumé indisponible)"
-en = "history truncated to fit the window (summary unavailable)"
+[agent.compaction.reading]
+fr = "Compaction du contexte · {model} relit {messages} messages (~{tokens} tokens) · {secs} s"
+en = "Context compaction · {model} is reading {messages} messages (~{tokens} tokens) · {secs} s"
+
+[agent.compaction.thinking]
+fr = "Compaction du contexte · {model} prépare le résumé · ~{written} tokens de réflexion · {secs} s"
+en = "Context compaction · {model} is preparing the summary · ~{written} thinking tokens · {secs} s"
+
+[agent.compaction.writing]
+fr = "Compaction du contexte · {model} écrit le résumé · ~{written} tokens · {secs} s"
+en = "Context compaction · {model} is writing the summary · ~{written} tokens · {secs} s"
+
+[agent.compaction.done]
+fr = "Contexte compacté en {secs} s · ~{before} → ~{after} tokens · résumé par {model}"
+en = "Context compacted in {secs} s · ~{before} → ~{after} tokens · summarized by {model}"
+
+[agent.compaction.truncated]
+fr = "Contexte compacté en {secs} s · ~{before} → ~{after} tokens · historique tronqué (aucun résumé possible)"
+en = "Context compacted in {secs} s · ~{before} → ~{after} tokens · history truncated (no summary possible)"
 
 [agent.notice.messages_shrunk]
 fr = "messages volumineux réduits pour tenir dans la fenêtre"
@@ -83,14 +99,6 @@ en = "large messages shortened to fit the window"
 [agent.notice.context_warning]
 fr = "contexte rempli à {pct} % · encore ~{left} tokens avant le résumé automatique"
 en = "context {pct}% full · ~{left} tokens left before the automatic summary"
-
-[agent.notice.history_summarized_for]
-fr = "historique résumé pour tenir dans la fenêtre de {model}"
-en = "history summarized to fit the {model} window"
-
-[agent.notice.history_truncated_for]
-fr = "historique tronqué pour tenir dans {model}"
-en = "history truncated to fit {model}"
 
 [agent.notice.output_cut]
 fr = "réponse coupée par la limite de sortie - reprise automatique ({n}/{max})"

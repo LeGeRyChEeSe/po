@@ -78,6 +78,8 @@ pub struct Progress {
     pub call_started: std::time::Instant,
     pub first_token: Option<std::time::Instant>,
     pub call_chars: usize,
+    /// A compaction running: its line as it stands, in place of the turn's state.
+    pub compaction: Option<String>,
 }
 
 impl Progress {
@@ -92,6 +94,7 @@ impl Progress {
             call_started: now,
             first_token: None,
             call_chars: 0,
+            compaction: None,
         }
     }
 
@@ -135,6 +138,10 @@ impl Progress {
             &["|", "/", "-", "\\"]
         };
         let glyph = glyphs[frame % glyphs.len()];
+        // A compaction says itself whole: its own time, what it wrote.
+        if let Some(compaction) = &self.compaction {
+            return format!("{glyph} {compaction}");
+        }
         let seconds = self.started.elapsed().as_secs();
         let mut line = format!("{glyph} {} · {seconds} s", self.label());
         if self.estimated_tokens() > 0 {
@@ -175,6 +182,8 @@ pub struct App {
     last_stats: Option<po_agent::CallStats>,
     /// Tools in progress: name, position of their line, start. The line is rewritten at the end.
     running_tools: Vec<(String, usize, std::time::Instant)>,
+    /// Row of the compaction running, updated in place until its result.
+    compaction_line: Option<usize>,
     /// Last routing announcement: repeating it at every call drowns the conversation.
     last_route: Option<String>,
     /// True when fragments are being displayed for the current turn.
@@ -605,6 +614,7 @@ impl App {
             frame: 0,
             last_stats: None,
             running_tools: Vec::new(),
+            compaction_line: None,
             last_route: None,
             streaming: false,
             partial: String::new(),
@@ -1376,6 +1386,26 @@ impl App {
                     .push(Line::new(LineKind::Error, po_i18n::t!("tui.model.disabled", model = model, reason = reason)));
             }
             AgentEvent::Notice(text) => self.note(text),
+            // One line for a compaction, from its start to its result, updated in place; the bar
+            // under the conversation says it too while it runs.
+            AgentEvent::Compaction { stage, text } => {
+                let line = Line::new(LineKind::Notice, text.clone());
+                let at = self.compaction_line.filter(|_| stage != po_agent::CompactionStage::Started);
+                match at {
+                    Some(position) if self.transcript.replace_at(position, line.clone()) => {}
+                    _ => {
+                        self.transcript.push(line);
+                        self.compaction_line = Some(self.transcript.next_position() - 1);
+                    }
+                }
+                let running = stage != po_agent::CompactionStage::Done;
+                if !running {
+                    self.compaction_line = None;
+                }
+                if let Some(progress) = self.progress.as_mut() {
+                    progress.compaction = running.then_some(text);
+                }
+            }
             // A pack's model taking its role: said in the flow of the session, never as an error
             // (one that could not start says who does the work instead).
             AgentEvent::PackSwitch { role, model, stage } => self.note(po_agent::pack::describe(role, &model, &stage)),
@@ -7280,6 +7310,27 @@ mod tests {
         let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
         assert_eq!(map_key(ctrl_j, &mut input, false, false), KeyAction::None);
         assert_eq!(input.text(), "a\n\n");
+    }
+
+    #[test]
+    fn a_compaction_shows_from_its_start_on_one_row_updated_in_place() {
+        use po_agent::CompactionStage as S;
+        let mut app = App::new();
+        app.progress = Some(Progress::new());
+        let event = |stage, text: &str| AgentEvent::Compaction { stage, text: text.into() };
+        app.absorb(event(S::Started, "compaction started"));
+        assert_eq!(app.transcript.lines().last().unwrap().text, "compaction started");
+        app.absorb(event(S::Running, "qwen writing · 12 s"));
+        assert_eq!(app.transcript.len(), 1, "the same row, updated");
+        assert_eq!(app.transcript.lines()[0].text, "qwen writing · 12 s");
+        assert!(app.progress.as_ref().unwrap().line(0, false).contains("qwen writing · 12 s"), "the bar says it too");
+        app.absorb(event(S::Done, "compacted 120k → 20k"));
+        assert_eq!(app.transcript.len(), 1);
+        assert_eq!(app.transcript.lines()[0].text, "compacted 120k → 20k");
+        assert!(!app.progress.as_ref().unwrap().line(0, false).contains("compacted"), "the bar is back to the turn");
+        // A second one has its own row.
+        app.absorb(event(S::Started, "again"));
+        assert_eq!(app.transcript.len(), 2);
     }
 
     #[test]

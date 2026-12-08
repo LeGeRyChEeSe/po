@@ -11,6 +11,9 @@ $root = Split-Path -Parent $PSScriptRoot
 
 cargo build --profile local -p po --manifest-path (Join-Path $root 'Cargo.toml')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# Where Cargo builds: `target` beside the sources, unless a config or CARGO_TARGET_DIR puts it
+# elsewhere (a faster disk).
+$built = (cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json).target_directory
 
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 $bin = Join-Path $cargoHome 'bin'
@@ -28,7 +31,7 @@ if (Test-Path $target) {
     $old = Join-Path $bin ("po.old-{0}.exe" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
     Move-Item $target $old -Force
 }
-Copy-Item (Join-Path $root 'target\local\po.exe') $target
+Copy-Item (Join-Path $built 'local\po.exe') $target
 Get-ChildItem $bin -Filter 'po.old*.exe' | ForEach-Object {
     try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch {}
 }

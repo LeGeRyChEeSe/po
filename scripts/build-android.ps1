@@ -35,7 +35,8 @@ try {
     cargo build -j 2 -p po-mobile
     if ($LASTEXITCODE) { throw 'host build failed' }
     $name = if ($IsWindows) { 'po_mobile.dll' } elseif ($IsMacOS) { 'libpo_mobile.dylib' } else { 'libpo_mobile.so' }
-    $lib = Get-Item (Join-Path $root "target/debug/$name")
+    $built = (cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json).target_directory
+    $lib = Get-Item (Join-Path $built "debug/$name")
     cargo run -j 2 -q -p po-mobile --features bindgen --bin uniffi-bindgen -- generate --library $lib.FullName --language kotlin --out-dir (Join-Path $app 'app/src/main/java') --no-format
     if ($LASTEXITCODE) { throw 'bindings failed' }
     Set-Location $app

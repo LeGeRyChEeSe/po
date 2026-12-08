@@ -670,6 +670,25 @@ impl Mirror {
             A::Delegated { model, agent, task, background } => E::Delegated { agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background },
             A::ModelDisabled { model, reason } => E::Error { text: po_i18n::t!("tui.model.disabled", model = model, reason = reason) },
             A::Notice(text) => E::Notice { text: text.clone() },
+            // Its start and its result in the conversation; while it runs, the activity line
+            // follows it every second.
+            A::Compaction { stage, text } => {
+                use po_agent::CompactionStage as S;
+                let status = {
+                    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.status.as_mut().map(|s| {
+                        s.dynamic_action = (*stage != S::Done).then(|| text.clone());
+                        s.clone()
+                    })
+                };
+                if let Some(status) = status {
+                    self.status(status);
+                }
+                if *stage == S::Running {
+                    return;
+                }
+                E::Notice { text: text.clone() }
+            }
             A::PackSwitch { role, model, stage } => E::Notice { text: po_agent::pack::describe(*role, model, stage) },
             // The pause has its banner, and its end its own heads from the session: nothing more
             // in the conversation, or it reads twice (reported).

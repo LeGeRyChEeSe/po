@@ -1712,6 +1712,19 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
         AgentEvent::Notice(text) => {
             println!("{}  · {}{}", palette.dim, po_term::width::sanitize_line(&text), palette.reset);
         }
+        // A compaction keeps one line, rewritten while it runs (nothing else is printed then), and
+        // ends on its result.
+        AgentEvent::Compaction { stage, text } => {
+            use std::io::Write as _;
+            let text = po_term::width::sanitize_line(&text);
+            match stage {
+                po_agent::CompactionStage::Done => println!("\r\x1b[2K{}  · {text}{}", palette.dim, palette.reset),
+                _ => {
+                    print!("\r\x1b[2K{}  · {text}{}", palette.dim, palette.reset);
+                    let _ = std::io::stdout().flush();
+                }
+            }
+        }
         AgentEvent::PackSwitch { role, model, stage } => {
             let text = po_agent::pack::describe(role, &model, &stage);
             println!("{}  · {}{}", palette.dim, po_term::width::sanitize_line(&text), palette.reset);

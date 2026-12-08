@@ -478,7 +478,15 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         }
         "/compacter" | "/compact" => {
             reply.dim(t!("cmd.compact.running"));
-            let (before, after, by_model) = agent.compact_now().await;
+            // Shown while it runs: the bar of the full screen follows it, the phone too.
+            let (before, after, by_model) = agent
+                .compact_now(&mut |event| {
+                    if let po_agent::AgentEvent::Compaction { stage, text } = &event {
+                        po_tui::set_progress((*stage != po_agent::CompactionStage::Done).then(|| text.clone()));
+                    }
+                    po_tui::control::mirror().agent(&event);
+                })
+                .await;
             if before == after {
                 reply.plain(t!("cmd.compact.already"));
             } else {
