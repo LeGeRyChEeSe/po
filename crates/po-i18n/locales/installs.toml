@@ -285,8 +285,12 @@ fr = "mémoire de conversation k8v4"
 en = "conversation memory k8v4"
 
 [optimize.s.mtp]
-fr = "brouillon MTP (au lieu de DFlash2)"
-en = "MTP drafter (instead of DFlash2)"
+fr = "brouillon MTP"
+en = "MTP drafter"
+
+[optimize.s.dflash2]
+fr = "brouillon DFlash2"
+en = "DFlash2 drafter"
 
 [optimize.s.adapt_async]
 fr = "cache d'experts réajusté en tâche de fond"

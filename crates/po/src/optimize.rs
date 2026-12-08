@@ -263,7 +263,10 @@ fn strata_tries(hardware: &po_local::Hardware, full: bool) -> Vec<(String, Vec<S
         (t!("optimize.s.default").to_owned(), Vec::new()),
         (t!("optimize.s.no_split").to_owned(), words(&["--split-engine", "off"])),
         (t!("optimize.s.kv_q4").to_owned(), words(&["--kv", "q4_0"])),
+        // Both drafters: which one a model starts with depends on it (DFlash2 for Qwen3.8, MTP for
+        // Qwen4 with DFlash2 as an option since 0.2.29), the one it uses already measured again.
         (t!("optimize.s.mtp").to_owned(), words(&["--drafting", "mtp"])),
+        (t!("optimize.s.dflash2").to_owned(), words(&["--drafting", "dflash2"])),
         // The expert cache re-balanced in the background while it writes, instead of between
         // windows: 95 % of the experts found on the card with it on the user's PC (2026-12-07).
         (t!("optimize.s.adapt_async").to_owned(), words(&["--set", "adapt-async=1"])),
