@@ -385,8 +385,8 @@ fr = "/optimize apply garde le meilleur pour ce modèle."
 en = "/optimize apply keeps the best for this model."
 
 [optimize.usage]
-fr = "po optimize <modèle> [contexte, ex. 64k] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle> · po optimize check <modèle> (après une mise à jour du moteur) · po optimize back <modèle>"
-en = "po optimize <model> [context, e.g. 64k] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model> · po optimize check <model> (after an engine update) · po optimize back <model>"
+fr = "po optimize <modèle> [contexte, ex. 64k] [complet] [vision] · po optimize list · po optimize show <modèle> · po optimize apply <modèle> [n° d'un réglage mesuré] · po optimize check <modèle> (après une mise à jour du moteur) · po optimize back <modèle>"
+en = "po optimize <model> [context, e.g. 64k] [full] [vision] · po optimize list · po optimize show <model> · po optimize apply <model> [number of a measured setting] · po optimize check <model> (after an engine update) · po optimize back <model>"
 
 [installs.strata.started]
 fr = "Installation de Strata (version recommandée par Po) en arrière-plan : /engines strata montre où elle en est."
@@ -621,3 +621,11 @@ en = " · copy: {n} wrong word(s)"
 [quality.repeats]
 fr = " · répétitions : {share} %"
 en = " · repeats: {share} %"
+
+[optimize.choose_strata_only]
+fr = "Choisir un autre réglage mesuré n'est possible que pour un modèle Strata : relancez l'optimisation pour un modèle llama.cpp."
+en = "Choosing another measured setting is for a Strata model only: run the optimization again for a llama.cpp model."
+
+[optimize.no_step]
+fr = "Pas de réglage mesuré n° {n} : po optimize show <modèle> les numérote."
+en = "No measured setting number {n}: po optimize show <model> numbers them."

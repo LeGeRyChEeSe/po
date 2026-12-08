@@ -764,10 +764,12 @@ pub fn describe(s: &OptimizeInfo) -> Vec<String> {
     if !s.running && s.best_label.is_some() && !s.applied {
         out.push(t!("optimize.not_applied").to_owned());
     }
-    for step in &s.steps {
+    // Numbered as `po optimize apply <model> <n>` takes them.
+    for (i, step) in s.steps.iter().enumerate() {
+        let n = i + 1;
         out.push(match (step.write_tps, &step.error) {
-            (Some(w), _) => format!("  {}{:<40} {w:>5.0} t/s · {:>5.0} t/s", if step.best { "★ " } else { "  " }, step.label, step.read_tps.unwrap_or(0.0)),
-            (_, Some(e)) => format!("    {:<40} {e}", step.label),
+            (Some(w), _) => format!("{n:>3}. {}{:<40} {w:>5.0} t/s · {:>5.0} t/s{}", if step.best { "★ " } else { "  " }, step.label, step.read_tps.unwrap_or(0.0), step.quality.as_ref().map(|q| format!(" · {}", crate::quality::text(q))).unwrap_or_default()),
+            (_, Some(e)) => format!("{n:>3}.   {:<40} {e}", step.label),
             _ => continue,
         });
     }
@@ -1260,6 +1262,55 @@ pub fn apply_saved(model: &str) -> Result<String, String> {
     apply_run(&s)
 }
 
+/// Makes the setting of measured step `n` (from 1, as `po optimize show` numbers them) the run's
+/// best, its measures averaged: the user keeps another setting than the fastest (one that answers
+/// better). Strata runs only: a llama.cpp step does not hold its cards and cache. What an engine
+/// update's check measures again is then that setting, and it counts as applied once kept.
+fn choose(o: &mut OptimizeInfo, n: usize) -> Result<(), String> {
+    if !o.strata {
+        return Err(t!("optimize.choose_strata_only").to_owned());
+    }
+    // A try of the run: its flags, or Strata's own settings (a check's step names the best instead).
+    let default = t!("optimize.s.default_detail").to_owned();
+    let step = o.steps.get(n.wrapping_sub(1)).filter(|s| s.write_tps.is_some() && (s.settings.starts_with("--") || s.settings == default)).cloned();
+    let step = step.ok_or_else(|| t!("optimize.no_step", n = n).to_owned())?;
+    let same: Vec<&OptimizeStep> = o.steps.iter().filter(|s| s.settings == step.settings && s.write_tps.is_some()).collect();
+    let average = |f: fn(&OptimizeStep) -> Option<f64>| {
+        let values: Vec<f64> = same.iter().filter_map(|s| f(s)).collect();
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+    };
+    let label = same.first().map(|s| s.label.clone()).unwrap_or(step.label.clone());
+    o.best_tuned = if step.settings == default { String::new() } else { step.settings.clone() };
+    o.best_write_tps = average(|s| s.write_tps);
+    o.best_read_tps = average(|s| s.read_tps);
+    o.best_quality = same.iter().rev().find_map(|s| s.quality.clone());
+    for s in o.steps.iter_mut() {
+        s.best = s.settings == step.settings;
+    }
+    o.best_label = Some(label);
+    // A check made for the former best says nothing of this one.
+    o.check = None;
+    Ok(())
+}
+
+/// `po optimize apply <model> <n>`: measured step `n` kept as the model's best, and applied.
+pub fn apply_step(model: &str, n: usize) -> Result<String, String> {
+    let mut list = load_store()?;
+    let machine = crate::machine_signature();
+    let o = list
+        .iter_mut()
+        .filter(|o| o.model.eq_ignore_ascii_case(model) && o.machine == machine)
+        .max_by(|a, b| a.date.cmp(&b.date))
+        .ok_or_else(|| t!("optimize.never", model = model).to_owned())?;
+    choose(o, n)?;
+    let chosen = o.clone();
+    save_all(&list)?;
+    if state().is_some_and(|s| s.model == chosen.model && s.date == chosen.date) {
+        *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(chosen.clone());
+    }
+    apply_run(&chosen)
+}
+
 fn apply_run(s: &OptimizeInfo) -> Result<String, String> {
     let label = s.best_label.clone().ok_or_else(|| t!("optimize.nothing").to_owned())?;
     let mut prefs = po_local::prefs::LocalPrefs::load();
@@ -1324,6 +1375,10 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
         }
         ["apply" | "appliquer", model] => {
             println!("{}", apply_saved(model)?);
+            return Ok(());
+        }
+        ["apply" | "appliquer", model, n] if n.parse::<usize>().is_ok() => {
+            println!("{}", apply_step(model, n.parse().unwrap_or(0))?);
             return Ok(());
         }
         // The kept best measured again on the engine build used now (after an update).
@@ -1477,6 +1532,38 @@ mod tests {
         kept_with(&mut list, &run("Mistral", "pc-b", false, "5"));
         assert_eq!(find_saved(&list, "Mistral", "pc-a").unwrap().machine, "pc-b");
         assert!(find_saved(&list, "Unknown", "pc-a").is_none());
+    }
+
+    #[test]
+    fn another_measured_setting_can_be_kept_as_the_best_its_measures_averaged() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let step = |label: &str, settings: &str, w: f64, q: Option<QualityScore>| OptimizeStep { label: label.into(), settings: settings.into(), write_tps: Some(w), read_tps: Some(1000.0), quality: q, ..Default::default() };
+        let mut o = OptimizeInfo {
+            strata: true,
+            best_label: Some("prior".into()),
+            best_tuned: "--set STRATA_ROUTE_PRIOR=1.5".into(),
+            check: Some(EngineCheck::default()),
+            steps: vec![
+                step("plain", t!("optimize.s.default_detail"), 54.0, Some(q(12, &[]))),
+                step("prior", "--set STRATA_ROUTE_PRIOR=1.5", 95.0, Some(q(11, &["rust"]))),
+                step("skip", "--set STRATA_ROUTE_TAIL_SKIP=7", 70.0, Some(q(12, &[]))),
+                step("skip again", "--set STRATA_ROUTE_TAIL_SKIP=7", 72.0, Some(q(12, &[]))),
+                step("check", "prior", 90.0, None),
+            ],
+            ..Default::default()
+        };
+        choose(&mut o, 4).unwrap();
+        assert_eq!(o.best_label.as_deref(), Some("skip"));
+        assert_eq!(o.best_tuned, "--set STRATA_ROUTE_TAIL_SKIP=7");
+        assert_eq!(o.best_write_tps, Some(71.0));
+        assert_eq!(o.best_quality, Some(q(12, &[])));
+        assert!(o.check.is_none(), "a check of the former best says nothing of it");
+        assert_eq!(o.steps.iter().filter(|s| s.best).count(), 2);
+        choose(&mut o, 1).unwrap();
+        assert_eq!(o.best_tuned, "", "Strata's own settings: no flag");
+        assert!(choose(&mut o, 5).is_err(), "a check's step is not a setting");
+        assert!(choose(&mut o, 9).is_err() && choose(&mut o, 0).is_err());
+        assert!(choose(&mut OptimizeInfo { strata: false, ..o.clone() }, 2).is_err());
     }
 
     #[test]
