@@ -492,25 +492,39 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     ranked.retain(|m| !changes_answers(&m.1) || qualities.iter().any(|(l, _)| *l == m.0));
     let chosen = pick_by_quality(&ranked.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
     let mut best = ranked.into_iter().find(|m| Some(&m.0) == chosen.as_ref());
-    // Where the pictures are read, on the best setting: on the processor, on the model's card
-    // (Strata's launcher puts its reader on no other card). Kept when read right at little cost.
+    // Where the pictures are read, on the best setting: on the processor, on the model's card, on
+    // a card it does not use. Kept when read right at little cost.
     let mut picture_place: Option<String> = None;
     if pictures
         && let Some((label, flags, (w, _))) = best.clone()
         && !CANCEL.load(std::sync::atomic::Ordering::Relaxed)
     {
         let mut tried: Vec<(String, PictureTry)> = Vec::new();
-        for place in ["cpu", "gpu"] {
+        let mut extras: Vec<Vec<String>> = Vec::new();
+        // The processor, the model's card, and each card the model does not use (the reader alone
+        // there, as the user's own Strata had it on the 3070 Ti).
+        let mut places: Vec<(String, String, Vec<String>)> = vec![
+            ("cpu".into(), t!("optimize.v.strata_cpu", label = label.clone()).to_owned(), vec!["--vision".into(), "cpu".into()]),
+            ("gpu".into(), t!("optimize.v.strata_gpu", label = label.clone()).to_owned(), vec!["--vision".into(), "gpu".into()]),
+        ];
+        let engine_cards = po_local::install::strata_engine_cards(&model);
+        if !engine_cards.is_empty() {
+            for gpu in hardware.gpus.iter().filter(|g| g.index.is_some_and(|i| !engine_cards.contains(&i))) {
+                let index = gpu.index.unwrap_or(0);
+                let name = gpu.name.replace("NVIDIA ", "").replace("GeForce ", "");
+                places.push((index.to_string(), t!("optimize.v.strata_spare", label = label.clone(), card = name).to_owned(), vec!["--vision-card".into(), index.to_string()]));
+            }
+        }
+        for (place, shown, extra) in places {
             if CANCEL.load(std::sync::atomic::Ordering::Relaxed) || cards_taken(&at_start) {
                 break;
             }
-            let shown = if place == "cpu" { t!("optimize.v.strata_cpu", label = label.clone()).to_owned() } else { t!("optimize.v.strata_gpu", label = label.clone()).to_owned() };
             update(|s| {
                 s.current = Some(shown.clone());
                 s.total = s.done + 1;
             });
             let mut try_flags = flags.clone();
-            try_flags.extend(["--vision".to_owned(), place.to_owned()]);
+            try_flags.extend(extra.iter().cloned());
             let outcome = strata_picture_try(&run, &try_flags).await;
             let (write, read, error, label_done) = match &outcome {
                 Ok(((tw, tr), (secs, right))) => {
@@ -527,13 +541,14 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
                 s.elapsed_secs = started.elapsed().as_secs();
             });
             if let Ok(m) = outcome {
-                tried.push((place.to_owned(), m));
+                tried.push((place.clone(), m));
+                extras.push(extra);
             }
         }
         if let Some(i) = pick_picture_place(w, &tried) {
             let (place, ((tw, tr), _)) = tried[i].clone();
             let mut kept = flags.clone();
-            kept.extend(["--vision".to_owned(), place.clone()]);
+            kept.extend(extras[i].iter().cloned());
             best = Some((label, kept, (tw, tr)));
             picture_place = Some(place);
         }

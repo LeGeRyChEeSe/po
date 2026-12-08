@@ -596,31 +596,98 @@ pub fn user_picture_reader(model: &StrataModel) -> Option<PathBuf> {
     found(dir).or_else(|| dir.parent().and_then(found))
 }
 
-/// Puts the user's picture reader where the Strata Po installed looks for it (`<data>/models/`,
-/// beside the model's folder): a link to their file, else a copy made once (another disk, links
-/// not allowed). Without it, Strata downloaded its own copy (907 MB for Qwen3.8-Flash-Next) while
-/// the user's was there. Its finish mark (`.done`) goes with it.
-fn share_picture_reader(reader: &Path, models: &Path) -> Result<(), String> {
-    let name = reader.file_name().ok_or("no file name")?;
-    let target = models.join(name);
-    if !target.is_file() {
-        std::fs::create_dir_all(models).map_err(|e| e.to_string())?;
-        #[cfg(windows)]
-        let linked = std::os::windows::fs::symlink_file(reader, &target).is_ok();
-        #[cfg(unix)]
-        let linked = std::os::unix::fs::symlink(reader, &target).is_ok();
-        if !linked {
-            let part = target.with_extension("gguf.po-part");
-            std::fs::copy(reader, &part).map_err(|e| e.to_string())?;
-            std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
+/// Where the pictures of a model of the Strata Po installed are read, written into its installed
+/// run config (`install/strata-<model>.json`) the way the user's own Strata did it by hand:
+/// `vision.cuda_device` puts the reader alone on a card the model does not use (the server's own
+/// setting, #408; the 3070 Ti beside a model on the 4070 SUPER, 2026-10-13), and `vision.mmproj`
+/// names the user's picture file, read where it is. Strata's setup rebuilds that section at every
+/// start but carries over the keys it does not write and a picture file of the user's own
+/// (`carry_over`): what is written here stays. `card` None: the reader where Strata puts it (an
+/// earlier card taken out). Returns whether the file changed.
+pub fn place_picture_reader(config: &Path, reader: Option<&Path>, card: Option<u32>) -> Result<bool, String> {
+    let text = std::fs::read_to_string(config).map_err(|e| e.to_string())?;
+    let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let object = value.as_object_mut().ok_or("not a JSON object")?;
+    let mut vision = object.get("vision").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+    let before = vision.clone();
+    match card {
+        Some(card) => {
+            vision.insert("cuda_device".into(), serde_json::Value::from(card));
+        }
+        None => {
+            vision.remove("cuda_device");
         }
     }
-    let mark = PathBuf::from(format!("{}.done", reader.display()));
-    let mark_target = PathBuf::from(format!("{}.done", target.display()));
-    if mark.is_file() && !mark_target.is_file() {
-        std::fs::copy(&mark, &mark_target).map_err(|e| e.to_string())?;
+    if let Some(reader) = reader {
+        vision.insert("mmproj".into(), serde_json::Value::String(reader.display().to_string()));
     }
-    Ok(())
+    if vision == before {
+        return Ok(false);
+    }
+    if vision.is_empty() {
+        object.remove("vision");
+    } else {
+        object.insert("vision".into(), serde_json::Value::Object(vision));
+    }
+    let fresh = config.with_extension("json.po-new");
+    std::fs::write(&fresh, serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&fresh, config).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Pictures off: a vision section holding only what Po wrote there ([`place_picture_reader`]) is
+/// taken out, so that no start reads half a section. One Strata's setup wrote is left as it is.
+pub fn clear_picture_reader(config: &Path) -> Result<bool, String> {
+    let text = std::fs::read_to_string(config).map_err(|e| e.to_string())?;
+    let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let object = value.as_object_mut().ok_or("not a JSON object")?;
+    let only_po = object.get("vision").and_then(|v| v.as_object()).is_some_and(|v| v.keys().all(|k| k == "mmproj" || k == "cuda_device"));
+    if !only_po {
+        return Ok(false);
+    }
+    object.remove("vision");
+    let fresh = config.with_extension("json.po-new");
+    std::fs::write(&fresh, serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&fresh, config).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// The installed run config of a model of the Strata Po installed, if it has one.
+fn installed_config(model: &StrataModel) -> Option<PathBuf> {
+    Some(engine_dir(STRATA).join("install").join(format!("strata-{}.json", model.profile_key()))).filter(|p| p.is_file())
+}
+
+/// The cards the installed run config of a model puts its engine on (`"gpu"`: a number or a list).
+pub fn strata_engine_cards(model: &StrataModel) -> Vec<u32> {
+    let Some(value) = installed_config(model).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
+        return Vec::new();
+    };
+    match &value["gpu"] {
+        serde_json::Value::Array(list) => list.iter().filter_map(|v| v.as_u64()).filter_map(|v| u32::try_from(v).ok()).collect(),
+        v => v.as_u64().and_then(|v| u32::try_from(v).ok()).into_iter().collect(),
+    }
+}
+
+/// `--vision-card N` (Po's own, never given to Strata) taken out of kept flags: the card asked for
+/// the pictures, and the flags left, with `--vision gpu` when it is there.
+fn take_vision_card(extra: &[String]) -> (Option<u32>, Vec<String>) {
+    let mut out = Vec::new();
+    let mut card = None;
+    let mut words = extra.iter();
+    while let Some(w) = words.next() {
+        if w == "--vision-card" {
+            card = words.next().and_then(|n| n.parse().ok());
+        } else {
+            out.push(w.clone());
+        }
+    }
+    if card.is_some() {
+        match out.iter().position(|w| w == "--vision") {
+            Some(i) if i + 1 < out.len() => out[i + 1] = "gpu".into(),
+            _ => out.extend(["--vision".into(), "gpu".into()]),
+        }
+    }
+    (card, out)
 }
 
 /// The context a model starts with when its settings name none, in thousands of tokens: the one its
@@ -794,10 +861,17 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
             (None, own.size.to_lowercase(), Some(own.family.clone()), own.data_dir.clone())
         }
     };
-    // Pictures asked (a kept setting): the user's reader, where Strata looks, rather than a download.
+    // Pictures asked (a kept setting): the user's picture file read where it is, and the reader on
+    // the card asked for (or where Strata puts it).
+    let (card, extra) = take_vision_card(extra);
+    let extra = &extra[..];
     let pictures = extra.iter().position(|e| e == "--vision").and_then(|i| extra.get(i + 1)).is_some_and(|v| v != "off");
-    if pictures && let Some(reader) = user_picture_reader(model) {
-        share_picture_reader(&reader, &data.join("models"))?;
+    if let Some(config) = installed_config(model) {
+        if pictures {
+            place_picture_reader(&config, user_picture_reader(model).as_deref(), card)?;
+        } else {
+            clear_picture_reader(&config)?;
+        }
     }
     let data = data.display().to_string();
     let mut args: Vec<&str> = vec!["launch"];
@@ -1271,23 +1345,37 @@ mod tests {
     }
 
     #[test]
-    fn the_user_s_picture_reader_is_put_where_strata_looks_once() {
+    fn the_pictures_go_on_the_card_asked_for_their_file_read_where_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let theirs = dir.path().join("theirs").join("models");
         std::fs::create_dir_all(theirs.join("IQ3_XXS")).unwrap();
         std::fs::write(theirs.join("mmproj-M-BF16.gguf"), b"reader").unwrap();
-        std::fs::write(theirs.join("mmproj-M-BF16.gguf.done"), b"sha").unwrap();
         let model = StrataModel::Files { dir: theirs.join("IQ3_XXS"), size: "iq3_xxs".into(), learned: None };
         let reader = user_picture_reader(&model).unwrap();
         assert_eq!(reader, theirs.join("mmproj-M-BF16.gguf"), "found in the folder above the model's");
-        let po = dir.path().join("po").join("models");
-        share_picture_reader(&reader, &po).unwrap();
-        assert_eq!(std::fs::read(po.join("mmproj-M-BF16.gguf")).unwrap(), b"reader");
-        assert!(po.join("mmproj-M-BF16.gguf.done").is_file());
-        share_picture_reader(&reader, &po).unwrap();
-        assert_eq!(std::fs::read(&reader).unwrap(), b"reader", "theirs untouched");
         let own = StrataModel::Own(crate::strata::PoLaunch { family: "f".into(), size: "s".into(), data_dir: dir.path().into() });
         assert!(user_picture_reader(&own).is_none(), "a model Strata downloaded has its own");
+
+        let config = dir.path().join("strata-iq3_xxs.json");
+        std::fs::write(&config, r#"{"args": ["--kv", "int8"], "gpu": 1, "vision": {"exe": "v.exe", "max_tokens": 300}}"#).unwrap();
+        assert!(place_picture_reader(&config, Some(&reader), Some(0)).unwrap());
+        let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(read()["vision"]["cuda_device"], 0);
+        assert_eq!(read()["vision"]["mmproj"], reader.display().to_string());
+        assert_eq!(read()["vision"]["max_tokens"], 300, "the rest of the section stays");
+        assert_eq!(read()["gpu"], 1);
+        assert!(!place_picture_reader(&config, Some(&reader), Some(0)).unwrap(), "unchanged: not written");
+        assert!(place_picture_reader(&config, None, None).unwrap());
+        assert!(read()["vision"].get("cuda_device").is_none(), "no card asked: Strata's choice");
+        assert!(!clear_picture_reader(&config).unwrap(), "a section Strata wrote stays");
+        std::fs::write(&config, r#"{"args": [], "vision": {"mmproj": "m.gguf", "cuda_device": 0}}"#).unwrap();
+        assert!(clear_picture_reader(&config).unwrap());
+        assert!(read().get("vision").is_none(), "only Po's: taken out with the pictures off");
+
+        let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+        assert_eq!(take_vision_card(&words(&["--set", "a=1", "--vision-card", "0"])), (Some(0), words(&["--set", "a=1", "--vision", "gpu"])));
+        assert_eq!(take_vision_card(&words(&["--vision", "cpu", "--vision-card", "2"])), (Some(2), words(&["--vision", "gpu"])));
+        assert_eq!(take_vision_card(&words(&["--vision", "cpu"])), (None, words(&["--vision", "cpu"])));
     }
 
     #[test]

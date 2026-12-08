@@ -645,3 +645,7 @@ en = "picture read right in {secs} s"
 [optimize.v.read_wrong]
 fr = "image mal lue ({secs} s)"
 en = "picture read wrong ({secs} s)"
+
+[optimize.v.strata_spare]
+fr = "{label} · images lues par la {card} (carte libre)"
+en = "{label} · pictures read by the {card} (spare card)"
