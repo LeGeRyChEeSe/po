@@ -579,6 +579,22 @@ impl StrataModel {
     }
 }
 
+/// The context a model starts with when its settings name none, in thousands of tokens: the one its
+/// own run config gives (`--max-context`: the user's Strata config, 131072 for theirs), else 64.
+/// Before, always 64: a model set up for 128k started at half of it (2026-12-08).
+pub fn default_context_k(config: &crate::strata::RunConfig) -> u32 {
+    std::fs::read_to_string(&config.path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| {
+            let args: Vec<String> = v["args"].as_array()?.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+            let at = args.iter().position(|a| a == "--max-context")?;
+            args.get(at + 1)?.parse::<u32>().ok()
+        })
+        .map(|tokens| (tokens / 1024).max(8))
+        .unwrap_or(64)
+}
+
 /// The shape of a Strata expert profile (`STRP`: version, layers, experts, slots, pairs, then the
 /// ranked pairs and a table per layer), when the file is a whole one.
 fn profile_shape(path: &Path) -> Option<(u32, u32)> {
@@ -1203,6 +1219,33 @@ mod tests {
         bytes.extend(first.to_le_bytes());
         bytes.resize(24 + 4 * pairs as usize + 4 * (layers * experts) as usize, 0);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_model_without_a_context_of_its_own_starts_with_its_config_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = |args: &str| {
+            let path = dir.path().join("strata-iq3_xxs.json");
+            std::fs::write(&path, format!(r#"{{"args": {args}}}"#)).unwrap();
+            crate::strata::RunConfig {
+                path,
+                tag: "iq3_xxs".into(),
+                model_name: "m".into(),
+                port: 8080,
+                model_files: Vec::new(),
+                missing: Vec::new(),
+                shard1_bytes: 0,
+                size_bytes: 0,
+                quant: None,
+                gpus: Vec::new(),
+                engine_exe: None,
+                mtp: false,
+                variant: None,
+                po_launch: None,
+            }
+        };
+        assert_eq!(default_context_k(&config(r#"["--kv", "int8", "--max-context", "131072"]"#)), 128);
+        assert_eq!(default_context_k(&config(r#"["--kv", "int8"]"#)), 64);
     }
 
     #[test]

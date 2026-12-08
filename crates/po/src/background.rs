@@ -625,7 +625,7 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 && let Some(program) = po_local::install::active_strata()
             {
                 let model = po_local::install::StrataModel::of(config).ok_or_else(|| po_i18n::t!("engines.strata.missing").to_owned())?;
-                let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
+                let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or_else(|| po_local::install::default_context_k(config));
                 let port = po_local::install::PO_STRATA_PORT;
                 println!("{}", po_i18n::t!("engines.strata.po_starting", model = name, port = port));
                 let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();

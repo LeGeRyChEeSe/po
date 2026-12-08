@@ -1256,7 +1256,7 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
         reply.warn(t!("engines.strata.missing"));
         return;
     };
-    let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or(64);
+    let context_k = profile.context.map(|c| (c / 1024).max(8)).unwrap_or_else(|| po_local::install::default_context_k(config));
     let port = po_local::install::PO_STRATA_PORT;
     if let Some(server) = engines.strata_server.take() {
         reply.dim(t!("engines.strata.switching", model = server.config.model_name));
