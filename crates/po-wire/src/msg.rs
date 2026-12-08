@@ -368,6 +368,13 @@ pub struct QualityScore {
     pub total: u32,
     /// The questions missed, by name (`needle-end`: a fact of the long text).
     pub missed: Vec<String>,
+    /// Words wrong in a paragraph copied after a long text (spelling, accents, a word changed):
+    /// what an engine setting that changes the routing damages first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_errors: Option<u32>,
+    /// The share of a long written answer's 4-word runs said more than once, in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<f32>,
 }
 
 /// A kept optimization's best setting measured again on another engine build.

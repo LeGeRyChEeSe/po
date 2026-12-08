@@ -1,6 +1,8 @@
 //! A short check of a model's answers: questions with one right answer each, asked at temperature
 //! 0 with its thinking off, and facts to find back in a long text (what a smaller cache or a new
-//! engine build damages first). Not a benchmark of the model: the same questions asked of the
+//! engine build damages first), then a paragraph to copy word for word after a long text and a
+//! long answer to write (spelling and repetitions: what a setting that changes the experts a
+//! word goes through damages first, 2026-12-08). Not a benchmark of the model: the same questions asked of the
 //! same model under two settings, or two engine builds, tell whether one answers worse.
 
 use po_wire::QualityScore;
@@ -30,6 +32,51 @@ const NEEDLES: &[(&str, &str, &str)] = &[
     ("needle-start", "The blue key of the archive is 4821.", "4821"),
     ("needle-end", "The red key of the archive is 9055.", "9055"),
 ];
+
+/// A paragraph to copy as it is: accents, apostrophes, numbers, words a model may "correct".
+const COPY: &str = "Le cache d'experts garde sur la carte graphique les parties du modèle qu'on utilise le plus souvent. \
+Quand une requête arrive, le moteur vérifie d'abord si l'expert demandé est déjà présent ; sinon, il le lit en mémoire vive, \
+ce qui coûte quelques millisecondes. Après 4 821 requêtes, la proportion d'experts trouvés atteignait 72 %, \
+mais elle dépendait beaucoup du sujet : les questions de géographie, d'orthographe ou de cuisine sollicitaient \
+des experts différents de ceux du code. Il faudrait réécrire régulièrement le profil appris, sans pour autant oublier \
+les habitudes anciennes, afin que les conversations à venir bénéficient elles aussi de cet apprentissage.";
+
+/// What is asked for the long written answer.
+const ESSAY: &str = "Explique en français, en environ 400 mots et en plusieurs paragraphes, comment un navigateur web affiche une page, \
+de la saisie de l'adresse jusqu'à l'affichage. Écris un texte suivi, sans liste ni titre.";
+
+/// Words of a text as they are compared: punctuation around them left out, case kept.
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_owned()).filter(|w| !w.is_empty()).collect()
+}
+
+/// How many words of `copy` differ from `source`: changed, missing or added (edit distance in words).
+fn copy_errors(source: &str, copy: &str) -> u32 {
+    let (a, b) = (words(source), words(copy));
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut diagonal = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let up = row[j];
+            row[j] = if a[i - 1] == b[j - 1] { diagonal } else { 1 + diagonal.min(up).min(row[j - 1]) };
+            diagonal = up;
+        }
+    }
+    row[b.len()] as u32
+}
+
+/// The share of a text's 4-word runs that come again, in percent (0: none repeated).
+fn repeats(text: &str) -> f32 {
+    let w: Vec<String> = words(text).into_iter().map(|w| w.to_lowercase()).collect();
+    if w.len() < 8 {
+        return 0.0;
+    }
+    let runs: Vec<&[String]> = w.windows(4).collect();
+    let distinct: std::collections::HashSet<&[String]> = runs.iter().copied().collect();
+    let share = 100.0 * (runs.len() - distinct.len()) as f32 / runs.len() as f32;
+    (share * 10.0).round() / 10.0
+}
 
 /// The numbers of a text in order, thousands written apart read whole ("10,800", "10 800").
 fn numbers(text: &str) -> Vec<String> {
@@ -107,6 +154,12 @@ pub async fn probe(port: u16) -> Result<QualityScore, String> {
             score.missed.push((*name).to_owned());
         }
     }
+    // The paragraph copied after the long text: the answer only, a reply that failed is all wrong.
+    let prompt = format!("{haystack}\n\nIgnore le texte ci-dessus. Recopie exactement le paragraphe suivant, mot pour mot, sans rien corriger ni ajouter :\n\n{COPY}");
+    let copied = crate::bench::ask(&client, port, &prompt, 400).await.map(|r| r.text).unwrap_or_default();
+    score.copy_errors = Some(copy_errors(COPY, copied.rsplit("</think>").next().unwrap_or(&copied)));
+    let essay = crate::bench::ask(&client, port, ESSAY, 900).await.map(|r| r.text).unwrap_or_default();
+    score.repeats = Some(repeats(essay.rsplit("</think>").next().unwrap_or(&essay)));
     Ok(score)
 }
 
@@ -114,12 +167,23 @@ pub async fn probe(port: u16) -> Result<QualityScore, String> {
 /// text lost (one question may flip between two runs; a fact found is found).
 pub fn worse(new: &QualityScore, reference: &QualityScore) -> bool {
     let lost_needle = new.missed.iter().any(|m| m.starts_with("needle") && !reference.missed.contains(m));
-    new.right + 1 < reference.right || lost_needle
+    // A word may flip between two runs; two more wrong is a setting that writes worse.
+    let misspells = matches!((new.copy_errors, reference.copy_errors), (Some(n), Some(r)) if n > r + 1);
+    // Repetitions: five points more of the answer said again.
+    let repeats = matches!((new.repeats, reference.repeats), (Some(n), Some(r)) if n > r + 5.0);
+    new.right + 1 < reference.right || lost_needle || misspells || repeats
 }
 
 /// "11/12" and what was missed.
 pub fn text(q: &QualityScore) -> String {
-    if q.missed.is_empty() { format!("{}/{}", q.right, q.total) } else { format!("{}/{} ({})", q.right, q.total, q.missed.join(", ")) }
+    let mut out = if q.missed.is_empty() { format!("{}/{}", q.right, q.total) } else { format!("{}/{} ({})", q.right, q.total, q.missed.join(", ")) };
+    if let Some(errors) = q.copy_errors {
+        out.push_str(&po_i18n::t!("quality.copy_errors", n = errors));
+    }
+    if let Some(share) = q.repeats {
+        out.push_str(&po_i18n::t!("quality.repeats", share = format!("{share:.0}")));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -146,10 +210,28 @@ mod tests {
 
     #[test]
     fn worse_is_two_questions_more_missed_or_a_fact_lost() {
-        let q = |right: u32, missed: &[&str]| QualityScore { right, total: 12, missed: missed.iter().map(|m| (*m).to_owned()).collect() };
+        let q = |right: u32, missed: &[&str]| QualityScore { right, total: 12, missed: missed.iter().map(|m| (*m).to_owned()).collect(), ..Default::default() };
         assert!(!worse(&q(10, &["a", "b"]), &q(11, &["a"])), "one flip");
         assert!(worse(&q(9, &["a", "b", "c"]), &q(11, &["a"])));
         assert!(worse(&q(11, &["needle-end"]), &q(11, &["a"])), "a fact lost");
         assert!(!worse(&q(11, &["needle-end"]), &q(11, &["needle-end"])), "lost before too");
+    }
+
+    #[test]
+    fn a_copy_is_judged_by_its_wrong_words_and_an_answer_by_what_it_says_again() {
+        assert_eq!(copy_errors(COPY, COPY), 0);
+        assert_eq!(copy_errors(COPY, &format!("« {COPY} »")), 0, "quotes around it are not words");
+        let typo = COPY.replace("modèle", "modéle").replace("vérifie", "verifie");
+        assert_eq!(copy_errors(COPY, &typo), 2);
+        assert_eq!(copy_errors(COPY, &COPY.replace(" sinon,", "")), 1);
+        assert_eq!(copy_errors(COPY, ""), words(COPY).len() as u32);
+        assert_eq!(repeats("un deux trois quatre cinq six sept huit neuf dix"), 0.0);
+        let looping = "le moteur lit la page puis ".repeat(10);
+        assert!(repeats(&looping) > 50.0);
+        let base = QualityScore { right: 12, total: 12, copy_errors: Some(0), repeats: Some(1.0), ..Default::default() };
+        assert!(!worse(&QualityScore { copy_errors: Some(1), repeats: Some(4.0), ..base.clone() }, &base), "one word may flip");
+        assert!(worse(&QualityScore { copy_errors: Some(3), ..base.clone() }, &base));
+        assert!(worse(&QualityScore { repeats: Some(12.0), ..base.clone() }, &base));
+        assert!(!worse(&QualityScore { copy_errors: None, repeats: None, ..base.clone() }, &base), "not measured: not judged");
     }
 }

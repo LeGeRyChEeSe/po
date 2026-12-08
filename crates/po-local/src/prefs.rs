@@ -141,7 +141,7 @@ pub const TUNED_FLAGS: &[&str] = &[
 
 /// The engine settings an optimization of Strata may keep through `--set KEY=VALUE`: never a
 /// file it reads or writes.
-pub const TUNED_SETS: &[&str] = &["adapt-async"];
+pub const TUNED_SETS: &[&str] = &["adapt-async", "STRATA_ROUTE_PRIOR", "STRATA_ROUTE_TAIL_SKIP"];
 
 /// The flags of a kept optimization that say how many layers (and experts) go on the cards: true
 /// only on the cards they were measured with.

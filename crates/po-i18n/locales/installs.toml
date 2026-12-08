@@ -605,3 +605,19 @@ en = "The server answered none of the answers check's questions."
 [optimize.check_cancelled]
 fr = "Vérification arrêtée : rien n'en est gardé."
 en = "Check stopped: nothing of it is kept."
+
+[optimize.s.route_prior]
+fr = "préférer les experts déjà sur la carte (change les réponses)"
+en = "prefer the experts already on the card (changes the answers)"
+
+[optimize.s.tail_skip]
+fr = "sauter les experts peu utiles absents de la carte (change les réponses)"
+en = "skip little-used experts not on the card (changes the answers)"
+
+[quality.copy_errors]
+fr = " · recopie : {n} mot(s) faux"
+en = " · copy: {n} wrong word(s)"
+
+[quality.repeats]
+fr = " · répétitions : {share} %"
+en = " · repeats: {share} %"

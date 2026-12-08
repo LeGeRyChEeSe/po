@@ -252,6 +252,11 @@ fn strata_tries(hardware: &po_local::Hardware, full: bool) -> Vec<(String, Vec<S
         // The expert cache re-balanced in the background while it writes, instead of between
         // windows: 95 % of the experts found on the card with it on the user's PC (2026-12-07).
         (t!("optimize.s.adapt_async").to_owned(), words(&["--set", "adapt-async=1"])),
+        // What made the user's own Strata write ~87 t/s instead of ~60 (2026-12-08), off by default
+        // in Strata since they change the experts a word goes through: it can repeat itself in long
+        // sessions, and the user saw recurring spelling mistakes then. Their answers always checked.
+        (t!("optimize.s.route_prior").to_owned(), words(&["--set", "STRATA_ROUTE_PRIOR=1.5"])),
+        (t!("optimize.s.tail_skip").to_owned(), words(&["--set", "STRATA_ROUTE_TAIL_SKIP=7"])),
     ];
     let mut cards: Vec<&po_local::Gpu> = hardware.gpus.iter().filter(|g| g.index.is_some()).collect();
     cards.sort_by_key(|g| std::cmp::Reverse(g.vram_total_mib));
@@ -266,6 +271,12 @@ fn strata_tries(hardware: &po_local::Hardware, full: bool) -> Vec<(String, Vec<S
         out.push((t!("optimize.s.kv_k8v4").to_owned(), words(&["--kv", "k8v4"])));
     }
     out
+}
+
+/// Whether a setting changes what the model answers (not only how fast): its answers are then
+/// always checked, and it never wins unchecked.
+fn changes_answers(flags: &[String]) -> bool {
+    flags.iter().any(|f| f.starts_with("STRATA_ROUTE") || f == "--kv")
 }
 
 /// A setting measured: its name, its flags, its writing and reading speeds.
@@ -374,7 +385,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
         // The plainest (Strata's own settings, the first) and the last ones in the running: their answers checked.
-        let probe = measured.is_empty() && failed.is_empty() || again;
+        let probe = measured.is_empty() && failed.is_empty() || again || changes_answers(&flags);
         // The plain setting is the first try only: another one never stands in for it.
         let first = !again && measured.is_empty() && failed.is_empty();
         let mut quality = None;
@@ -435,6 +446,8 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     // The fastest whose answers are not worse than with Strata's own settings.
     let mut ranked = eligible(&measured, &failed);
     ranked.sort_by(|a, b| score(b.2).total_cmp(&score(a.2)));
+    // One that changes the answers and could not be checked is out.
+    ranked.retain(|m| !changes_answers(&m.1) || qualities.iter().any(|(l, _)| *l == m.0));
     let chosen = pick_by_quality(&ranked.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref());
     let best = ranked.into_iter().find(|m| Some(&m.0) == chosen.as_ref());
     let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
@@ -1387,7 +1400,7 @@ mod tests {
     use super::*;
 
     fn q(right: u32, missed: &[&str]) -> QualityScore {
-        QualityScore { right, total: 12, missed: missed.iter().map(|m| (*m).to_owned()).collect() }
+        QualityScore { right, total: 12, missed: missed.iter().map(|m| (*m).to_owned()).collect(), ..Default::default() }
     }
 
     #[test]
