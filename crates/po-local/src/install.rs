@@ -684,6 +684,16 @@ pub fn strata_engine_cards(model: &StrataModel) -> Vec<u32> {
 
 /// `--vision-card N` (Po's own, never given to Strata) taken out of kept flags: the card asked for
 /// the pictures, and the flags left, with `--vision gpu` when it is there.
+/// Strata's launcher keeps the drafter a launch named for the next ones (its launch config's
+/// "drafting"): an optimization's MTP try left Qwen3.8 on MTP instead of the drafter Strata picks
+/// (2026-12-08). Always named, then: the one kept, else Strata's own choice (`auto`).
+fn with_named_drafter(mut extra: Vec<String>) -> Vec<String> {
+    if !extra.iter().any(|e| e == "--drafting") {
+        extra.extend(["--drafting".to_owned(), "auto".to_owned()]);
+    }
+    extra
+}
+
 fn take_vision_card(extra: &[String]) -> (Option<u32>, Vec<String>) {
     let mut out = Vec::new();
     let mut card = None;
@@ -903,6 +913,7 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
     // Pictures asked (a kept setting): the user's picture file read where it is, and the reader on
     // the card asked for (or where Strata puts it).
     let (card, extra) = take_vision_card(extra);
+    let extra = with_named_drafter(extra);
     let extra = &extra[..];
     let pictures = extra.iter().position(|e| e == "--vision").and_then(|i| extra.get(i + 1)).is_some_and(|v| v != "off");
     if let Some(config) = installed_config(model) {
@@ -1436,6 +1447,8 @@ mod tests {
         assert_eq!(take_vision_card(&words(&["--set", "a=1", "--vision-card", "0"])), (Some(0), words(&["--set", "a=1", "--vision", "gpu"])));
         assert_eq!(take_vision_card(&words(&["--vision", "cpu", "--vision-card", "2"])), (Some(2), words(&["--vision", "gpu"])));
         assert_eq!(take_vision_card(&words(&["--vision", "cpu"])), (None, words(&["--vision", "cpu"])));
+        assert_eq!(with_named_drafter(words(&["--set", "a=1"])), words(&["--set", "a=1", "--drafting", "auto"]), "no drafter kept: Strata's choice, named");
+        assert_eq!(with_named_drafter(words(&["--drafting", "dflash2"])), words(&["--drafting", "dflash2"]));
     }
 
     #[test]
