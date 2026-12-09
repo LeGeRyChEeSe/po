@@ -921,7 +921,7 @@
     <string name="ops_redo_machine">Measured on other hardware: to redo here</string>
     <string name="ops_redo_engine">Optimized with %1$s, Po now uses %2$s: to check</string>
     <string name="ops_redo">Measure no longer sure: to redo</string>
-    <string name="ops_not_used">Optimized, its best not used yet: %1$s</string>
+    <string name="ops_not_used">Optimized · best measured, not used: %1$s</string>
     <string name="ops_done_on">Optimized on %1$s · %2$s</string>
     <string name="ops_speed">writes %1$d t/s</string>
     <string name="ops_wait">Waits for the optimization running</string>

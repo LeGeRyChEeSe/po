@@ -40,9 +40,13 @@ private enum class Standing { Running, Never, Redo, NotUsed, Done }
 
 private data class Entry(val model: ModelChoiceRec, val kept: OptimizeRec?, val standing: Standing)
 
-/** The optimization kept for a model: on this PC first, by its name or the one it was asked under. */
+/**
+ * The optimization kept for a model, as the PC finds it: by its id or the name it was asked
+ * under, whatever the case, this PC's first. Never by its label: two files of a model share it
+ * (seen: a llama.cpp run shown for the Strata build of Qwen4).
+ */
 private fun keptFor(m: ModelChoiceRec, all: List<OptimizeRec>): OptimizeRec? =
-    all.filter { it.model == m.id || it.asked == m.id || it.model == m.label }.minByOrNull { if (it.otherMachine) 1 else 0 }
+    all.filter { it.model.equals(m.id, ignoreCase = true) || it.asked.equals(m.id, ignoreCase = true) }.minByOrNull { if (it.otherMachine) 1 else 0 }
 
 private fun standingOf(m: ModelChoiceRec, kept: OptimizeRec?, running: Boolean): Standing = when {
     running -> Standing.Running
@@ -85,9 +89,10 @@ fun OptimizationsScreen(state: AppState, pc: String) {
         Entry(m, kept, standingOf(m, kept, running && state.optimizeIsFor(pc, m.id)))
     }
     // Worth doing first: the default model, the favourites, the most used; never done before redo.
-    val todo = rows.filter { it.standing == Standing.Never || it.standing == Standing.Redo || it.standing == Standing.NotUsed }
+    // A best not used is done: the setting kept may be the user's choice (one that answers better).
+    val todo = rows.filter { it.standing == Standing.Never || it.standing == Standing.Redo }
         .sortedWith(compareByDescending<Entry> { it.model.default }.thenByDescending { it.model.favorite }.thenByDescending { it.model.measuredAnswers }.thenBy { it.standing.ordinal })
-    val done = rows.filter { it.standing == Standing.Done }.sortedByDescending { it.kept?.date ?: "" }
+    val done = rows.filter { it.standing == Standing.Done || it.standing == Standing.NotUsed }.sortedByDescending { it.kept?.date ?: "" }
     Ground {
         Box(Modifier.fillMaxSize()) {
             DotSky()
@@ -99,6 +104,14 @@ fun OptimizationsScreen(state: AppState, pc: String) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (o != null && running) item { RunningCard(state, pc, o) }
+                    // A start refused (a model loaded, the cards taken) or a run that failed: said here,
+                    // where it was asked (seen: a touch on Optimize that did nothing visible).
+                    if (o != null && !running && o.error != null) item {
+                        CutCard(LocalPo.current.warn) {
+                            Text(o.model.ifBlank { o.asked }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(o.error!!, fontSize = 13.sp, color = LocalPo.current.warn)
+                        }
+                    }
                     item { ResourcesCard(state.usage) }
                     if (state.modelChoices == null) item { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
                     if (todo.isNotEmpty()) {
@@ -150,11 +163,13 @@ private fun ModelRow(state: AppState, pc: String, row: Entry, busy: Boolean) {
     val k = row.kept
     val edge = when (row.standing) {
         Standing.Running -> MaterialTheme.colorScheme.primary
-        Standing.Done -> po.ok
-        Standing.Never, Standing.Redo, Standing.NotUsed -> po.warn
+        Standing.Done, Standing.NotUsed -> po.ok
+        Standing.Never, Standing.Redo -> po.warn
     }
     CutCard(edge, onClick = { state.go(Screen.Optimize(pc, m.id, m.label)) }) {
         Text(m.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        // Two files of a model share its name: told apart by their engine and quantization.
+        Text(listOfNotNull(m.engine.ifBlank { null }, m.quant, m.variant).joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val why = when (row.standing) {
             Standing.Running -> stringResource(R.string.ops_running)
             Standing.Never -> when {
@@ -170,7 +185,7 @@ private fun ModelRow(state: AppState, pc: String, row: Entry, busy: Boolean) {
             Standing.NotUsed -> stringResource(R.string.ops_not_used, k?.bestLabel ?: "-")
             Standing.Done -> stringResource(R.string.ops_done_on, k?.date?.take(10) ?: "-", k?.bestLabel ?: "-")
         }
-        Text(why, fontSize = 13.sp, color = if (row.standing == Standing.Done) MaterialTheme.colorScheme.onSurfaceVariant else po.warn)
+        Text(why, fontSize = 13.sp, color = if (row.standing == Standing.Done || row.standing == Standing.NotUsed) MaterialTheme.colorScheme.onSurfaceVariant else po.warn)
         val speed = k?.bestWriteTps?.toInt() ?: m.optimizedWriting?.toInt()
         if (speed != null && row.standing != Standing.Running) Text(stringResource(R.string.ops_speed, speed), fontSize = 12.sp, color = po.ok)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -180,7 +195,8 @@ private fun ModelRow(state: AppState, pc: String, row: Entry, busy: Boolean) {
                 busy -> Text(stringResource(R.string.ops_wait), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
                     // Its own context, the quick search: the model's page keeps the other choices.
-                    ActionPill(stringResource(if (row.standing == Standing.Done) R.string.ops_again else R.string.op_short), on = row.standing != Standing.Done) {
+                    val again = row.standing == Standing.Done || row.standing == Standing.NotUsed
+                    ActionPill(stringResource(if (again) R.string.ops_again else R.string.op_short), on = !again) {
                         state.optimizeStart(pc, m.id, 0u, false)
                     }
                     if (row.standing == Standing.NotUsed && k != null) {

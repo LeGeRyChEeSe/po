@@ -922,7 +922,7 @@
     <string name="ops_redo_machine">Mesuré sur un autre matériel : à refaire ici</string>
     <string name="ops_redo_engine">Optimisé avec %1$s, Po utilise maintenant %2$s : à vérifier</string>
     <string name="ops_redo">Mesure qui n\'est plus à jour : à refaire</string>
-    <string name="ops_not_used">Optimisé, son meilleur réglage pas encore utilisé : %1$s</string>
+    <string name="ops_not_used">Optimisé · meilleur réglage mesuré, pas utilisé : %1$s</string>
     <string name="ops_done_on">Optimisé le %1$s · %2$s</string>
     <string name="ops_speed">écrit %1$d t/s</string>
     <string name="ops_wait">Attend la fin de l\'optimisation en cours</string>
