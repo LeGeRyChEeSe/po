@@ -54,6 +54,9 @@ pub struct Media {
     pub image: bool,
     pub video: bool,
     pub audio: bool,
+    /// Videos are watched through the agent's `watch_video` (a context of their own) instead of
+    /// being attached here: `read` and @ mentions point to it. Set for the main conversation.
+    pub watch_video: bool,
 }
 
 impl ToolContext {

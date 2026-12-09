@@ -118,6 +118,21 @@ async fn read_media(
     mime: &str,
     ctx: &ToolContext,
 ) -> ToolOutcome {
+    // A video the model can watch goes through `watch_video`, in a context of its own: attached
+    // here it would take thousands of tokens of this conversation on every turn.
+    if kind == crate::media::Kind::Video && ctx.media.watch_video {
+        let owned = resolved.to_path_buf();
+        let about = tokio::task::spawn_blocking(move || crate::media::describe_video(&owned)).await.ok().flatten();
+        let about = about.map(|a| format!(" ({a})")).unwrap_or_default();
+        return ToolOutcome::ok(
+            id,
+            format!(
+                "video {path}{about}: not attached to this conversation. Call `watch_video` with this path and a precise \
+                 question: the video is watched in a separate context and only the answer comes back."
+            ),
+        )
+        .with_display(po_i18n::t!("tools.read.media", kind = kind_name(kind), path = path));
+    }
     // A video the model cannot watch: what it is, and a sheet of frames when it can see images,
     // rather than a refusal (on this PC: ffmpeg is here, not on a remote machine).
     if kind == crate::media::Kind::Video && !ctx.media.accepts(kind) && ctx.workspace.remote().is_none() {
@@ -555,6 +570,20 @@ mod tests {
         write_file(&ctx, "clip.mp4", "ABC").await;
         let video = ReadTool.run("r", json!({"path": "clip.mp4"}), &ctx).await;
         assert!(video.is_error && video.content.contains("video"), "no video for a model that can only see");
+    }
+
+    /// A video for the main conversation goes through `watch_video`: nothing attached, the way told.
+    #[tokio::test]
+    async fn a_video_is_pointed_to_watch_video_rather_than_attached() {
+        let (_dir, mut ctx) = context();
+        write_file(&ctx, "clip.mp4", "ABC").await;
+        ctx.media.video = true;
+        ctx.media.watch_video = true;
+        let read = ReadTool.run("r", json!({"path": "clip.mp4"}), &ctx).await;
+        assert!(!read.is_error && read.content.contains("Call `watch_video`") && read.attachments.is_empty(), "{}", read.content);
+        ctx.media.watch_video = false;
+        let attached = ReadTool.run("r", json!({"path": "clip.mp4"}), &ctx).await;
+        assert!(matches!(&attached.attachments[..], [po_core::ContentBlock::Image { media_type, .. }] if media_type == "video/mp4"));
     }
 
     /// A real video for a model that sees images only: a sheet of its frames comes instead.

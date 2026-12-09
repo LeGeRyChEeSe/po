@@ -121,6 +121,13 @@ Po asks each server what its model can read (`input_modalities`, or `/props`). W
 sees images, `@image.png` attaches one and the `read` tool can open images itself; video and
 audio are supported for servers that announce them.
 
+A video is never added to the conversation: on Strata it takes about 230 tokens per second of
+640x360, up to some 16,000 for one video, on every turn. The `watch_video` tool watches it in a
+separate call (the video and one question, no history, no tools) and the conversation keeps the
+answer's text only. `@clip.mp4` and `read` point the model to it; asking again with another
+question is cheap, as the server keeps the encoded video. Subagents, which already work in a
+context of their own, still read a video directly.
+
 ### Voice dictation (optional)
 
 Off by default. `/voice on`, then `/voice install` downloads [whisper.cpp](https://github.com/ggml-org/whisper.cpp)

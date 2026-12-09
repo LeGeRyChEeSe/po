@@ -18,6 +18,8 @@ pub enum Attachment {
     Image { path: String, bytes: usize, kind: Kind },
     /// Media pointed at while the session's model cannot read it.
     SkippedImage { path: String, kind: Kind },
+    /// A video left for `watch_video`, which watches it in a context of its own.
+    Watched { path: String },
 }
 
 /// Builds the user's message from their input and the files it mentions.
@@ -37,6 +39,14 @@ pub fn build_user_message(input: &str, workspace: &Workspace, media: Media) -> (
             continue;
         }
         if let Some((kind, mime)) = media_type(&raw) {
+            // A video is watched through `watch_video`, not attached to the conversation.
+            if kind == Kind::Video && media.watch_video {
+                text.push_str(&format!(
+                    "\n\n[video {raw}: not attached here; call `watch_video` with this path and a question about it]"
+                ));
+                attachments.push(Attachment::Watched { path: raw });
+                continue;
+            }
             if !media.accepts(kind) {
                 attachments.push(Attachment::SkippedImage { path: raw, kind });
                 continue;
@@ -154,6 +164,21 @@ mod tests {
         let (message, attached) = build_user_message("@view.png", &ws, Media::default());
         assert_eq!(message.content.len(), 1, "no image without a model that can see");
         assert!(matches!(attached[0], Attachment::SkippedImage { .. }));
+    }
+
+    #[test]
+    fn a_mentioned_video_is_left_for_watch_video() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clip.mp4"), b"ABC").unwrap();
+        let ws = Workspace::new(dir.path());
+        let watching = Media { video: true, watch_video: true, ..Media::default() };
+        let (message, attached) = build_user_message("what happens in @clip.mp4?", &ws, watching);
+        assert_eq!(message.content.len(), 1, "no video block in the conversation");
+        assert!(message.content[0].as_text().contains("call `watch_video`"));
+        assert_eq!(attached, vec![Attachment::Watched { path: "clip.mp4".into() }]);
+        // A subagent's context (no watch_video) still attaches it: that context is already apart.
+        let (message, _) = build_user_message("@clip.mp4", &ws, Media { video: true, ..Media::default() });
+        assert!(matches!(&message.content[1], ContentBlock::Image { media_type, .. } if media_type == "video/mp4"));
     }
 
     #[test]

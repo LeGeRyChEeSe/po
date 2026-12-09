@@ -56,6 +56,10 @@ en = "attached: {path} ({lines} lines, truncated)"
 fr = "{kind} jointe : {path} ({kb} Kio)"
 en = "{kind} attached: {path} ({kb} KiB)"
 
+[agent.attach.watched]
+fr = "{path} : vidéo regardée à part avec watch_video (elle ne remplit pas la conversation)"
+en = "{path}: video watched separately with watch_video (it does not fill the conversation)"
+
 [agent.attach.skipped]
 fr = "{path} non jointe : le serveur n'annonce aucun modèle qui lise ce type de fichier ({kind})"
 en = "{path} not attached: the server lists no model that can read this file type ({kind})"
@@ -155,6 +159,10 @@ en = "subagent {agent} on {model} - {note}"
 [agent.notice.no_free_slot]
 fr = "pas de slot libre pour une tâche de fond : {agent} s'exécute maintenant, l'agent principal attend"
 en = "no free slot for a background task: {agent} runs now, the main agent waits"
+
+[agent.display.watch_video]
+fr = "vidéo {path} regardée à part"
+en = "video {path} watched separately"
 
 [agent.display.subagent]
 fr = "sous-agent {agent} · {model}"

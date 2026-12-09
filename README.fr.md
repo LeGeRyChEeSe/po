@@ -126,6 +126,13 @@ Po demande à chaque serveur ce que son modèle sait lire (`input_modalities`, o
 Quand il voit les images, `@image.png` en joint une et l'outil `read` peut en ouvrir lui-même ;
 la vidéo et le son passent vers les serveurs qui les annoncent.
 
+Une vidéo n'entre jamais dans la conversation : sur Strata elle prend environ 230 tokens par
+seconde en 640x360, jusqu'à quelque 16 000 pour une vidéo, à chaque tour. L'outil `watch_video`
+la regarde dans un appel à part (la vidéo et une question, sans historique ni outils) et la
+conversation ne garde que le texte de la réponse. `@clip.mp4` et `read` renvoient le modèle vers
+lui ; reposer une autre question coûte peu, le serveur garde la vidéo encodée. Les sous-agents,
+qui travaillent déjà dans leur propre contexte, lisent toujours une vidéo directement.
+
 ### Dictée vocale (facultative)
 
 Désactivée par défaut. `/voix on`, puis `/voix installer` télécharge

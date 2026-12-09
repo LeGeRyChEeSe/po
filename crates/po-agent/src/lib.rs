@@ -24,6 +24,7 @@ pub mod review;
 pub mod session;
 pub mod store;
 pub mod subagents;
+pub mod watch;
 pub mod work_mode;
 
 use std::collections::HashMap;
@@ -561,7 +562,7 @@ pub fn progress_line(line: &str) -> Option<&str> {
 
 /// Media a model can read, according to its capabilities.
 fn media_of(capabilities: &po_core::Capabilities) -> po_tools::Media {
-    po_tools::Media { image: capabilities.vision, video: capabilities.video, audio: capabilities.audio }
+    po_tools::Media { image: capabilities.vision, video: capabilities.video, audio: capabilities.audio, watch_video: false }
 }
 
 /// Tool results, followed by the media they attach (an image read by `read`): a tool result
@@ -3326,8 +3327,10 @@ impl Agent {
         // for a message carrying an image.
         let media = self.router.models().iter().fold(po_tools::Media::default(), |acc, m| {
             let own = media_of(&m.capabilities);
-            po_tools::Media { image: acc.image || own.image, video: acc.video || own.video, audio: acc.audio || own.audio }
+            po_tools::Media { image: acc.image || own.image, video: acc.video || own.video, audio: acc.audio || own.audio, watch_video: false }
         });
+        // A video goes through `watch_video`, never into the conversation (watch.rs).
+        let media = po_tools::Media { watch_video: media.video, ..media };
         self.ctx.media = media;
         let input = if self.pending_context.is_empty() {
             input.to_owned()
@@ -3370,6 +3373,7 @@ impl Agent {
                 mentions::Attachment::SkippedImage { path, kind } => {
                     po_i18n::t!("agent.attach.skipped", path = shown(path), kind = kind.label())
                 }
+                mentions::Attachment::Watched { path } => po_i18n::t!("agent.attach.watched", path = shown(path)),
             }));
         }
         for path in images {
@@ -4235,6 +4239,17 @@ impl Agent {
                 outcomes.push(ToolOutcome::ok(&id, if calls.len() == 1 { DONE_NEEDS_WORDS } else { DONE_NOT_ALONE }));
                 continue;
             }
+            if name == watch::TOOL {
+                sink(AgentEvent::ToolStarted { name: name.clone(), summary: summarize_call(&name, &input) });
+                let outcome = self.watch_video(&id, &input).await;
+                sink(AgentEvent::ToolFinished {
+                    name,
+                    summary: outcome.display.clone().unwrap_or_default(),
+                    is_error: outcome.is_error,
+                });
+                outcomes.push(outcome);
+                continue;
+            }
             if name == RECALL {
                 sink(AgentEvent::ToolStarted { name: name.clone(), summary: summarize_call(&name, &input) });
                 let outcome = self.recall(&id, &input);
@@ -4562,6 +4577,10 @@ impl Agent {
                     "required": ["query"]
                 }),
             ));
+        }
+        // Videos are watched in a context of their own (watch.rs), when a model of the session can.
+        if self.ctx.media.watch_video {
+            tools.push(watch::spec());
         }
         if self.delegation_enabled && !self.profiles.is_empty() {
             let parallel = self.parallel_limit(model);
@@ -5413,6 +5432,58 @@ impl Agent {
     }
 
     /// Searches what compaction removed (the `recall` tool).
+    /// A `watch_video` call: the video and the question go to a model that watches video, in a
+    /// call of their own (no history, no tools); the conversation gets the answer's text only.
+    async fn watch_video(&self, id: &str, input: &Value) -> ToolOutcome {
+        let path = input.get("path").and_then(Value::as_str).unwrap_or("").trim();
+        let question = input.get("question").and_then(Value::as_str).unwrap_or("").trim();
+        if path.is_empty() || question.is_empty() {
+            return ToolOutcome::error(id, "watch_video needs `path` (a video file) and `question`");
+        }
+        let Some((po_tools::media::Kind::Video, mime)) = po_tools::media::media_type(path) else {
+            return ToolOutcome::error(id, format!("{path} is not a video file (mp4, webm, mov, mkv or avi)"));
+        };
+        if self.ctx.workspace.remote().is_some() {
+            return ToolOutcome::error(id, "watch_video reads files of this computer: the workspace is on a remote machine");
+        }
+        let resolved = match self.ctx.workspace.resolve_for_read(path) {
+            Ok(resolved) => resolved,
+            Err(err) => return ToolOutcome::error(id, err.to_string()),
+        };
+        let bytes = match tokio::fs::read(&resolved).await {
+            Ok(bytes) => bytes,
+            Err(err) => return ToolOutcome::error(id, format!("{path}: {err}")),
+        };
+        let max = po_tools::media::Kind::Video.max_bytes();
+        if bytes.len() > max {
+            return ToolOutcome::error(id, format!("{path} weighs {} MiB - too large to send ({} MiB at most)", bytes.len() >> 20, max >> 20));
+        }
+        // The session's model when it watches video, otherwise the first one of the session that does.
+        let model = self
+            .session_model()
+            .filter(|m| m.capabilities.video)
+            .or_else(|| self.router.models().iter().find(|m| m.capabilities.video).cloned());
+        let Some(model) = model else {
+            return ToolOutcome::error(id, "no model of this session can watch video");
+        };
+        let Some(provider) = self.providers.get(&model.id).cloned() else {
+            return ToolOutcome::error(id, format!("no provider for {}", model.id));
+        };
+        let message = watch::message(mime, po_tools::media::base64(&bytes), question);
+        let request = apply_settings(&self.settings, Completion::new(model, watch::SYSTEM.to_owned(), vec![message]));
+        match provider.complete(&request).await {
+            Ok(response) => {
+                let answer = response.message.visible_text();
+                if answer.trim().is_empty() {
+                    return ToolOutcome::error(id, format!("watching {path} gave an empty answer"));
+                }
+                ToolOutcome::ok(id, self.ctx.clamp(&watch::result_text(path, &answer)))
+                    .with_display(po_i18n::t!("agent.display.watch_video", path = path))
+            }
+            Err(err) => ToolOutcome::error(id, format!("watching {path} failed: {err}")),
+        }
+    }
+
     fn recall(&self, id: &str, input: &Value) -> ToolOutcome {
         let query = input.get("query").and_then(Value::as_str).unwrap_or("").trim();
         if query.is_empty() {
@@ -5832,6 +5903,11 @@ pub fn summarize_call(name: &str, input: &Value) -> String {
             input.get("path").and_then(Value::as_str).unwrap_or("").to_owned()
         }
         "glob" | "grep" => input.get("pattern").and_then(Value::as_str).unwrap_or("").to_owned(),
+        watch::TOOL => format!(
+            "{} - {}",
+            input.get("path").and_then(Value::as_str).unwrap_or(""),
+            first_line(input.get("question").and_then(Value::as_str).unwrap_or(""))
+        ),
         "web_search" => input.get("query").and_then(Value::as_str).unwrap_or("").to_owned(),
         "web_fetch" => {
             let url = input.get("url").and_then(Value::as_str).unwrap_or("");
@@ -6313,6 +6389,55 @@ mod tests {
         async fn run(&self, id: &str, _input: Value, _ctx: &ToolContext) -> ToolOutcome {
             ToolOutcome::ok(id, "ran")
         }
+    }
+
+    /// A video is watched in a call of its own (the video and the question, no history, no
+    /// tools): the conversation gets the answer's text, never the video.
+    #[tokio::test]
+    async fn a_video_is_watched_apart_and_only_the_answer_reaches_the_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clip.mp4"), b"ABC").unwrap();
+        let mut model = test_model("opus", Tier::Frontier, false);
+        model.capabilities.video = true;
+        let router = Router::new(vec![model], BudgetMode::MaxQuality);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ToolContext::new(Workspace::new(dir.path())), "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Build);
+        let (cloud, seen) = ScriptedProvider::new(
+            "cloud",
+            vec![
+                tool_call_reply("w", watch::TOOL, json!({"path": "clip.mp4", "question": "When does the square turn red?"})),
+                text_reply("It turns red at about 5 s."),
+                text_reply("The square turns red at 5 s."),
+            ],
+        );
+        agent.attach("opus", cloud);
+        agent.turn("look at @clip.mp4", &mut |_| {}).await.unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert!(seen[0].tools.iter().any(|t| t.name == watch::TOOL), "offered to a model that watches video");
+        let has_video = |c: &Completion| {
+            c.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::Image { media_type, .. } if media_type == "video/mp4"))
+        };
+        assert!(!has_video(&seen[0]), "the @ mention attaches no video to the conversation");
+        let apart = &seen[1];
+        assert_eq!(apart.system, watch::SYSTEM);
+        assert!(apart.tools.is_empty() && apart.messages.len() == 1 && has_video(apart), "the video alone, with its question");
+        assert!(apart.messages[0].content[1].as_text().contains("turn red"));
+        assert!(!has_video(&seen[2]), "the conversation never carries the video");
+        let result = seen[2].messages.iter().flat_map(|m| &m.content).find_map(|b| match b {
+            ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+            _ => None,
+        });
+        assert!(result.is_some_and(|r| r.contains("It turns red at about 5 s.") && r.contains("separate context")));
+    }
+
+    /// Without a model that watches video, the tool is not offered and `read` does not point to it.
+    #[test]
+    fn watch_video_is_offered_only_with_a_model_that_watches() {
+        let dir = tempfile::tempdir().unwrap();
+        let router = Router::new(vec![test_model("opus", Tier::Frontier, false)], BudgetMode::MaxQuality);
+        let agent = Agent::new(router, Registry::with_builtins(), ToolContext::new(Workspace::new(dir.path())), "system", Arc::new(AutoApprove));
+        let model = test_model("opus", Tier::Frontier, false);
+        assert!(!agent.main_tools(&model).iter().any(|t| t.name == watch::TOOL));
     }
 
     #[tokio::test]
