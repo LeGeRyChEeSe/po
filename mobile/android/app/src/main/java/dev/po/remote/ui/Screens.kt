@@ -121,6 +121,7 @@ fun App(state: AppState) {
             Screen.Studio -> StudioScreen(state)
             Screen.Benches -> BenchesScreen(state)
             is Screen.Optimize -> OptimizeScreen(state, screen)
+            is Screen.Optimizations -> OptimizationsScreen(state, screen.pc)
             Screen.Labs -> LabsPage(state)
             Screen.Pc -> PcPage(state)
             is Screen.Engine -> EnginePage(state, screen.kind)

@@ -907,6 +907,27 @@
     <string name="op_vision">Reading pictures</string>
     <string name="op_vision_off">Without</string>
     <string name="op_vision_on">Keep it (try where to put it)</string>
+    <string name="op_context_own">Its own</string>
+    <string name="ops_title">Model optimization</string>
+    <string name="ops_entry">Which models are optimized, which are worth it: start or stop in one touch.</string>
+    <string name="ops_entry_running">Running: %1$s · try %2$d of %3$d</string>
+    <string name="ops_todo">Worth optimizing</string>
+    <string name="ops_done">Optimized</string>
+    <string name="ops_follow">Follow</string>
+    <string name="ops_running">Being optimized</string>
+    <string name="ops_never">Never optimized on this PC</string>
+    <string name="ops_never_default">The default model, never optimized</string>
+    <string name="ops_never_used">Used %1$d times, never optimized</string>
+    <string name="ops_redo_machine">Measured on other hardware: to redo here</string>
+    <string name="ops_redo_engine">Optimized with %1$s, Po now uses %2$s: to check</string>
+    <string name="ops_redo">Measure no longer sure: to redo</string>
+    <string name="ops_not_used">Optimized, its best not used yet: %1$s</string>
+    <string name="ops_done_on">Optimized on %1$s · %2$s</string>
+    <string name="ops_speed">writes %1$d t/s</string>
+    <string name="ops_wait">Waits for the optimization running</string>
+    <string name="ops_again">Optimize again</string>
+    <string name="ops_resources">The PC now</string>
+    <string name="ops_system">Processor %1$d %% · memory %2$.1f / %3$.0f GB</string>
     <!-- Models page: search, sort, favourites, start -->
     <string name="ml_launch">Start</string>
     <string name="ml_use">Use</string>

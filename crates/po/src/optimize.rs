@@ -43,15 +43,69 @@ fn update(f: impl FnOnce(&mut OptimizeInfo)) {
     if let Some(s) = STATE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         f(s);
     }
+    publish();
 }
 
-/// The user asked to stop (an optimization, a check).
+/// Replaces the run's state (a new run, its end), published like every change.
+fn set_state(info: Option<OptimizeInfo>) {
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = info;
+    publish();
+}
+
+// ---- A run seen from another process: the phone's service follows and stops a terminal's ----
+
+/// Where the run of a process is published as it goes (its pid with it).
+fn live_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|d| d.join("po").join("optimize-live.json"))
+}
+
+/// What another process asks the run it names to do: stop.
+fn cancel_path() -> Option<std::path::PathBuf> {
+    live_path().map(|p| p.with_extension("cancel"))
+}
+
+/// Writes this process's run where another one reads it (the service a phone asks, while the run
+/// is a terminal's `po optimize`): seen live and stopped from there, not only once kept.
+fn publish() {
+    let (Some(path), Some(info)) = (live_path(), state()) else { return };
+    let body = serde_json::json!({ "pid": std::process::id(), "state": info });
+    let part = path.with_extension("json.part");
+    if std::fs::write(&part, body.to_string()).is_ok() {
+        let _ = std::fs::rename(&part, &path);
+    }
+}
+
+/// The run of another live process, while it runs (none: no other, or it ended).
+fn foreign_run() -> Option<(u32, OptimizeInfo)> {
+    let text = std::fs::read_to_string(live_path()?).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = u32::try_from(value["pid"].as_u64()?).ok()?;
+    let info: OptimizeInfo = serde_json::from_value(value["state"].clone()).ok()?;
+    (pid != std::process::id() && info.running && po_tools::jobs::process_alive(pid)).then_some((pid, info))
+}
+
+/// The user asked to stop (an optimization, a check): here, or from another process.
 fn stopped() -> bool {
-    CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+    if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let Some(path) = cancel_path() else { return false };
+    let asked = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok());
+    if asked == Some(std::process::id()) {
+        let _ = std::fs::remove_file(&path);
+        CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+        return true;
+    }
+    false
 }
 
+/// Stops the run of this process, else the one another process runs (a terminal's).
 pub fn cancel() {
-    CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+    if state().is_some_and(|s| s.running) {
+        CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else if let (Some((pid, _)), Some(path)) = (foreign_run(), cancel_path()) {
+        let _ = std::fs::write(path, pid.to_string());
+    }
 }
 
 /// One setting to try: what it is, the plan and the flags it starts with.
@@ -417,15 +471,14 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     // The two best are measured again at the end: one start of Strata can be 25 % faster or slower
     // than the next with the same settings (2026-12-05: 54 then 73 t/s), and close settings
     // are told apart by their average only.
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(OptimizeInfo { model: ask.model.clone(), asked: asked(), running: true, total: tries.len() as u32 + 2, context: ask.context, strata: true, ..Default::default() });
+    set_state(Some(OptimizeInfo { model: ask.model.clone(), asked: asked(), running: true, total: tries.len() as u32 + 2, context: ask.context, strata: true, ..Default::default() }));
     let mut measured: Vec<Measured> = Vec::new();
     // Settings that failed one of their starts: out, whatever their other measure.
     let mut failed: Vec<String> = Vec::new();
     let (mut qualities, mut baseline): (Vec<(String, QualityScore)>, Option<QualityScore>) = (Vec::new(), None);
     let mut confirmed = false;
     while let Some((label, flags, again)) = (!tries.is_empty()).then(|| tries.remove(0)) {
-        if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+        if stopped() {
             break;
         }
         if cards_taken(&at_start) {
@@ -516,7 +569,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
     let mut picture_place: Option<String> = None;
     if pictures
         && let Some((label, flags, (w, _))) = best.clone()
-        && !CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+        && !stopped()
     {
         let mut tried: Vec<(String, PictureTry)> = Vec::new();
         let mut extras: Vec<Vec<String>> = Vec::new();
@@ -535,7 +588,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             }
         }
         for (place, shown, extra) in places {
-            if CANCEL.load(std::sync::atomic::Ordering::Relaxed) || cards_taken(&at_start) {
+            if stopped() || cards_taken(&at_start) {
                 break;
             }
             update(|s| {
@@ -572,7 +625,7 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
             picture_place = Some(place);
         }
     }
-    let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
+    let cancelled = stopped();
     update(|s| {
         s.running = false;
         s.current = None;
@@ -614,8 +667,20 @@ async fn strata_tries_run(ask: Ask, hardware: &po_local::Hardware, run: StrataRu
 }
 
 /// Runs an optimization (in the background of the service, or in the terminal).
-pub async fn run(ask: Ask) -> Result<(), String> {
+pub async fn run(mut ask: Ask) -> Result<(), String> {
+    // One run at a time on the PC, whichever process holds it: both would start the model.
+    if foreign_run().is_some() {
+        return Err(t!("optimize.still_running").to_owned());
+    }
+    // No context asked: the one the model starts with.
+    if ask.context == 0 {
+        ask.context = model_context(&ask.model);
+    }
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
+    // A stop asked of an earlier run that ended before reading it: not this one's.
+    if let Some(path) = cancel_path() {
+        let _ = std::fs::remove_file(path);
+    }
     *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = ask.model.clone();
     let prefs = po_local::prefs::LocalPrefs::load();
     // A Strata model (by its exact name): Strata's own settings, with the Strata Po installed.
@@ -667,21 +732,21 @@ pub async fn run(ask: Ask) -> Result<(), String> {
         })
         .collect();
     let started = Instant::now();
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo {
+    set_state(Some(OptimizeInfo {
         model: ask.model.clone(),
         asked: asked(),
         running: true,
         total: todo.len() as u32 + if ask.full { 5 } else { 3 } + 2,
         context: ask.context,
         ..Default::default()
-    });
+    }));
     let mut done: Vec<(Candidate, Option<(f64, f64)>)> = Vec::new();
     let (mut qualities, mut baseline): (Vec<(String, QualityScore)>, Option<QualityScore>) = (Vec::new(), None);
     let mut refined = false;
     let mut vision_tried = !vision;
     let mut confirmed = false;
     while let Some((c, again)) = (!todo.is_empty()).then(|| todo.remove(0)) {
-        if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+        if stopped() {
             break;
         }
         if cards_taken(&at_start) {
@@ -755,7 +820,7 @@ pub async fn run(ask: Ask) -> Result<(), String> {
     let ranked: Vec<usize> = ranked_candidates(&done);
     let chosen = pick_by_quality(&ranked.iter().map(|i| done[*i].0.label.clone()).collect::<Vec<_>>(), &qualities, baseline.as_ref(), &|_| false);
     let best = ranked.into_iter().find(|i| Some(&done[*i].0.label) == chosen.as_ref()).map(|i| (&done[i].0, averaged_of(&tries_of(&done), &done[i].0.label)));
-    let cancelled = CANCEL.load(std::sync::atomic::Ordering::Relaxed);
+    let cancelled = stopped();
     update(|s| {
         s.running = false;
         s.current = None;
@@ -1018,6 +1083,12 @@ fn keep(run: &OptimizeInfo) {
 /// terminal's `po optimize`): the newest is the one shown and applied. Ended runs say whether
 /// they are applied from the model's settings now.
 pub fn state_or_newer() -> Option<OptimizeInfo> {
+    // A run of another process (a terminal's) while this one runs none: followed from here too.
+    if !state().is_some_and(|s| s.running)
+        && let Some((_, running)) = foreign_run()
+    {
+        return Some(running);
+    }
     let mut s = state()?;
     if s.running {
         return Some(s);
@@ -1184,7 +1255,7 @@ pub fn start_check(model: &str) -> Result<(), String> {
     }
     let shown = t!("optimize.checking", engine = kept.engine_now.clone()).to_owned();
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { running: true, saved: false, current: Some(shown), ..kept.clone() });
+    set_state(Some(OptimizeInfo { running: true, saved: false, current: Some(shown), ..kept.clone() }));
     tokio::spawn(async move {
         let outcome = check(&kept).await;
         update(|s| {
@@ -1430,7 +1501,7 @@ pub fn apply_step(model: &str, n: usize) -> Result<String, String> {
     let chosen = o.clone();
     save_all(&list)?;
     if state().is_some_and(|s| s.model == chosen.model && s.date == chosen.date) {
-        *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(chosen.clone());
+        set_state(Some(chosen.clone()));
     }
     apply_run(&chosen)
 }
@@ -1464,16 +1535,15 @@ fn apply_run(s: &OptimizeInfo) -> Result<String, String> {
 
 /// Starts an optimization in the background (the service, for the phone).
 pub fn start(ask: Ask) -> Result<(), String> {
-    if state().is_some_and(|s| s.running) {
+    if state().is_some_and(|s| s.running) || foreign_run().is_some() {
         return Err(t!("optimize.still_running").to_owned());
     }
     // Running from now on: a screen reading it right after sees it started (finding the model
     // and the cards takes a few seconds before the first try).
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(OptimizeInfo { model: ask.model.clone(), asked: ask.model.clone(), running: true, context: ask.context, current: Some(t!("optimize.preparing").to_owned()), ..Default::default() });
+    set_state(Some(OptimizeInfo { model: ask.model.clone(), asked: ask.model.clone(), running: true, context: ask.context, current: Some(t!("optimize.preparing").to_owned()), ..Default::default() }));
     tokio::spawn(async move {
         if let Err(e) = run(ask.clone()).await {
-            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { asked: ask.model.clone(), model: ask.model, error: Some(e), ..Default::default() });
+            set_state(Some(OptimizeInfo { asked: ask.model.clone(), model: ask.model, error: Some(e), ..Default::default() }));
         }
     });
     Ok(())
@@ -1497,7 +1567,7 @@ pub fn start_named(name: &str, context: Option<u32>, full: bool, vision: bool) -
             while state().is_some_and(|s| s.running) {
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
-            if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+            if stopped() {
                 break;
             }
             let ask = Ask { model: model.clone(), context: context.unwrap_or_else(|| model_context(&model)), full, vision };
@@ -1542,7 +1612,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
                 return Err(t!("optimize.other_machine").to_owned());
             }
             println!("{}", t!("optimize.checking", engine = kept.engine_now.clone()));
-            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OptimizeInfo { saved: false, ..kept.clone() });
+            set_state(Some(OptimizeInfo { saved: false, ..kept.clone() }));
             let check = check(&kept).await?;
             for line in check_lines(&kept, &check) {
                 println!("{line}");
@@ -1570,7 +1640,7 @@ pub async fn command(argument: Option<&str>) -> Result<(), String> {
     println!("{}", t!("optimize.pack_starting", name = pack.name.clone(), n = pack.models.len()));
     let mut failed = Vec::new();
     for model in pack.models.iter().map(|m| m.id.clone()) {
-        if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+        if stopped() {
             break;
         }
         let context = context.unwrap_or_else(|| model_context(&model));

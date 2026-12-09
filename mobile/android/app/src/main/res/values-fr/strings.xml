@@ -908,6 +908,27 @@
     <string name="op_vision">Lecture d\'images</string>
     <string name="op_vision_off">Sans</string>
     <string name="op_vision_on">À garder (tester où la placer)</string>
+    <string name="op_context_own">Le sien</string>
+    <string name="ops_title">Optimisation des modèles</string>
+    <string name="ops_entry">Quels modèles sont optimisés, lesquels valent la peine : lancer ou arrêter en un toucher.</string>
+    <string name="ops_entry_running">En cours : %1$s · essai %2$d sur %3$d</string>
+    <string name="ops_todo">À optimiser</string>
+    <string name="ops_done">Optimisés</string>
+    <string name="ops_follow">Suivre</string>
+    <string name="ops_running">En cours d\'optimisation</string>
+    <string name="ops_never">Jamais optimisé sur ce PC</string>
+    <string name="ops_never_default">Le modèle par défaut, jamais optimisé</string>
+    <string name="ops_never_used">Utilisé %1$d fois, jamais optimisé</string>
+    <string name="ops_redo_machine">Mesuré sur un autre matériel : à refaire ici</string>
+    <string name="ops_redo_engine">Optimisé avec %1$s, Po utilise maintenant %2$s : à vérifier</string>
+    <string name="ops_redo">Mesure qui n\'est plus à jour : à refaire</string>
+    <string name="ops_not_used">Optimisé, son meilleur réglage pas encore utilisé : %1$s</string>
+    <string name="ops_done_on">Optimisé le %1$s · %2$s</string>
+    <string name="ops_speed">écrit %1$d t/s</string>
+    <string name="ops_wait">Attend la fin de l\'optimisation en cours</string>
+    <string name="ops_again">Optimiser à nouveau</string>
+    <string name="ops_resources">Le PC maintenant</string>
+    <string name="ops_system">Processeur %1$d %% · mémoire %2$.1f / %3$.0f Go</string>
     <!-- Models page: search, sort, favourites, start -->
     <string name="ml_launch">Lancer</string>
     <string name="ml_use">Utiliser</string>

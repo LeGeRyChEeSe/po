@@ -59,6 +59,8 @@ sealed class Screen {
     data object Benches : Screen()
     /** Optimizing a model's settings on the PC: what to keep, then its progress, live. */
     data class Optimize(val pc: String, val model: String, val label: String) : Screen()
+    /** Every model of the PC by its optimization: done, worth doing, running - started or stopped in one touch. */
+    data class Optimizations(val pc: String) : Screen()
     data object Labs : Screen()
     data object Pc : Screen()
     data class Engine(val kind: String) : Screen()
@@ -1092,6 +1094,20 @@ class AppState(private val app: PoApp) : Listener {
 
     fun optimizeApply(pc: String) {
         work(null, { app.core.optimizeApply(pc) }) { toast = it; loadOptimize(pc) }
+    }
+
+    /** The optimizations kept on a PC ([optimizationsPc]), the latest first; null while asked. */
+    var optimizations by mutableStateOf<List<uniffi.po_mobile.OptimizeRec>?>(null)
+        private set
+    private var optimizationsPc by mutableStateOf<String?>(null)
+
+    fun optimizationsFor(pc: String): List<uniffi.po_mobile.OptimizeRec>? = optimizations?.takeIf { optimizationsPc == pc }
+
+    fun loadOptimizations(pc: String) {
+        app.io.execute {
+            val result = runCatching { app.core.optimizations(pc) }
+            ui { result.onSuccess { optimizations = it; optimizationsPc = pc } }
+        }
     }
 
     fun optimizeCancel(pc: String) {

@@ -1127,6 +1127,15 @@ impl PoCore {
         self.done(&pc, Request::OptimizeEngineBack { model }, 20)
     }
 
+    /// Every optimization kept on the PC, the latest first: the overview of its models.
+    pub fn optimizations(&self, pc: String) -> Result<Vec<OptimizeRec>, CoreError> {
+        match self.call(&pc, Request::Optimizations, 20)? {
+            Reply::Optimizations { list } => Ok(list.into_iter().map(OptimizeRec::from).collect()),
+            Reply::Error { message } => Err(CoreError::Pc { reason: message }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     pub fn optimize_cancel(&self, pc: String) -> Result<String, CoreError> {
         self.done(&pc, Request::OptimizeCancel, 20)
     }

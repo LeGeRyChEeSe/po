@@ -65,6 +65,8 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
         while (state.optimizeFor(pc)?.running == true) {
             delay(1500)
             state.loadOptimize(pc)
+            // The PC as the tries load it: its cards, its processor, its memory.
+            state.refreshUsage(pc)
         }
     }
     BackHandler { state.back() }
@@ -85,6 +87,7 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
                         item { Setup(state, screen, mine?.error) }
                     } else {
                         item { Progress(state, pc, mine) { state.optimizeSaved(pc, screen.model) { kept = it } } }
+                        if (mine.running) item { ResourcesCard(state.usage) }
                         // After an engine update: is the kept setting still right on the new version?
                         if (!mine.running && !mine.otherMachine && mine.bestLabel != null) item { EngineCard(state, pc, mine) { fresh = true; state.optimizeForget(pc) } }
                         val fastest = mine.steps.mapNotNull { it.writeTps }.maxOrNull() ?: 1.0
@@ -103,14 +106,15 @@ fun OptimizeScreen(state: AppState, screen: Screen.Optimize) {
 
 @Composable
 private fun Setup(state: AppState, screen: Screen.Optimize, error: String?) {
-    var context by remember { mutableStateOf(65536u) }
+    // 0: the context the model starts with (its settings', else its engine's).
+    var context by remember { mutableStateOf(0u) }
     var full by remember { mutableStateOf(false) }
     var vision by remember { mutableStateOf(false) }
     val po = LocalPo.current
     CutCard(MaterialTheme.colorScheme.primary) {
         Text(stringResource(R.string.op_what), fontSize = 14.sp)
         Overline(stringResource(R.string.op_context), modifier = Modifier.padding(top = 6.dp))
-        Segments(listOf(32768u, 65536u, 131072u).map { c -> Triple("${c / 1024u}k", context == c) { context = c } })
+        Segments(listOf(0u, 32768u, 65536u, 131072u).map { c -> Triple(if (c == 0u) stringResource(R.string.op_context_own) else "${c / 1024u}k", context == c) { context = c } })
         Overline(stringResource(R.string.op_depth), modifier = Modifier.padding(top = 6.dp))
         Segments(
             listOf(
@@ -154,8 +158,8 @@ private fun Progress(state: AppState, pc: String, o: uniffi.po_mobile.OptimizeRe
             if (o.saved || o.engineLabel.isNotBlank()) Text(stringResource(R.string.op_saved_on, o.date, o.engineLabel.ifBlank { o.engineVersion.ifBlank { "?" } }), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (o.stale && o.otherMachine) Text(stringResource(R.string.op_stale), fontSize = 13.sp, color = po.warn)
             val time = buildString {
-                append(stringResource(R.string.op_elapsed, minutes(o.elapsedSecs)))
-                if (o.running && o.etaSecs > 0u) append(" · " + stringResource(R.string.op_eta, minutes(o.etaSecs)))
+                append(stringResource(R.string.op_elapsed, duration(o.elapsedSecs)))
+                if (o.running && o.etaSecs > 0u) append(" · " + stringResource(R.string.op_eta, duration(o.etaSecs)))
             }
             Text(time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             o.bestLabel?.let { Text(stringResource(R.string.op_best, it), fontSize = 14.sp, color = po.ok, fontWeight = FontWeight.Bold) }
@@ -242,4 +246,3 @@ private fun EngineCard(state: AppState, pc: String, o: uniffi.po_mobile.Optimize
     }
 }
 
-private fun minutes(secs: ULong): String = if (secs < 90u) "${secs} s" else "${(secs + 30u) / 60u} min"

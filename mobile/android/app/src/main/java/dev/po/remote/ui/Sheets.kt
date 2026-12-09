@@ -601,6 +601,18 @@ private fun PcModelsTab(state: AppState, pc: String?, pcId: String?, loaded: Lis
     var tuning by remember { mutableStateOf<uniffi.po_mobile.ModelChoiceRec?>(null) }
     // The open session's model (on this PC) unloads through the session, which saves first.
     val sessionModel = state.open?.takeIf { it.first == pc }?.let { state.status?.pinned ?: state.status?.model?.ifBlank { null } }
+    // The optimizations of the PC's models, one touch away: the one running said here.
+    if (pc != null) {
+        LaunchedEffect(pc) { state.loadOptimize(pc) }
+        val o = state.optimizeFor(pc)?.takeIf { it.running }
+        CutCard(if (o != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, onClick = { state.go(dev.po.remote.Screen.Optimizations(pc)) }) {
+            Text(stringResource(R.string.ops_title), fontWeight = FontWeight.SemiBold)
+            Text(
+                if (o != null) stringResource(R.string.ops_entry_running, o.model, o.done.toInt(), o.total.toInt()) else stringResource(R.string.ops_entry),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
     LoadedModels(state, pcId, loaded, sessionModel = sessionModel)
     if (pc != null) ModelBrowser(state, pc) { tuning = it }
     val t = tuning
