@@ -879,6 +879,18 @@ pub fn run_strata(program: &Path, args: &[&str]) -> Result<String, String> {
     if output.status.success() { Ok(text) } else { Err(text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim().to_owned()) }
 }
 
+/// Whether the Strata at `program` (its `bin/strata.cmd`) can read videos: its launcher has
+/// `--video` (Strata's opt-in for video through the picture reader). An older one would refuse
+/// the flag, and the start with it.
+pub fn strata_reads_video(program: &Path) -> bool {
+    program
+        .parent()
+        .and_then(Path::parent)
+        .map(|root| root.join("strata_cli").join("launch").join("cmd.py"))
+        .and_then(|cmd| std::fs::read_to_string(cmd).ok())
+        .is_some_and(|text| text.contains("\"--video\""))
+}
+
 /// The port of the Strata Po installed: its own, never the user's (8080).
 pub const PO_STRATA_PORT: u16 = 18090;
 
@@ -941,6 +953,11 @@ pub fn launch_strata(program: &Path, model: &StrataModel, context_k: u32, port: 
         if !extra.iter().any(|e| e == flag) {
             args.extend([flag, value]);
         }
+    }
+    // Videos too, with pictures, when this Strata reads them (its launcher knows `--video`):
+    // Po watches a video apart (`watch_video`), so one never fills a conversation.
+    if pictures && !extra.iter().any(|e| e == "--video") && strata_reads_video(program) {
+        args.extend(["--video", "on"]);
     }
     args.extend(extra.iter().map(String::as_str));
     // The expert profile learned from the user's use, kept by Po (unless a kept flag names one).
@@ -1449,6 +1466,19 @@ mod tests {
         assert_eq!(take_vision_card(&words(&["--vision", "cpu"])), (None, words(&["--vision", "cpu"])));
         assert_eq!(with_named_drafter(words(&["--set", "a=1"])), words(&["--set", "a=1", "--drafting", "auto"]), "no drafter kept: Strata's choice, named");
         assert_eq!(with_named_drafter(words(&["--drafting", "dflash2"])), words(&["--drafting", "dflash2"]));
+    }
+
+    #[test]
+    fn a_strata_reads_videos_when_its_launcher_knows_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("bin").join("strata.cmd");
+        assert!(!strata_reads_video(&program), "no launcher: no video");
+        let cmd = dir.path().join("strata_cli").join("launch");
+        std::fs::create_dir_all(&cmd).unwrap();
+        std::fs::write(cmd.join("cmd.py"), "g.add_argument(\"--vision\", ...)").unwrap();
+        assert!(!strata_reads_video(&program), "an older Strata would refuse --video");
+        std::fs::write(cmd.join("cmd.py"), "g.add_argument(\"--video\", type=...)").unwrap();
+        assert!(strata_reads_video(&program));
     }
 
     #[test]
