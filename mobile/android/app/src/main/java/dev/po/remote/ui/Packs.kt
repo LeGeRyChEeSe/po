@@ -202,7 +202,7 @@ private fun PackCard(p: PackRec, roles: List<String>, current: Boolean, onUse: (
         }
         val missing = p.models.filter { !it.onPc }
         if (missing.isNotEmpty()) {
-            Text(stringResource(R.string.pk_downloading, missing.joinToString(", ") { it.id }), fontSize = 12.sp, color = LocalPo.current.warn)
+            Text(stringResource(R.string.pk_downloading, missing.joinToString(", ") { it.id }), fontSize = 12.sp, color = Tone.Running.color())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onUse != null) ActionPill(stringResource(if (current) R.string.pk_used else R.string.pk_use), on = current, onClick = onUse)

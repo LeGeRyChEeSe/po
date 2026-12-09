@@ -145,12 +145,12 @@ internal fun ModelBrowser(state: AppState, pc: String, onSettings: (ModelChoiceR
     val favorites = shown.filter { it.favorite }
     if (favorites.isNotEmpty()) {
         Column(
-            Modifier.fillMaxWidth().border(1.dp, LocalPo.current.warn.copy(alpha = 0.5f), CardShape).padding(10.dp),
+            Modifier.fillMaxWidth().border(1.dp, LocalPo.current.link.copy(alpha = 0.5f), CardShape).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(PoIcons.Star, null, Modifier.size(16.dp), tint = LocalPo.current.warn)
-                Overline(stringResource(R.string.ml_favorites), color = LocalPo.current.warn, modifier = Modifier.padding(start = 6.dp))
+                Icon(PoIcons.Star, null, Modifier.size(16.dp), tint = LocalPo.current.link)
+                Overline(stringResource(R.string.ml_favorites), color = LocalPo.current.link, modifier = Modifier.padding(start = 6.dp))
             }
             favorites.forEach { card(it) }
         }
@@ -251,7 +251,7 @@ private fun OnlineCard(f: ModelFoundRec, onGet: () -> Unit) {
         Text(f.file.substringAfterLast('/'), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         Text("${f.repo} · ${"%.1f".format(f.bytes.toDouble() / 1e9)} Go", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(fit), fontSize = 12.sp, color = if (f.fit == "vram_ram") MaterialTheme.colorScheme.onSurfaceVariant else LocalPo.current.ok, modifier = Modifier.weight(1f))
+            Text(stringResource(fit), fontSize = 12.sp, color = LocalPo.current.todo, modifier = Modifier.weight(1f))
             ActionPill(stringResource(R.string.hf_get), on = true, onClick = onGet)
         }
     }

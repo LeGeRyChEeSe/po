@@ -803,21 +803,21 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
             if (currentLoading != null) {
                 Surface(
                     shape = CardShape,
-                    color = PoColors.Amber.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.5f)),
+                    color = Tone.Running.color().copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Tone.Running.color().copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = PoColors.Amber)
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Tone.Running.color())
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 stringResource(R.string.loading_model),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PoColors.Amber,
+                                color = Tone.Running.color(),
                                 fontWeight = FontWeight.Bold
                             )
                             val desc = listOfNotNull(
@@ -888,9 +888,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                             val selected = currentEffort == key || (key != "off" && currentEffort.contains(key))
                             val accent = when (key) {
                                 "off" -> Color.Gray
-                                "low" -> PoColors.Moss
-                                "medium" -> MaterialTheme.colorScheme.primary
-                                else -> PoColors.Amber
+                                else -> MaterialTheme.colorScheme.primary
                             }
                             Surface(
                                 modifier = Modifier
@@ -972,7 +970,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                                 Text(
                                     state.status!!.placement!!,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = PoColors.Moss
+                                    color = LocalPo.current.done
                                 )
                             }
                             val vramMib = state.status?.modelVramMib
@@ -992,7 +990,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                                         stringResource(R.string.model_memory_footprint, parts.joinToString(" · ")),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = PoColors.Moss
+                                        color = LocalPo.current.done
                                     )
                                 }
                             }
@@ -1020,20 +1018,20 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
             if (secondaryCandidates.isNotEmpty()) {
                 Surface(
                     shape = CardShape,
-                    color = PoColors.Moss.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, PoColors.Moss.copy(alpha = 0.35f)),
+                    color = LocalPo.current.todo.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, LocalPo.current.todo.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(PoIcons.Hardware, null, Modifier.size(18.dp), tint = PoColors.Moss)
+                            Icon(PoIcons.Hardware, null, Modifier.size(18.dp), tint = LocalPo.current.todo)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     stringResource(R.string.model_secondary_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = PoColors.Moss
+                                    color = LocalPo.current.todo
                                 )
                                 Text(
                                     stringResource(R.string.model_secondary_subtitle),
@@ -1056,13 +1054,13 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                                         Text(candidate.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = PoColors.Moss.copy(alpha = 0.15f)
+                                            color = LocalPo.current.todo.copy(alpha = 0.15f)
                                         ) {
                                             Text(
                                                 candidate.targetGpu,
                                                 Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = PoColors.Moss,
+                                                color = LocalPo.current.todo,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -1082,7 +1080,7 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                                         },
                                         modifier = Modifier.fillMaxWidth(),
                                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                            containerColor = PoColors.Moss
+                                            containerColor = LocalPo.current.todo
                                         )
                                     ) {
                                         Text(stringResource(R.string.model_secondary_launch))
@@ -1119,11 +1117,11 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                                 state.send(InputRec.Command("/agents parallel 1"))
                             }.border(
                                 width = if (!isParallel) 2.dp else 1.dp,
-                                color = if (!isParallel) PoColors.Moss else MaterialTheme.colorScheme.outlineVariant,
+                                color = if (!isParallel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 shape = RoundedCornerShape(10.dp)
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            color = if (!isParallel) PoColors.Moss.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
+                            color = if (!isParallel) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
                         ) {
                             Box(Modifier.padding(vertical = 8.dp, horizontal = 6.dp), contentAlignment = Alignment.Center) {
                                 Text(

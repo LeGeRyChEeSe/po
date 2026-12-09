@@ -107,9 +107,9 @@ fun OptimizationsScreen(state: AppState, pc: String) {
                     // A start refused (a model loaded, the cards taken) or a run that failed: said here,
                     // where it was asked (seen: a touch on Optimize that did nothing visible).
                     if (o != null && !running && o.error != null) item {
-                        CutCard(LocalPo.current.warn) {
+                        CutCard(LocalPo.current.broken) {
                             Text(o.model.ifBlank { o.asked }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text(o.error!!, fontSize = 13.sp, color = LocalPo.current.warn)
+                            Text(o.error!!, fontSize = 13.sp, color = LocalPo.current.broken)
                         }
                     }
                     item { ResourcesCard(state.usage) }
@@ -150,7 +150,7 @@ private fun RunningCard(state: AppState, pc: String, o: OptimizeRec) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionPill(stringResource(R.string.ops_follow), on = true) { state.go(Screen.Optimize(pc, o.asked.ifBlank { o.model }, o.model)) }
-            ActionPill(stringResource(R.string.op_cancel), color = LocalPo.current.warn) { state.optimizeCancel(pc) }
+            ActionPill(stringResource(R.string.op_cancel), color = LocalPo.current.broken) { state.optimizeCancel(pc) }
         }
     }
 }
@@ -162,9 +162,10 @@ private fun ModelRow(state: AppState, pc: String, row: Entry, busy: Boolean) {
     val m = row.model
     val k = row.kept
     val edge = when (row.standing) {
-        Standing.Running -> MaterialTheme.colorScheme.primary
-        Standing.Done, Standing.NotUsed -> po.ok
-        Standing.Never, Standing.Redo -> po.warn
+        Standing.Running -> Tone.Running.color()
+        Standing.Done, Standing.NotUsed -> po.done
+        Standing.Redo -> po.attention
+        Standing.Never -> po.todo
     }
     CutCard(edge, onClick = { state.go(Screen.Optimize(pc, m.id, m.label)) }) {
         Text(m.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -185,12 +186,12 @@ private fun ModelRow(state: AppState, pc: String, row: Entry, busy: Boolean) {
             Standing.NotUsed -> stringResource(R.string.ops_not_used, k?.bestLabel ?: "-")
             Standing.Done -> stringResource(R.string.ops_done_on, k?.date?.take(10) ?: "-", k?.bestLabel ?: "-")
         }
-        Text(why, fontSize = 13.sp, color = if (row.standing == Standing.Done || row.standing == Standing.NotUsed) MaterialTheme.colorScheme.onSurfaceVariant else po.warn)
+        Text(why, fontSize = 13.sp, color = if (row.standing == Standing.Done || row.standing == Standing.NotUsed) MaterialTheme.colorScheme.onSurfaceVariant else edge)
         val speed = k?.bestWriteTps?.toInt() ?: m.optimizedWriting?.toInt()
         if (speed != null && row.standing != Standing.Running) Text(stringResource(R.string.ops_speed, speed), fontSize = 12.sp, color = po.ok)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
-                row.standing == Standing.Running -> ActionPill(stringResource(R.string.op_cancel), color = po.warn) { state.optimizeCancel(pc) }
+                row.standing == Standing.Running -> ActionPill(stringResource(R.string.op_cancel), color = po.broken) { state.optimizeCancel(pc) }
                 // One at a time on the PC: the others wait for it.
                 busy -> Text(stringResource(R.string.ops_wait), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {

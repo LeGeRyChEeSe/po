@@ -163,13 +163,13 @@ private fun stateColor(job: JobRec) = when (job.state) {
 internal fun HoldBanner(state: AppState, hold: HoldRec) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = PoColors.Amber.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.35f)),
+        color = LocalPo.current.attention.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, LocalPo.current.attention.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(PoIcons.Pause, null, Modifier.size(16.dp), tint = PoColors.Amber)
+                Icon(PoIcons.Pause, null, Modifier.size(16.dp), tint = LocalPo.current.attention)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {

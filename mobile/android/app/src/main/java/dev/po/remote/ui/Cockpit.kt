@@ -409,16 +409,16 @@ internal fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit, onLab
             val labs = state.labsOverview
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Tile(stringResource(R.string.cp_home), PoIcons.Auto, MaterialTheme.colorScheme.primary, Modifier.weight(1f)) { onClose(); state.home() }
-                Tile(stringResource(R.string.cp_projects), PoIcons.File, LocalPo.current.ok, Modifier.weight(1f)) { onClose(); state.go(Screen.Projects) }
+                Tile(stringResource(R.string.cp_projects), PoIcons.File, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onClose(); state.go(Screen.Projects) }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Tile("Po Labs", PoIcons.Flask, labsColor(), Modifier.weight(1f), dot = labs?.state?.trial?.awaitingVerdict == true) { onLabs() }
-                Tile(stringResource(R.string.cp_pc), PoIcons.Hardware, LocalPo.current.warn, Modifier.weight(1f)) { onClose(); state.openHardware(pc?.id) }
+                Tile(stringResource(R.string.cp_pc), PoIcons.Hardware, LocalPo.current.link, Modifier.weight(1f)) { onClose(); state.openHardware(pc?.id) }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile(stringResource(R.string.st_title), PoIcons.Studio, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onClose(); state.go(Screen.Studio) }
+                Tile(stringResource(R.string.st_title), PoIcons.Studio, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) { onClose(); state.go(Screen.Studio) }
                 Tile(stringResource(R.string.bn_title), PoIcons.Bench, MaterialTheme.colorScheme.secondary, Modifier.weight(1f)) { onClose(); state.go(Screen.Benches) }
             }
             // The conversations: a list, not tiles.

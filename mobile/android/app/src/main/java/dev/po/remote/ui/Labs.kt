@@ -83,7 +83,7 @@ internal fun LabsChip(labs: LabsRec, onClick: () -> Unit) {
             // A dot when it waits for the user; red when its last run failed.
             if (labs.failed != null || labs.ask != null) {
                 Spacer(Modifier.width(5.dp))
-                val dot = if (labs.failed != null) MaterialTheme.colorScheme.error else PoColors.Amber
+                val dot = if (labs.failed != null) LocalPo.current.broken else LocalPo.current.attention
                 Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
             }
         }
@@ -373,7 +373,7 @@ internal fun LabsHomeCard(overview: uniffi.po_mobile.LabsOverviewRec, onClick: (
                     Text(stringResource(R.string.labs_home_counts, waiting, parked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (labs.trial?.awaitingVerdict == true || labs.ask != null) Box(Modifier.size(9.dp).clip(CircleShape).background(PoColors.Amber))
+            if (labs.trial?.awaitingVerdict == true || labs.ask != null) Box(Modifier.size(9.dp).clip(CircleShape).background(LocalPo.current.attention))
         }
     }
 }

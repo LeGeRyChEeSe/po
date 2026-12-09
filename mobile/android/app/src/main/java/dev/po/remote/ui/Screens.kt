@@ -396,10 +396,10 @@ private fun SessionRow(s: SessionRec, edge: Color, onLong: (() -> Unit)?, onClic
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             when {
-                s.loading -> Badge(stringResource(R.string.loading_model), PoColors.Amber)
-                s.busy -> Badge(stringResource(R.string.working), PoColors.Amber)
+                s.loading -> Badge(stringResource(R.string.loading_model), Tone.Running.color())
+                s.busy -> Badge(stringResource(R.string.working), Tone.Running.color())
                 s.live && s.headless -> Badge(stringResource(R.string.from_phone), MaterialTheme.colorScheme.primary)
-                s.live -> Badge(stringResource(R.string.in_terminal), MaterialTheme.colorScheme.tertiary)
+                s.live -> Badge(stringResource(R.string.in_terminal), MaterialTheme.colorScheme.secondary)
             }
             val detail = listOfNotNull(
                 s.model.takeIf { it.isNotBlank() },
@@ -449,6 +449,7 @@ private fun SettingsScreen(state: AppState, snackbar: SnackbarHostState) {
             AppTheme.entries.forEach { theme ->
                 ThemeRow(theme, selected = state.theme == theme) { state.chooseTheme(theme) }
             }
+            ToneLegend()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Appearance.entries.forEach { a ->
                     val on = state.appearance == a
@@ -564,8 +565,8 @@ fun ModelLoadingBanner(
         modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        color = PoColors.Amber.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.35f))
+        color = Tone.Running.color().copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, Tone.Running.color().copy(alpha = 0.35f))
     ) {
         Row(
             modifier = Modifier
@@ -576,7 +577,7 @@ fun ModelLoadingBanner(
             CircularProgressIndicator(
                 modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp,
-                color = PoColors.Amber
+                color = Tone.Running.color()
             )
             Spacer(Modifier.width(10.dp))
             val detail = listOfNotNull(
@@ -588,7 +589,7 @@ fun ModelLoadingBanner(
                 text = detail,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = PoColors.Amber,
+                color = Tone.Running.color(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -596,7 +597,7 @@ fun ModelLoadingBanner(
             Spacer(Modifier.width(8.dp))
             Surface(
                 shape = CircleShape,
-                color = PoColors.Amber.copy(alpha = 0.2f),
+                color = Tone.Running.color().copy(alpha = 0.2f),
                 modifier = Modifier.size(26.dp).clickable { onCancel() }
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -604,9 +605,30 @@ fun ModelLoadingBanner(
                         Icons.Default.Close,
                         contentDescription = stringResource(R.string.cancel),
                         modifier = Modifier.size(14.dp),
-                        tint = PoColors.Amber
+                        tint = Tone.Running.color()
                     )
                 }
+            }
+        }
+    }
+}
+
+/** The color code the whole app keeps for where a thing stands (see [Tone]), the same in every theme. */
+@Composable
+private fun ToneLegend() {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.tone_title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        listOf(
+            Tone.Done to R.string.tone_done,
+            Tone.Attention to R.string.tone_attention,
+            Tone.Todo to R.string.tone_todo,
+            Tone.Broken to R.string.tone_broken,
+            Tone.Running to R.string.tone_running,
+        ).forEach { (tone, label) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(tone.color()))
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

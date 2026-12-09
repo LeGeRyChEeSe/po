@@ -417,14 +417,14 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                                 Surface(
                                     shape = CardShape,
                                     color = MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, Tone.Running.color().copy(alpha = 0.5f)),
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                 ) {
                                     Column(
                                         Modifier.padding(20.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp, color = PoColors.Amber)
+                                        CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp, color = Tone.Running.color())
                                         Spacer(Modifier.height(14.dp))
                                         Text(
                                             listOfNotNull(
@@ -729,7 +729,7 @@ private fun Loading(screen: Screen.Conversation, link: LinkState?, status: Statu
                     Modifier.padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CircularProgressIndicator(Modifier.size(44.dp), strokeWidth = 3.dp, color = PoColors.Amber)
+                    CircularProgressIndicator(Modifier.size(44.dp), strokeWidth = 3.dp, color = Tone.Running.color())
                     Spacer(Modifier.height(16.dp))
                     Text(
                         stringResource(R.string.loading_model),
@@ -752,13 +752,13 @@ private fun Loading(screen: Screen.Conversation, link: LinkState?, status: Statu
                     if (status?.placement != null) {
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(PoColors.Moss))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(LocalPo.current.done))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 status.placement!!,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
-                                color = PoColors.Moss
+                                color = LocalPo.current.done
                             )
                         }
                     }
@@ -836,12 +836,12 @@ private fun ActivityLine(state: AppState) {
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (paused) Icon(PoIcons.Pause, null, Modifier.size(14.dp), tint = LocalPo.current.warn)
-        else WorkingDots(PoColors.Amber)
+        else WorkingDots(Tone.Running.color())
         Spacer(Modifier.width(10.dp))
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else PoColors.Amber,
+            color = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else Tone.Running.color(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1230,7 +1230,7 @@ private fun SubagentSummary(sub: SubagentRec, modifier: Modifier, onTool: (ItemR
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
                 when (sub.state) {
-                    "running" -> WorkingDots(PoColors.Amber)
+                    "running" -> WorkingDots(Tone.Running.color())
                     "failed" -> Text("✕", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     "paused" -> Icon(PoIcons.Pause, null, Modifier.size(14.dp), tint = LocalPo.current.warn)
                     else -> Text("✓", color = LocalPo.current.ok, fontWeight = FontWeight.Bold)
@@ -1239,7 +1239,7 @@ private fun SubagentSummary(sub: SubagentRec, modifier: Modifier, onTool: (ItemR
                 Text(
                     listOf(stateLabel(sub.state), stringResource(R.string.subagent_tools, tools.size)).joinToString(" · "),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (running) PoColors.Amber else muted,
+                    color = if (running) Tone.Running.color() else muted,
                 )
             }
         }
@@ -1257,7 +1257,7 @@ private fun SubagentSummary(sub: SubagentRec, modifier: Modifier, onTool: (ItemR
         }
         if (running && sub.progress.isNotBlank()) {
             item { SectionLabel(stringResource(R.string.subagent_now)) }
-            item { Text(sub.progress, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = PoColors.Amber) }
+            item { Text(sub.progress, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = Tone.Running.color()) }
         }
         if (tools.isNotEmpty()) {
             item { SectionLabel(stringResource(R.string.subagent_actions)) }
@@ -1382,7 +1382,7 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
             val tokens = (row.chars / 4u).toInt()
             val title = if (row.streaming) stringResource(R.string.thinking_in_progress) else stringResource(R.string.thinking_finished, tokens)
             WorkBlock(
-                mark = { if (row.streaming) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = PoColors.Amber) else Text("✻", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)) },
+                mark = { if (row.streaming) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Tone.Running.color()) else Text("✻", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)) },
                 title = title,
                 summary = "",
                 body = row.text,
@@ -2365,7 +2365,7 @@ private fun GoalsBar(goals: List<GoalRec>) {
     var open by rememberSaveable { mutableStateOf(false) }
     val met = goals.count { it.state == "met" }
     val failed = goals.count { it.state == "failed" }
-    val accent = if (met == goals.size) PoColors.Moss else PoColors.Amber
+    val accent = when { failed > 0 -> LocalPo.current.broken; met == goals.size -> LocalPo.current.done; else -> LocalPo.current.todo }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = accent.copy(alpha = 0.12f),
@@ -2389,9 +2389,9 @@ private fun GoalsBar(goals: List<GoalRec>) {
                 Spacer(Modifier.height(4.dp))
                 goals.forEach { goal ->
                     val (mark, color) = when (goal.state) {
-                        "met" -> "✓" to PoColors.Moss
+                        "met" -> "✓" to LocalPo.current.done
                         "failed" -> "✗" to MaterialTheme.colorScheme.error
-                        else -> "○" to MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> "○" to LocalPo.current.todo
                     }
                     Row(Modifier.padding(vertical = 2.dp)) {
                         Text(mark, color = color, fontWeight = FontWeight.Bold, modifier = Modifier.width(18.dp))
@@ -2412,8 +2412,8 @@ private fun ContextWarningBanner(state: AppState) {
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = PoColors.Amber.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.35f)),
+        color = LocalPo.current.attention.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, LocalPo.current.attention.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -2425,7 +2425,7 @@ private fun ContextWarningBanner(state: AppState) {
             Icon(
                 PoIcons.Warning,
                 null,
-                tint = PoColors.Amber,
+                tint = LocalPo.current.attention,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(8.dp))
@@ -2446,12 +2446,12 @@ private fun ContextWarningBanner(state: AppState) {
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.height(28.dp),
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, PoColors.Amber.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, LocalPo.current.attention.copy(alpha = 0.6f))
                 ) {
                     Text(
                         stringResource(R.string.compact_now),
                         style = MaterialTheme.typography.labelSmall,
-                        color = PoColors.Amber,
+                        color = LocalPo.current.attention,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

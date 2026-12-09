@@ -1059,4 +1059,10 @@
     <string name="pk_active">En service</string>
     <string name="pk_models_count">%1$d modèles</string>
     <string name="pk_active_line">Pack « %1$s » : les nouvelles conversations l\'utilisent</string>
+    <string name="tone_title">Code couleur</string>
+    <string name="tone_done">Fait, installé, optimisé, fonctionne</string>
+    <string name="tone_attention">Demande ton attention : une mise à jour, un choix, un avertissement</string>
+    <string name="tone_todo">Pas encore fait : jamais optimisé, pas installé, pas téléchargé</string>
+    <string name="tone_broken">Ne fonctionne pas ici : échec, non pris en charge, ne tient pas</string>
+    <string name="tone_running">En cours</string>
 </resources>

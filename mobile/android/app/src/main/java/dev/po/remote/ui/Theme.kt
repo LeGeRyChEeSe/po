@@ -84,9 +84,53 @@ enum class Verbosity(val key: String, val label: Int, val hint: Int) {
  * subagents), set apart from the conversation's, and the color of links.
  */
 @Immutable
-data class PoExtra(val work: Color, val workBorder: Color, val link: Color, val ok: Color, val warn: Color)
+data class PoExtra(
+    val work: Color,
+    val workBorder: Color,
+    val link: Color,
+    val done: Color,
+    val attention: Color,
+    val todo: Color,
+    val broken: Color,
+) {
+    /** The former names: what is fine is done, what warns asks for attention. */
+    val ok: Color get() = done
+    val warn: Color get() = attention
+}
 
-val LocalPo = staticCompositionLocalOf { PoExtra(Color(0xFFEDEBE3), Color(0xFFDCD9CE), PoColors.Red, PoColors.Moss, PoColors.Amber) }
+/**
+ * The app's one color code for where a thing stands, the same on every screen and in every theme
+ * (a theme's own accent never stands for a state: seen, Forest's accent was the amber of a warning
+ * and Dusk's a violet "done"):
+ * - [Done]: done, installed, optimized, working - green;
+ * - [Attention]: asks for the user (an update, a choice to make, a result to look at, a warning) - amber;
+ * - [Todo]: not done yet, nothing wrong (never optimized, not installed, not downloaded) - blue;
+ * - [Broken]: does not work here (failed, unsupported, does not fit this PC) - red;
+ * - [Running]: under way now - the theme's accent, always with something that moves.
+ */
+enum class Tone { Done, Attention, Todo, Broken, Running }
+
+/** The color of a [Tone] in the current theme. */
+@Composable
+fun Tone.color(): Color = when (this) {
+    Tone.Done -> LocalPo.current.done
+    Tone.Attention -> LocalPo.current.attention
+    Tone.Todo -> LocalPo.current.todo
+    Tone.Broken -> LocalPo.current.broken
+    Tone.Running -> MaterialTheme.colorScheme.primary
+}
+
+/** The state colors: fixed hues, only their lightness follows light or dark (and the contrast theme). */
+private fun tones(theme: AppTheme, dark: Boolean): List<Color> = when {
+    theme == AppTheme.Contrast && dark -> listOf(Color(0xFF00E676), Color(0xFFFFD600), Color(0xFF40C4FF), Color(0xFFFF5252))
+    theme == AppTheme.Contrast -> listOf(Color(0xFF1B7F3A), Color(0xFF8A5A00), Color(0xFF0039A6), Color(0xFFB00020))
+    dark -> listOf(Color(0xFF6FCF8E), Color(0xFFF2B544), Color(0xFF7AB4F5), Color(0xFFFF7A7A))
+    else -> listOf(Color(0xFF2E8B57), Color(0xFFB7791F), Color(0xFF2F6DB5), Color(0xFFC62828))
+}
+
+val LocalPo = staticCompositionLocalOf {
+    PoExtra(Color(0xFFEDEBE3), Color(0xFFDCD9CE), PoColors.Red, Color(0xFF2E8B57), Color(0xFFB7791F), Color(0xFF2F6DB5), Color(0xFFC62828))
+}
 
 private data class Palette(
     val primary: Color,
@@ -153,7 +197,7 @@ private fun palette(theme: AppTheme, dark: Boolean): Palette = when (theme) {
     )
 }
 
-private fun scheme(p: Palette, dark: Boolean): ColorScheme {
+private fun scheme(p: Palette, dark: Boolean, broken: Color): ColorScheme {
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = p.primary,
@@ -177,7 +221,7 @@ private fun scheme(p: Palette, dark: Boolean): ColorScheme {
         surfaceContainerHighest = p.workBorder,
         outline = p.workBorder,
         outlineVariant = p.workBorder,
-        error = p.error,
+        error = broken,
     )
 }
 
@@ -191,9 +235,10 @@ fun PoTheme(theme: AppTheme = AppTheme.Po, appearance: Appearance = Appearance.S
         Appearance.Dark -> true
     }
     val p = palette(theme, dark)
-    val extra = PoExtra(work = p.work, workBorder = p.workBorder, link = p.link, ok = p.tertiary, warn = PoColors.Amber)
+    val (done, attention, todo, broken) = tones(theme, dark)
+    val extra = PoExtra(work = p.work, workBorder = p.workBorder, link = p.link, done = done, attention = attention, todo = todo, broken = broken)
     CompositionLocalProvider(LocalPo provides extra) {
-        MaterialTheme(colorScheme = scheme(p, dark), typography = Typography(), content = content)
+        MaterialTheme(colorScheme = scheme(p, dark, broken), typography = Typography(), content = content)
     }
 }
 

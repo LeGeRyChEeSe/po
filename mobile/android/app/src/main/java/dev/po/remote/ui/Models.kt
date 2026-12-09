@@ -129,7 +129,7 @@ internal fun ModelChoiceCard(
     if (details) ModelDetails(m, onOptimize?.let { go -> { details = false; go() } }, kept) { details = false }
     val edge = when {
         m.loaded -> LocalPo.current.ok
-        m.favorite -> LocalPo.current.warn
+        m.favorite -> LocalPo.current.link
         m.default -> MaterialTheme.colorScheme.primary
         else -> engineColor(m.engine)
     }
@@ -142,7 +142,7 @@ internal fun ModelChoiceCard(
                 if (m.favorite) PoIcons.Star else PoIcons.StarOutline,
                 stringResource(if (m.favorite) R.string.ml_fav_remove else R.string.ml_fav_add),
                 Modifier.padding(start = 8.dp).size(22.dp).clip(CircleShape).clickable { onFavorite(!m.favorite) },
-                tint = if (m.favorite) LocalPo.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (m.favorite) LocalPo.current.link else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             // Its own settings (context, cache, cards, reasoning...), kept on the PC for its loads.
             if (onSettings != null) Icon(
@@ -199,8 +199,8 @@ private fun ModelSpeed(m: ModelChoiceRec) {
         "vram" -> Text(stringResource(R.string.md_fit_vram), fontSize = 12.sp, color = LocalPo.current.ok)
         "vram_split" -> Text(stringResource(R.string.md_fit_split), fontSize = 12.sp, color = LocalPo.current.ok)
         "vram_ram" -> Text(stringResource(R.string.md_fit_ram), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        "too_big" -> Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
-        else -> if (m.fits == false) Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.warn)
+        "too_big" -> Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.broken)
+        else -> if (m.fits == false) Text(stringResource(R.string.md_too_big), fontSize = 12.sp, color = LocalPo.current.broken)
     }
 }
 
@@ -586,7 +586,7 @@ internal fun ModelOffers(state: AppState, pc: String, withSearch: Boolean = true
                     Text(f.file.substringAfterLast('/'), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text("${f.repo} \u00B7 ${"%.1f".format(f.bytes.toDouble() / 1e9)} Go", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (f.installed) Text(stringResource(R.string.hf_have), fontSize = 12.sp, color = LocalPo.current.ok)
-                    else Text(stringResource(fit), fontSize = 12.sp, color = if (f.fit == "vram_ram") MaterialTheme.colorScheme.onSurfaceVariant else LocalPo.current.ok)
+                    else Text(stringResource(fit), fontSize = 12.sp, color = LocalPo.current.todo)
                 }
             }
         }

@@ -48,9 +48,9 @@ import uniffi.po_mobile.ReliabilityRec
 /** A score's colour: good, fair, poor. */
 @Composable
 private fun scoreColor(score: Int): Color = when {
-    score >= 80 -> MaterialTheme.colorScheme.primary
-    score >= 60 -> MaterialTheme.colorScheme.tertiary
-    else -> MaterialTheme.colorScheme.error
+    score >= 80 -> LocalPo.current.done
+    score >= 60 -> LocalPo.current.attention
+    else -> LocalPo.current.broken
 }
 
 /** How sure a score is, in one sign: ○ little seen, ◐ some, ● much. */
@@ -189,7 +189,7 @@ private fun Trend(recent: List<Boolean>) {
     val window = minOf(5, recent.size)
     val points = recent.windowed(window).map { w -> w.count { it }.toFloat() / w.size }
     val line = MaterialTheme.colorScheme.primary
-    val good = MaterialTheme.colorScheme.primary
+    val good = LocalPo.current.done
     val bad = MaterialTheme.colorScheme.error
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.sc_trend), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
