@@ -157,8 +157,35 @@ impl GgufInfo {
 /// Reads the header of a GGUF file without touching the weights.
 pub fn read_header(path: &Path) -> Result<GgufInfo, GgufError> {
     let file = File::open(path)?;
-    let file_size_bytes = file.metadata()?.len();
-    read_header_from(BufReader::with_capacity(64 * 1024, file), file_size_bytes, path)
+    let meta = file.metadata()?;
+    let file_size_bytes = meta.len();
+    // A header read already is given again while the file keeps its time and size: the
+    // catalog reads every model's header at each look (`/local`, the phone's models and engines
+    // pages), and a header holds the whole vocabulary - some forty milliseconds a model, even
+    // from the system's cache. A file rewritten (a download going on, a new quantization under
+    // the same name) changes its size or its time, and is read anew.
+    let stamp = meta.modified().ok().map(|at| (path.to_path_buf(), at, file_size_bytes));
+    if let Some(stamp) = &stamp
+        && let Some(info) = lock_headers().get(stamp)
+    {
+        return Ok(info.clone());
+    }
+    let info = read_header_from(BufReader::with_capacity(64 * 1024, file), file_size_bytes, path)?;
+    if let Some(stamp) = stamp {
+        let mut headers = lock_headers();
+        // Only the files' latest state is worth keeping.
+        headers.retain(|(known, _, _), _| known != &stamp.0);
+        headers.insert(stamp, info.clone());
+    }
+    Ok(info)
+}
+
+/// The headers read, by file, time and size (see [`read_header`]).
+type HeaderCache = HashMap<(std::path::PathBuf, std::time::SystemTime, u64), GgufInfo>;
+
+fn lock_headers() -> std::sync::MutexGuard<'static, HeaderCache> {
+    static HEADERS: std::sync::OnceLock<std::sync::Mutex<HeaderCache>> = std::sync::OnceLock::new();
+    HEADERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Same reading, but from any stream.
@@ -617,6 +644,36 @@ mod tests {
         let info = read_header(&path).unwrap();
         assert_eq!(info.head_count_kv, 32);
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_header_is_read_again_only_once_its_file_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.gguf");
+        qwen_model(&path);
+        assert_eq!(read_header(&path).unwrap().block_count, 48);
+
+        // Same time and same size: the header already read is given, the file not parsed (here
+        // it no longer even is a model).
+        let meta = std::fs::metadata(&path).unwrap();
+        std::fs::write(&path, vec![0u8; meta.len() as usize]).unwrap();
+        File::options().write(true).open(&path).unwrap().set_modified(meta.modified().unwrap()).unwrap();
+        assert_eq!(read_header(&path).unwrap().block_count, 48);
+
+        // Rewritten for real (another size): read anew.
+        GgufBuilder::new()
+            .string("general.architecture", "llama")
+            .u32("llama.block_count", 32)
+            .u32("llama.embedding_length", 4096)
+            .u32("llama.attention.head_count", 32)
+            .write(&path);
+        assert_eq!(read_header(&path).unwrap().block_count, 32);
+        // Not a model any more: the error comes back, not the header kept.
+        File::create(&path).unwrap().write_all(b"this is not a model").unwrap();
+        assert!(matches!(read_header(&path), Err(GgufError::NotGguf)));
+        // Gone: an error, whatever was read before.
+        std::fs::remove_file(&path).unwrap();
+        assert!(read_header(&path).is_err());
     }
 
     #[test]

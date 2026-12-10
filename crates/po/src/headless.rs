@@ -54,7 +54,8 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         .or_else(|| prefs.default_model.clone())
         .unwrap_or_default();
     let placement = if !model_name.is_empty() {
-        let hardware = po_local::Hardware::detect();
+        // Only the cards' names and indices are shown: a recent detection does.
+        let hardware = po_local::Hardware::cards();
         if let Some(place) = prefs.model(&model_name).placement.as_ref() {
             Some(place.describe(&hardware))
         } else if !hardware.gpus.is_empty() {

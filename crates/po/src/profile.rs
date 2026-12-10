@@ -49,7 +49,7 @@ fn value(profile: &ModelProfile, key: &str) -> Option<String> {
 /// The cards it runs on, with their names.
 fn cards(profile: &ModelProfile) -> String {
     match &profile.placement {
-        Some(placement) => placement.describe(&po_local::Hardware::detect()),
+        Some(placement) => placement.describe(&po_local::Hardware::cards()),
         None => t!("engines.profile.auto").to_owned(),
     }
 }

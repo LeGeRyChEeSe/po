@@ -59,6 +59,16 @@ impl Hardware {
         .with_memory()
     }
 
+    /// The machine as detected at most [`CARDS_EVERY`] ago: for what does not move while Po runs
+    /// (which cards there are, their names, indices and whole memory), never for the free
+    /// memory, which [`Self::detect`] alone measures. A detection spawns `nvidia-smi` (and on
+    /// Windows two registry queries), about a tenth of a second: a headless session showed its
+    /// cards' names in its status at each event it published.
+    pub fn cards() -> Self {
+        static CARDS: std::sync::Mutex<Option<(std::time::Instant, Hardware)>> = std::sync::Mutex::new(None);
+        recent(&CARDS, CARDS_EVERY, Self::detect)
+    }
+
     fn with_memory(mut self) -> Self {
         let (total, free) = detect_memory();
         self.ram_total_mib = total;
@@ -106,6 +116,24 @@ impl Hardware {
     pub fn inference_threads(&self) -> u32 {
         self.cpu_threads.saturating_sub(1).max(1)
     }
+}
+
+/// How long [`Hardware::cards`] keeps a detection: a card added or removed (an external one) is
+/// seen within a minute.
+pub const CARDS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `slot`'s value if it was made less than `every` ago, else a new one from `make`. The lock is
+/// not held while `make` runs: a slow detection does not hold up a reader of the last one, and
+/// two at once both detect rather than wait for each other.
+fn recent<T: Clone>(slot: &std::sync::Mutex<Option<(std::time::Instant, T)>>, every: std::time::Duration, make: impl FnOnce() -> T) -> T {
+    if let Some((at, value)) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < every
+    {
+        return value.clone();
+    }
+    let value = make();
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), value.clone()));
+    value
 }
 
 fn detect_gpus() -> Vec<Gpu> {
@@ -440,6 +468,24 @@ pub fn parse_vm_stat(text: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recent_detection_is_reused_and_an_old_one_made_again() {
+        let slot = std::sync::Mutex::new(None);
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            made.get()
+        };
+        let every = std::time::Duration::from_secs(60);
+        assert_eq!(recent(&slot, every, make), 1);
+        assert_eq!(recent(&slot, every, make), 1, "within the period: the last one, nothing run");
+        assert_eq!(made.get(), 1);
+        // Older than the period: detected again.
+        slot.lock().unwrap().as_mut().unwrap().0 -= std::time::Duration::from_secs(61);
+        assert_eq!(recent(&slot, every, make), 2);
+        assert_eq!(recent(&slot, std::time::Duration::ZERO, make), 3, "a zero period never reuses");
+    }
 
     #[test]
     fn darwin_measurement_does_not_lie_outside_macos() {
