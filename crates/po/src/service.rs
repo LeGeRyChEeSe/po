@@ -748,15 +748,22 @@ impl Service {
     /// Po Labs on this PC: as the session holding it publishes it, else from its notebook.
     /// What the PC is using now: processor, memory, cards, disks, the models loaded.
     async fn usage(&self) -> po_wire::MachineUsage {
-        let measured = tokio::task::spawn_blocking(po_local::usage::measure).await.unwrap_or_default();
-        let extra: Vec<String> = self
-            .live()
-            .await
+        let live = self.live().await;
+        Self::usage_of(&live).await
+    }
+
+    /// The same, the open sessions' servers taken from `live` (already asked).
+    async fn usage_of(live: &[(Live, Value)]) -> po_wire::MachineUsage {
+        let extra: Vec<String> = live
             .iter()
             .flat_map(|(_, info)| info["endpoints"].as_array().cloned().unwrap_or_default())
             .filter_map(|e| e.as_str().map(str::to_owned))
             .collect();
-        let models = crate::running::loaded_with(&extra).await;
+        // The measure (a quarter of a second of processor sampling, then `nvidia-smi`) and the
+        // models' servers (network questions) wait on different things: together, the gauges
+        // come in the time of the longer one instead of both added.
+        let (measured, models) = tokio::join!(tokio::task::spawn_blocking(po_local::usage::measure), crate::running::loaded_with(&extra));
+        let measured = measured.unwrap_or_default();
         let model = models.first().map(|m| m.id.clone());
         po_wire::MachineUsage {
             cpu_percent: measured.cpu_percent,
@@ -781,19 +788,27 @@ impl Service {
     async fn cockpit(&self, since: Option<String>) -> po_wire::CockpitInfo {
         let started = std::time::Instant::now();
         loop {
-            let sessions = self.sessions(None).await;
-            let labs = self.labs_overview().await;
+            // The open sessions asked once for both the list and Po Labs (each `/info` is a request
+            // to every session, twice a second while the phone shows the cockpit).
+            let live = self.live().await;
+            let sessions = self.sessions_of(&live, None);
+            let labs = Self::labs_overview_of(&live);
             let stamp = cockpit_stamp(&sessions, &labs, crate::model_catalog::progress().as_ref());
             if since.as_deref() != Some(stamp.as_str()) || started.elapsed() >= COCKPIT_GAUGES {
-                return po_wire::CockpitInfo { stamp, sessions, labs, usage: self.usage().await };
+                return po_wire::CockpitInfo { stamp, sessions, labs, usage: Self::usage_of(&live).await };
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
 
     async fn labs_overview(&self) -> po_wire::LabsOverview {
+        Self::labs_overview_of(&self.live().await)
+    }
+
+    /// Po Labs as told by `live`, the open sessions already asked.
+    fn labs_overview_of(live: &[(Live, Value)]) -> po_wire::LabsOverview {
         let mut overview = po_wire::LabsOverview { enabled: crate::labs::enabled(), ..Default::default() };
-        for (live, info) in self.live().await {
+        for (live, info) in live {
             if live.kind == "labs" {
                 if let Ok(state) = serde_json::from_value::<po_wire::LabsState>(info["status"]["labs_state"].clone()) {
                     overview.holder = Some(format!("live:{}", live.pid));
@@ -878,7 +893,7 @@ impl Service {
                 ..Default::default()
             })
             .collect();
-        for saved in po_agent::SessionStore::default_location().list().into_iter().filter(|s| shown(&s.workspace)) {
+        for saved in po_agent::SessionStore::default_location().summaries().into_iter().filter(|s| shown(&s.workspace)) {
             match projects.iter_mut().find(|p| same_folder(&p.path, &saved.workspace)) {
                 Some(p) => {
                     p.saved += 1;
@@ -922,12 +937,18 @@ impl Service {
     }
 
     async fn sessions(&self, project: Option<&str>) -> Vec<SessionInfo> {
+        let live = self.live().await;
+        self.sessions_of(&live, project)
+    }
+
+    /// The sessions, the open ones as told by `live` (already asked).
+    fn sessions_of(&self, live: &[(Live, Value)], project: Option<&str>) -> Vec<SessionInfo> {
         let mut out = Vec::new();
         let mut open_ids = Vec::new();
         // The saved ones of Po's own folders (Po Labs' trials, a temporary folder) stay out; an
         // open session is always listed, wherever it runs - the phone follows and closes it.
         let hidden = |workspace: &str| project.is_none() && crate::projects::technical(workspace);
-        for (live, info) in self.live().await {
+        for (live, info) in live {
             if live.kind == "labs" || project.is_some_and(|p| !same_folder(p, &live.workspace)) {
                 continue;
             }
@@ -955,8 +976,8 @@ impl Service {
         }
         let store = po_agent::SessionStore::default_location();
         let saved = match project {
-            Some(p) => store.list_for(Path::new(p)),
-            None => store.list(),
+            Some(p) => store.summaries_for(Path::new(p)),
+            None => store.summaries(),
         };
         for s in saved.into_iter().filter(|s| !open_ids.contains(&s.id) && !hidden(&s.workspace)).take(60) {
             out.push(SessionInfo {
@@ -1770,6 +1791,28 @@ mod tests {
         assert_eq!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None));
         session.busy = true;
         assert_ne!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None));
+    }
+
+    /// The cockpit asks the open sessions once a round and reads both its list and Po Labs from
+    /// that one answer: each must see in it what it saw when asking on its own.
+    #[test]
+    fn the_sessions_and_po_labs_are_read_from_one_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let project = folder.path().display().to_string();
+        let live = |pid: u32, kind: &str| Live { pid, url: format!("http://127.0.0.1:1/{pid}"), workspace: project.clone(), kind: kind.into() };
+        let labs = po_wire::LabsState { state: "working".into(), ..Default::default() };
+        let asked = vec![
+            (live(11, "tui"), json!({"session": "s11", "busy": true, "status": {"title": "fixing", "labs_state": labs}})),
+            (live(12, "labs"), json!({"status": {}})),
+        ];
+        let service = Service::new("PC".into());
+        let sessions = service.sessions_of(&asked, Some(&project));
+        assert_eq!(sessions.len(), 1, "Po Labs' own session is no session of the list");
+        assert_eq!((sessions[0].key.as_str(), sessions[0].title.as_str(), sessions[0].busy), ("live:11", "fixing", true));
+        let overview = Service::labs_overview_of(&asked);
+        assert_eq!(overview.holder.as_deref(), Some("live:11"));
+        assert_eq!(overview.live.as_deref(), Some("labs:11"), "working: followed under the session holding it");
+        assert_eq!(overview.state.state, "working");
     }
 
     #[test]
