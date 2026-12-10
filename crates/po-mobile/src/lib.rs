@@ -665,6 +665,18 @@ impl PoCore {
         }
     }
 
+    /// The generation running, as it goes; its preview image when newer than `preview`.
+    pub fn studio_live(&self, pc: String, preview: u32) -> Result<StudioLiveReply, CoreError> {
+        use base64::Engine;
+        match self.call(&pc, Request::StudioLive { preview }, 15)? {
+            Reply::StudioLive { live, image } => Ok(StudioLiveReply {
+                live: live.map(|l| (*l).into()),
+                image: image.and_then(|i| base64::engine::general_purpose::STANDARD.decode(i).ok()),
+            }),
+            other => Err(CoreError::Pc { reason: format!("{other:?}") }),
+        }
+    }
+
     /// A small JPEG of a generated file.
     pub fn studio_thumb(&self, pc: String, path: String) -> Result<Vec<u8>, CoreError> {
         use base64::Engine;

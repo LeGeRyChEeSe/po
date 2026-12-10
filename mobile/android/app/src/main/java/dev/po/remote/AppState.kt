@@ -377,6 +377,40 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
+    /** The Studio generation running (from the Studio or a session), as it goes; null when none. */
+    var studioLive by mutableStateOf<uniffi.po_mobile.StudioLiveRec?>(null)
+    /** Its latest preview image (the generation as it forms). */
+    var studioPreview by mutableStateOf<android.graphics.Bitmap?>(null)
+    private var studioPreviewSeen = 0u
+    private var studioLivePolling = false
+
+    /** Reads where the generation stands; its preview only when a newer one came. */
+    fun pollStudioLive(pc: String) {
+        if (studioLivePolling) return
+        studioLivePolling = true
+        val have = studioPreviewSeen
+        app.io.execute {
+            val result = runCatching { app.core.studioLive(pc, have) }
+            val bitmap = result.getOrNull()?.image?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            ui {
+                studioLivePolling = false
+                result.onSuccess { reply ->
+                    val live = reply.live
+                    // Another generation: the old preview goes.
+                    if (live == null || (studioLive?.job != null && live.job != studioLive?.job) || live.preview < studioPreviewSeen) {
+                        studioPreview = null
+                        studioPreviewSeen = 0u
+                    }
+                    if (bitmap != null && live != null) {
+                        studioPreview = bitmap
+                        studioPreviewSeen = live.preview
+                    }
+                    studioLive = live
+                }
+            }
+        }
+    }
+
     fun studioThumb(pc: String, path: String, done: (android.graphics.Bitmap?) -> Unit) {
         studioThumbs.get(path)?.let { done(it); return }
         app.io.execute {

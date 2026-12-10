@@ -35,6 +35,8 @@ dirs.workspace = true
 reqwest.workspace = true
 base64.workspace = true
 futures-util.workspace = true
+# ComfyUI's websocket: the Studio's generation followed as it goes (no TLS: it is local).
+tokio-tungstenite = "0.28"
 async-trait.workspace = true
 gix.workspace = true
 sha2 = "0.10"

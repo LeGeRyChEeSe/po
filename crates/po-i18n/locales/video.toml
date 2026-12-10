@@ -16,6 +16,10 @@ en = " (from an image)"
 fr = "Une génération est déjà en cours."
 en = "A generation is already running."
 
+[studio.live_stopped]
+fr = "La génération s'est arrêtée avant la fin."
+en = "The generation stopped before its end."
+
 [studio.needs_image]
 fr = "{workflow} part d'une image : choisissez-en une."
 en = "{workflow} starts from an image: choose one."

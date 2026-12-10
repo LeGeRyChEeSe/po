@@ -387,6 +387,10 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                 } else if (!state.closed || readOnly) {
                     if (state.running) ActivityLine(state)
                     state.status?.replay?.let { ReplayChip(state, it) }
+                    // A Studio generation this session asked for: followed as it goes.
+                    val generating = state.status?.jobs.orEmpty().any { it.state == "running" && it.command.contains("studio run") }
+                    FollowStudioLive(state, screen.pc, generating)
+                    if (generating) state.studioLive?.takeIf { !it.done }?.let { StudioLiveStrip(state, it) }
                     state.status?.hold?.let { HoldBanner(state, it) }
                     ContextWarningBanner(state)
                     SetAside(state)

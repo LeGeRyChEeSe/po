@@ -727,6 +727,8 @@ fn card_used_mib(config: &VideoConfig) -> Option<u64> {
 pub async fn run(spec_path: &str) -> Result<(), String> {
     let config = load_config().ok_or("no video setup (po studio setup)")?;
     let spec: Spec = serde_json::from_str(&std::fs::read_to_string(spec_path).map_err(|e| format!("{spec_path}: {e}"))?).map_err(|e| e.to_string())?;
+    // Followed as it goes: the app shows where it stands.
+    crate::studio_live::begin(&spec);
     // The engine pauses: the card is ComfyUI's for the time of the generation.
     say("1/6 pausing the local engine (po hold)");
     let began = std::time::Instant::now();
@@ -736,6 +738,7 @@ pub async fn run(spec_path: &str) -> Result<(), String> {
     }
     let outcome = generate(&config, &spec).await;
     say("6/6 starting the model again (po release)");
+    crate::studio_live::phase(6);
     if held.is_ok() {
         let _ = crate::background::release(None).await;
     }
@@ -744,16 +747,21 @@ pub async fn run(spec_path: &str) -> Result<(), String> {
             // What made it, beside it: the Studio's gallery shows it.
             let about = json!({"prompt": spec.prompt, "negative": spec.negative, "workflow": spec.workflow, "image": spec.image, "sound": spec.sound, "seconds": began.elapsed().as_secs_f32()});
             let _ = std::fs::write(crate::studio::sidecar(&path), serde_json::to_string_pretty(&about).unwrap_or_default());
+            crate::studio_live::finish(Ok(&path));
             say(format!("RESULT: {}", path.display()));
             Ok(())
         }
-        Err(why) => Err(format!("video generation failed: {why}")),
+        Err(why) => {
+            crate::studio_live::finish(Err(&why));
+            Err(format!("video generation failed: {why}"))
+        }
     }
 }
 
 async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> {
     // Out of memory is avoided before it can happen: the card must be free, nothing else loaded.
     say("2/6 waiting for the card to be free");
+    crate::studio_live::phase(2);
     let limit = config.max_used_mib.unwrap_or(1500);
     let started = std::time::Instant::now();
     loop {
@@ -773,6 +781,7 @@ async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> 
     // The nodes the workflow needs are added before ComfyUI starts: it loads them only then.
     ensure_nodes(config, spec).await?;
     say("3/6 starting ComfyUI");
+    crate::studio_live::phase(3);
     let mut ours = None;
     if !comfy_up(config).await {
         ours = Some(start_comfy(config)?);
@@ -788,6 +797,7 @@ async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> 
     let result = match &spec.sound_only {
         Some(video) => {
             say("4/6 adding the sound (MMAudio)");
+            crate::studio_live::phase(4);
             crate::sound::add(config, Path::new(video), spec).await
         }
         None => match submit_and_wait(config, spec).await {
@@ -809,6 +819,7 @@ async fn generate(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, String> 
         },
     };
     say("5/6 freeing ComfyUI's memory");
+    crate::studio_live::phase(5);
     let _ = client().post(format!("{}/free", config.base())).json(&json!({"unload_models": true, "free_memory": true})).send().await;
     stop_comfy(ours);
     result
@@ -905,6 +916,10 @@ fn start_comfy(config: &VideoConfig) -> Result<std::process::Child, String> {
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
+    // Its previews, which the app shows as the generation goes (the user's own choice kept).
+    if !config.extra_args.iter().any(|a| a.starts_with("--preview-method")) {
+        command.args(["--preview-method", "auto"]);
+    }
     if let Some(device) = &config.cuda_device {
         command.env("CUDA_VISIBLE_DEVICES", device);
     }
@@ -963,14 +978,50 @@ async fn submit_and_wait(config: &VideoConfig, spec: &Spec) -> Result<PathBuf, S
     let size = spec.width.zip(spec.height);
     let prompt = api_prompt_with(&workflow, &spec.prompt, spec.negative.as_deref(), image.as_deref(), &prefix, seed, size, spec.seconds, &spec.tuning)?;
     say(format!("4/6 generating ({})", spec.workflow));
+    crate::studio_live::phase(4);
     queue(config, prompt).await
 }
 
-/// Gives ComfyUI a graph (API format) and waits for the video it writes.
+/// Gives ComfyUI a graph (API format) and waits for the video it writes; its websocket is
+/// followed meanwhile (nodes, steps, previews) for the app.
 pub(crate) async fn queue(config: &VideoConfig, prompt: Value) -> Result<PathBuf, String> {
+    let sound = prompt.as_object().is_some_and(|m| m.values().any(|n| n.get("class_type").and_then(Value::as_str).is_some_and(|c| c.starts_with("MMAudio"))));
+    crate::studio_live::graph(&prompt, sound);
+    let client_id = format!("po-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
+    // Connected before the graph goes: none of its messages is missed.
+    let url = format!("{}/ws?clientId={client_id}", config.base().replacen("http", "ws", 1));
+    let socket = tokio::time::timeout(std::time::Duration::from_secs(5), tokio_tungstenite::connect_async(url)).await.ok().and_then(Result::ok).map(|(s, _)| s);
+    let follow = tokio::spawn(follow_comfy(socket));
+    let outcome = wait_for(config, prompt, &client_id).await;
+    follow.abort();
+    crate::studio_live::pass_done(outcome.is_ok());
+    outcome
+}
+
+/// ComfyUI's websocket: what it says of the graph running goes to the live state. Without it
+/// (an older ComfyUI, a refused connection) the generation goes on all the same.
+pub(crate) async fn follow_comfy(socket: Option<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>>) {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let Some(mut socket) = socket else { return };
+    while let Some(Ok(message)) = socket.next().await {
+        match message {
+            Message::Text(text) => {
+                if let Ok(value) = serde_json::from_str::<Value>(text.as_str()) {
+                    crate::studio_live::event(&value);
+                }
+            }
+            Message::Binary(bytes) => crate::studio_live::preview(&bytes),
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+}
+
+async fn wait_for(config: &VideoConfig, prompt: Value, client_id: &str) -> Result<PathBuf, String> {
     let answer: Value = client()
         .post(format!("{}/prompt", config.base()))
-        .json(&json!({"prompt": prompt}))
+        .json(&json!({"prompt": prompt, "client_id": client_id}))
         .send()
         .await
         .map_err(|e| e.to_string())?
@@ -985,7 +1036,8 @@ pub(crate) async fn queue(config: &VideoConfig, prompt: Value) -> Result<PathBuf
             let _ = client().post(format!("{}/interrupt", config.base())).send().await;
             return Err(format!("no video after {} s: given up", limit.as_secs()));
         }
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        crate::studio_live::tick();
         let Ok(response) = client().get(format!("{}/history/{id}", config.base())).send().await else { continue };
         let Ok(history) = response.json::<Value>().await else { continue };
         let Some(entry) = history.get(&id) else { continue };

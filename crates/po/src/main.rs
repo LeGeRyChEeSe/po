@@ -26,6 +26,7 @@ mod engine_installs;
 mod engines_ops;
 mod studio;
 mod studio_models;
+mod studio_live;
 mod sound;
 mod subgraph;
 mod model_signature;

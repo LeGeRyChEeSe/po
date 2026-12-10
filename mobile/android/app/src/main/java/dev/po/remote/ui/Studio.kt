@@ -89,10 +89,16 @@ fun StudioScreen(state: AppState) {
     var viewing by remember { mutableStateOf<Int?>(null) }
     val studio = state.studio
     LaunchedEffect(pc) { pc?.let { state.loadStudio(it) } }
-    // While a generation runs, its step is followed; the gallery comes back when it is over.
+    // While a generation runs (from here or from a session), it is followed as it goes; the
+    // gallery comes back when it is over. A PC without the live view gives its job's last line.
     val running = studio?.job?.let { !it.done } == true
-    LaunchedEffect(running, pc) {
-        while (running && pc != null) {
+    val live = state.studioLive
+    val following = running || (live != null && !live.done)
+    FollowStudioLive(state, pc, following)
+    LaunchedEffect(pc) { pc?.let { state.pollStudioLive(it) } }
+    LaunchedEffect(live?.done, live?.job) { if (live?.done == true && pc != null) state.loadStudio(pc) }
+    LaunchedEffect(running, pc, live == null) {
+        while (running && live == null && pc != null) {
             delay(3000)
             state.loadStudio(pc)
         }
@@ -192,7 +198,10 @@ private fun GenerateTab(state: AppState, pc: String, studio: StudioRec, onGaller
     val chosen = studio.workflows.firstOrNull { it.name == workflow }
     val job = studio.job
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (job != null && (!job.done || job.error != null)) item {
+        val live = state.studioLive
+        if (live != null && (!live.done || live.error != null)) item {
+            StudioLiveCard(state, live)
+        } else if (job != null && (!job.done || job.error != null)) item {
             CutCard(MaterialTheme.colorScheme.primary) {
                 Text(if (job.done) stringResource(R.string.st_failed) else stringResource(R.string.st_running), fontWeight = FontWeight.SemiBold)
                 Text(job.step, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)

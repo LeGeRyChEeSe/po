@@ -320,9 +320,23 @@ pub async fn info() -> StudioInfo {
 
 static JOB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// The job of the generation running, and its last line (`4/6 generating…`, `VIDEO: …`).
+/// The job of the generation running (from the Studio or a session), and its last line (`4/6 generating…`, `VIDEO: …`).
 pub fn current_job() -> Option<po_wire::StudioJobInfo> {
-    let id = JOB.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    // A session's `generate` runs as its own job: the generation followed says which.
+    // A Studio job just started has not written yet: the newer log of the two says.
+    let live = crate::studio_live::read().and_then(|l| l.job);
+    let ours = JOB.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let written = |id: &String| po_tools::jobs::log_path(id).and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+    let id = match (live, ours) {
+        (Some(a), Some(b)) if a != b => {
+            if written(&b) > written(&a) {
+                b
+            } else {
+                a
+            }
+        }
+        (a, b) => a.or(b)?,
+    };
     let log = po_tools::jobs::log_path(&id)?;
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();

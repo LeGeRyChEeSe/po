@@ -563,6 +563,62 @@ pub struct StudioJobInfo {
     pub done: bool,
 }
 
+/// A Studio generation as it goes, whoever started it (the Studio or a session's `generate`):
+/// written by `po studio run` as ComfyUI works, read by the app.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioLiveInfo {
+    /// Its background job.
+    pub job: Option<String>,
+    pub workflow: String,
+    pub prompt: String,
+    /// 1 pausing the local engine, 2 waiting for the card, 3 starting ComfyUI, 4 generating,
+    /// 5 freeing ComfyUI's memory, 6 starting the local engine again.
+    pub phase: u8,
+    /// What ComfyUI makes now: `video` (the workflow's own output) or `sound` (MMAudio's pass).
+    pub pass: String,
+    /// A sound pass follows the video.
+    pub with_sound: bool,
+    pub elapsed_secs: u32,
+    /// What is left, from the steps' pace and the earlier runs of this workflow; none until
+    /// either is known.
+    pub eta_secs: Option<u32>,
+    /// The workflow's steps, in their order, grouped by what they do.
+    pub stages: Vec<StudioStageInfo>,
+    /// The node running, by its name in ComfyUI, and its kind (see [`StudioStageInfo::kind`]).
+    pub node: Option<String>,
+    pub node_kind: Option<String>,
+    /// Its progress (a sampler's steps, a decode's tiles); 0 of 0 when it says none.
+    pub step: u32,
+    pub steps: u32,
+    /// The sampler's pace.
+    pub secs_per_step: Option<f32>,
+    /// Bumps with each new preview image of the generation (0: none yet).
+    pub preview: u32,
+    pub done: bool,
+    pub error: Option<String>,
+    /// The file made.
+    pub result: Option<String>,
+}
+
+/// A stage of the workflow: its nodes of one kind - `load` (models), `text` (the prompt read),
+/// `image` (the image read), `latent` (the canvas prepared), `sample` (the generation's steps),
+/// `decode` (pixels from the latent), `save`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioStageInfo {
+    pub kind: String,
+    /// `waiting`, `running`, `done`.
+    pub state: String,
+    /// Its nodes, and how many are over.
+    pub nodes: u32,
+    pub finished: u32,
+    /// The time it took (or takes so far).
+    pub secs: f32,
+    /// All over without running: ComfyUI kept their result from before.
+    pub cached: bool,
+}
+
 /// A model Po recommends for this PC and can download itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -815,6 +871,9 @@ pub enum Request {
     StudioThumb { path: String },
     /// A generated file itself, to play it (base64 in [`Reply::Done`], at most [`MAX_UPLOAD`]).
     StudioFile { path: String },
+    /// The generation running, as it goes ([`Reply::StudioLive`]), with its preview image when
+    /// newer than `preview`.
+    StudioLive { preview: u32 },
     /// Generates from the Studio: the image is a file of the PC (`image`) or sent from the phone
     /// (`data`, base64, named `name`).
     StudioGenerate {
@@ -1327,6 +1386,8 @@ pub enum Reply {
         login_code: Option<String>,
     },
     Studio { studio: Box<StudioInfo> },
+    /// The preview: a JPEG or PNG, base64.
+    StudioLive { live: Option<Box<StudioLiveInfo>>, image: Option<String> },
     Remote { state: RemoteState },
     Sessions { sessions: Vec<SessionInfo> },
     Done { text: String },

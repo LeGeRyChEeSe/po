@@ -317,6 +317,71 @@ pub struct StudioJobRec {
     pub done: bool,
 }
 
+/// A Studio generation as it goes (see [`po_wire::StudioLiveInfo`]).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioLiveRec {
+    pub job: Option<String>,
+    pub workflow: String,
+    pub prompt: String,
+    pub phase: u8,
+    pub pass: String,
+    pub with_sound: bool,
+    pub elapsed_secs: u32,
+    pub eta_secs: Option<u32>,
+    pub stages: Vec<StudioStageRec>,
+    pub node: Option<String>,
+    pub node_kind: Option<String>,
+    pub step: u32,
+    pub steps: u32,
+    pub secs_per_step: Option<f32>,
+    pub preview: u32,
+    pub done: bool,
+    pub error: Option<String>,
+    pub result: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioStageRec {
+    pub kind: String,
+    pub state: String,
+    pub nodes: u32,
+    pub finished: u32,
+    pub secs: f32,
+    pub cached: bool,
+}
+
+/// The generation as it goes, and its preview image when newer than the one the phone has.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StudioLiveReply {
+    pub live: Option<StudioLiveRec>,
+    pub image: Option<Vec<u8>>,
+}
+
+impl From<po_wire::StudioLiveInfo> for StudioLiveRec {
+    fn from(l: po_wire::StudioLiveInfo) -> Self {
+        Self {
+            job: l.job,
+            workflow: l.workflow,
+            prompt: l.prompt,
+            phase: l.phase,
+            pass: l.pass,
+            with_sound: l.with_sound,
+            elapsed_secs: l.elapsed_secs,
+            eta_secs: l.eta_secs,
+            stages: l.stages.into_iter().map(|s| StudioStageRec { kind: s.kind, state: s.state, nodes: s.nodes, finished: s.finished, secs: s.secs, cached: s.cached }).collect(),
+            node: l.node,
+            node_kind: l.node_kind,
+            step: l.step,
+            steps: l.steps,
+            secs_per_step: l.secs_per_step,
+            preview: l.preview,
+            done: l.done,
+            error: l.error,
+            result: l.result,
+        }
+    }
+}
+
 impl From<po_wire::StudioInfo> for StudioRec {
     fn from(s: po_wire::StudioInfo) -> Self {
         Self {

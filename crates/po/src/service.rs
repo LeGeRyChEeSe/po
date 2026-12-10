@@ -1385,6 +1385,17 @@ impl Backend for Service {
             }
             Request::EngineTask { .. } => Reply::EngineTask { task: crate::engine_installs::task() },
             Request::Studio => Reply::Studio { studio: Box::new(crate::studio::info().await) },
+            Request::StudioLive { preview } => {
+                let (live, image) = tokio::task::spawn_blocking(move || {
+                    let live = crate::studio_live::read();
+                    let image = live.as_ref().filter(|l| l.preview > preview).and_then(|_| crate::studio_live::preview_image());
+                    (live, image)
+                })
+                .await
+                .unwrap_or_default();
+                use base64::Engine;
+                Reply::StudioLive { live: live.map(Box::new), image: image.map(|b| base64::engine::general_purpose::STANDARD.encode(b)) }
+            }
             Request::StudioThumb { path } => match tokio::task::spawn_blocking(move || crate::studio::thumbnail(Path::new(&path))).await {
                 Ok(Ok(bytes)) => {
                     use base64::Engine;
