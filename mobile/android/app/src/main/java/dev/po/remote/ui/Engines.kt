@@ -40,9 +40,19 @@ import dev.po.remote.R
 @Composable
 internal fun EnginesBlock(state: AppState, pc: String?) {
     LaunchedEffect(pc) { pc?.let { state.loadEngines(it) } }
-    val engines = state.engines ?: return
+    val engines = state.engines
+    if (engines == null) {
+        // Never asked on this phone yet: the PC's survey takes a few seconds.
+        Column {
+            Overline(stringResource(R.string.en_title), modifier = Modifier.padding(bottom = 6.dp))
+            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(2.dp)))
+        }
+        return
+    }
     Column {
         Overline(stringResource(R.string.en_title), modifier = Modifier.padding(bottom = 6.dp))
+        // What the phone kept shows at once; the bar while the PC says it again.
+        if (state.enginesLoading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(2.dp)))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             if (engines.isEmpty()) Text(stringResource(R.string.en_none), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             engines.forEach { e ->

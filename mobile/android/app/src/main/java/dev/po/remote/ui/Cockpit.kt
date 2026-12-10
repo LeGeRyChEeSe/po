@@ -74,9 +74,18 @@ fun CockpitScreen(state: AppState) {
     var tab by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         state.refresh()
+        // While no PC answers, the list is read again - each time a read of the account's
+        // directory on GitHub: 5 s at first, then less and less often (up to a minute), back to
+        // 5 s once a PC answered.
+        var wait = 5000L
         while (true) {
-            delay(5000)
-            if (state.pcs.none { it.reachable }) state.refresh()
+            delay(wait)
+            if (state.pcs.none { it.reachable }) {
+                state.refresh()
+                wait = (wait * 2).coerceAtMost(60_000L)
+            } else {
+                wait = 5000L
+            }
         }
     }
     LaunchedEffect(pc?.id) {

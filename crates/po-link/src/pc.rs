@@ -28,6 +28,9 @@ pub struct Options {
     pub extra: Vec<SocketAddr>,
 }
 
+/// While a phone is connected, the directory is read one round in this many.
+const CONNECTED_EVERY: u64 = 6;
+
 impl Default for Options {
     fn default() -> Self {
         Self { port: 0, name: "PC".into(), state: None, poll: Duration::from_secs(10), discover: true, extra: Vec::new() }
@@ -142,6 +145,7 @@ impl Pc {
             tasks.push(tokio::spawn(async move {
                 let mut rounds: u64 = 0;
                 let mut failures = 0u32;
+                let mut skipped = 0u64;
                 loop {
                     // GitHub down or the network gone: wait longer each time, up to five minutes.
                     let pause = options.poll * 2u32.saturating_pow(failures.min(5));
@@ -167,6 +171,14 @@ impl Pc {
                         }
                         dir.set_addresses(fresh);
                     }
+                    // A phone connected has no use of the directory (a punch is for one that cannot
+                    // reach us): read it a sixth as often, for a device added or revoked meanwhile.
+                    // Back to every round as soon as no phone is connected.
+                    if failures == 0 && node.endpoint.open_connections() > 0 && skipped + 1 < CONNECTED_EVERY {
+                        skipped += 1;
+                        continue;
+                    }
+                    skipped = 0;
                     let mut dir = directory.lock().await;
                     let result = dir.sync().await;
                     failures = if result.is_ok() { 0 } else { failures + 1 };

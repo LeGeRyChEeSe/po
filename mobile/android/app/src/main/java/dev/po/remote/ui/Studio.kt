@@ -103,6 +103,15 @@ fun StudioScreen(state: AppState) {
             state.loadStudio(pc)
         }
     }
+    // Come from a session's generation: its player, on that media, as soon as the gallery has it.
+    LaunchedEffect(studio, state.studioFocus) {
+        val focus = state.studioFocus ?: return@LaunchedEffect
+        val gallery = studio?.gallery ?: return@LaunchedEffect
+        tab = StudioTab.Gallery
+        val at = gallery.indexOfFirst { sameFile(it.path, focus) }
+        if (at >= 0) viewing = at
+        state.studioFocus = null
+    }
     BackHandler { state.back() }
     Ground {
         Box(Modifier.fillMaxSize()) {
@@ -119,6 +128,8 @@ fun StudioScreen(state: AppState) {
                     Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
                     return@Column
                 }
+                // What the phone kept shows at once; the bar while the PC says it again.
+                if (state.studioLoading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(2.dp)))
                 ComfyLine(state, studio)
                 if (!studio.setUp) {
                     Text(stringResource(R.string.st_not_set_up), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -149,6 +160,9 @@ fun StudioScreen(state: AppState) {
     }
     viewing?.let { at -> MediaViewer(state, pc ?: return, studio?.gallery.orEmpty(), at) { viewing = null } }
 }
+
+/** Two paths of the PC naming the same file (the separators and the case of Windows aside). */
+internal fun sameFile(a: String, b: String): Boolean = a.replace('\\', '/').equals(b.replace('\\', '/'), ignoreCase = true)
 
 /** ComfyUI in one line: ready or not, its version and whether Po supports it; its page a touch away. */
 @Composable

@@ -530,8 +530,10 @@ pub fn items_from_messages(messages: &[po_core::Message]) -> Vec<po_wire::Item> 
                         // The images it attached: their paths, from the session's folder.
                         let images = po_agent::mentions::image_mentions(&typed);
                         items.push(Item::User { text: typed, failed: None });
-                        items.extend(images.into_iter().map(|path| Item::Image { path }));
+                        items.extend(images.into_iter().map(|path| Item::Image { path, generated: false }));
                     }
+                    // What a job that ended made, as it was shown then.
+                    items.extend(po_agent::mentions::job_results(text).into_iter().map(|path| Item::Image { path, generated: true }));
                 }
                 (Role::User, ContentBlock::ToolResult { tool_use_id, content, is_error }) => {
                     if let Some(Item::Tool { state, output, .. }) = calls.get(tool_use_id).and_then(|&i| items.get_mut(i)) {
@@ -547,7 +549,17 @@ pub fn items_from_messages(messages: &[po_core::Message]) -> Vec<po_wire::Item> 
                 (Role::Assistant, ContentBlock::Text { text }) if !text.trim().is_empty() => {
                     items.push(Item::Assistant { text: text.clone(), streaming: false })
                 }
-                (Role::Assistant, ContentBlock::ToolUse { name, input, .. }) if name == "task" => items.push(Item::Delegation {
+                // Taken up again after it failed: the same subagent going on, not a new one.
+                (Role::Assistant, ContentBlock::ToolUse { name, input, .. })
+                    if name == "task" && input["resume"].as_str().is_some_and(|r| !r.trim().is_empty()) =>
+                {
+                    items.push(Item::Notice {
+                        text: po_i18n::t!("agent.notice.subagent_goes_on", agent = input["agent"].as_str().unwrap_or_default()).to_string(),
+                        warn: false,
+                    })
+                }
+                (Role::Assistant, ContentBlock::ToolUse { id, name, input }) if name == "task" => items.push(Item::Delegation {
+                    card: id.clone(),
                     agent: input["agent"].as_str().unwrap_or_default().to_owned(),
                     model: String::new(),
                     task: input["task"].as_str().unwrap_or_default().to_owned(),
@@ -664,10 +676,12 @@ impl Mirror {
             A::ToolDiff { diff } => E::ToolDiff { diff: po_wire::clip(diff, po_wire::MAX_DIFF) },
             A::ToolOutput { output } => E::ToolOutput { output: po_wire::clip(output, po_wire::MAX_OUTPUT) },
             A::ToolLive { chunk } => E::ToolLive { chunk: chunk.clone() },
-            A::Image { path } => E::Image { path: path.clone() },
+            A::Image { path, generated } => E::Image { path: path.clone(), generated: *generated },
             A::ToolDenied { name, summary } => E::ToolDenied { name: name.clone(), summary: summary.clone() },
             A::Asked { question, answer } => E::Asked { question: question.clone(), answer: answer.clone() },
-            A::Delegated { model, agent, task, background } => E::Delegated { agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background },
+            A::Delegated { model, agent, task, background, card } => {
+                E::Delegated { agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background, card: card.clone() }
+            }
             A::ModelDisabled { model, reason } => E::Error { text: po_i18n::t!("tui.model.disabled", model = model, reason = reason) },
             A::Notice(text) => E::Notice { text: text.clone() },
             // Its start and its result in the conversation; while it runs, the activity line
@@ -1296,7 +1310,7 @@ fix it"),
     fn an_image_sent_with_a_message_comes_back_as_its_own_row() {
         let items = items_from_messages(&[po_core::Message::user("what is wrong here? @.po/uploads/20261106-101010-shot.png @notes.txt")]);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[1], po_wire::Item::Image { path: ".po/uploads/20261106-101010-shot.png".into() });
+        assert_eq!(items[1], po_wire::Item::Image { path: ".po/uploads/20261106-101010-shot.png".into(), generated: false });
     }
 
     #[tokio::test]

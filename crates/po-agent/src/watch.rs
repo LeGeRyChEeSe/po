@@ -25,8 +25,9 @@ pub fn spec() -> ToolSpec {
         "Watches a video file and answers a question about it, in a separate context: the video is not added to \
          this conversation (it would take thousands of tokens on every turn), only the answer is. Ask a precise \
          question; call it again with another question when you need another detail - the server keeps the \
-         encoded video, so a second question is cheap. Use it for every video: `read` and @ mentions do not \
-         attach videos here.",
+         encoded video, so a second question is cheap; several points can go in one question. Use it for every \
+         video: `read` and @ mentions do not attach videos here, and it sees the motion - never extract frames \
+         or make a sheet of frames yourself (ffmpeg) to look at a video.",
         json!({
             "type": "object",
             "properties": {

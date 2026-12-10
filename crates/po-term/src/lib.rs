@@ -160,6 +160,34 @@ pub fn restore_default_sigpipe() {
     }
 }
 
+/// Keeps this process's own console and pipe handles from being inherited by what it starts.
+///
+/// On Windows, a child started with handle inheritance (as Rust's `Command` always does) gets a
+/// copy of every inheritable handle of its parent, not only the ones given as its stdio. A
+/// detached process Po starts and leaves running - the phone service, a local model server, a
+/// background job - then held the terminal's or the caller's output pipe open for its whole life:
+/// whoever read Po's output (a script, an agent's shell) waited for an end that never came, long
+/// after Po itself had exited (`po service start` "hung" until the service stopped). The standard
+/// library duplicates a handle on purpose when a child is meant to inherit it (`Stdio::inherit`),
+/// so nothing else changes. To be called once, at the very start of `main`.
+pub fn keep_std_handles_to_ourselves() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation};
+        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: GetStdHandle only reads the process's table; a null or invalid handle is
+            // skipped, and SetHandleInformation on a valid one changes only its inheritance flag.
+            unsafe {
+                let handle = GetStdHandle(which);
+                if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
+    }
+}
+
 fn yes_no(value: bool) -> &'static str {
     if value { po_i18n::t!("common.yes") } else { po_i18n::t!("common.no") }
 }

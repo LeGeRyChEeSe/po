@@ -110,6 +110,7 @@ fn every_event_produces_a_consistent_display() {
             agent: text.clone(),
             task: text.clone(),
             background: true,
+            card: text.clone(),
         });
         app.absorb(AgentEvent::Notice(text.clone()));
         app.absorb(AgentEvent::ContextWarning { pct: 88, left: 1200, message: text.clone() });

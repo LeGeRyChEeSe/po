@@ -64,12 +64,26 @@ pub enum Event {
     /// What the running tool printed since the last time: added to its output, whose end is kept.
     ToolLive { chunk: String },
     /// An image of the conversation (attached by the user, read by a tool), by its path on the
-    /// PC: the phone asks for it with [`Request::Image`] to show it.
-    Image { path: String },
+    /// PC: the phone asks for it with [`Request::Image`] to show it. `generated`: made by the
+    /// Studio, which a touch opens on it.
+    Image {
+        path: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        generated: bool,
+    },
     ToolDenied { name: String, summary: String },
     /// The model asked a question and got this answer.
     Asked { question: String, answer: String },
-    Delegated { agent: String, model: String, task: String, background: bool },
+    Delegated {
+        agent: String,
+        model: String,
+        task: String,
+        background: bool,
+        /// The subagent's id (that of its card), so that a line leads to it and not to another of
+        /// the same name. Empty from an older Po.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        card: String,
+    },
     Notice { text: String },
     /// Something the user should hear of even away from the screen (the local engine paused by a
     /// script, a job started in the background): a note in the conversation, a notification on
@@ -549,13 +563,26 @@ pub enum Item {
         output: String,
     },
     Asked { question: String, answer: String },
-    Delegation { agent: String, model: String, task: String, background: bool },
+    Delegation {
+        agent: String,
+        model: String,
+        task: String,
+        background: bool,
+        /// The subagent's id (that of its card in `Conversation::subagents`); empty when unknown.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        card: String,
+    },
     Notice { text: String, warn: bool },
     Output { command: String, lines: Vec<OutLine> },
     Summary { text: String },
     /// An image (its path on the PC, from the session's folder when relative): the phone asks
-    /// for it with [`crate::Request::Image`].
-    Image { path: String },
+    /// for it with [`crate::Request::Image`]. `generated`: made by the Studio (a generation's
+    /// result), which a touch opens on it.
+    Image {
+        path: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        generated: bool,
+    },
 }
 
 impl Item {
@@ -696,8 +723,19 @@ impl Conversation {
                 found.state = SubagentState::Running;
                 return;
             }
-            self.subagents.retain(|s| &s.id != id);
-            let brief = Item::Delegation { agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background };
+            let brief = Item::Delegation { agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background, card: id.clone() };
+            // A subagent that stopped before its end and is taken up again goes on in its card,
+            // its conversation kept, the new instruction after it: the same subagent, not a new one.
+            if let Some(found) = self.subagents.iter_mut().find(|s| &s.id == id) {
+                found.state = SubagentState::Running;
+                found.progress = None;
+                found.items.push(brief);
+                if found.items.len() > MAX_SUBAGENT_ITEMS {
+                    let extra = found.items.len() - MAX_SUBAGENT_ITEMS;
+                    found.items.drain(1..=extra);
+                }
+                return;
+            }
             self.subagents.push(Subagent {
                 id: id.clone(),
                 agent: agent.clone(),
@@ -798,7 +836,7 @@ impl Conversation {
                 self.subagents_dirty = true;
             }
             Event::User { text } => self.push(Item::User { text: text.clone(), failed: None }),
-            Event::Image { path } => self.push(Item::Image { path: path.clone() }),
+            Event::Image { path, generated } => self.push(Item::Image { path: path.clone(), generated: *generated }),
             Event::TurnStarted => self.busy = true,
             Event::Model { model } => self.status.model = model.clone(),
             Event::TextDelta { text } => match self.find_in_turn(|i| matches!(i, Item::Assistant { streaming: true, .. })) {
@@ -905,11 +943,12 @@ impl Conversation {
                 }
             }
             Event::Asked { question, answer } => self.push(Item::Asked { question: question.clone(), answer: answer.clone() }),
-            Event::Delegated { agent, model, task, background } => self.push(Item::Delegation {
+            Event::Delegated { agent, model, task, background, card } => self.push(Item::Delegation {
                 agent: agent.clone(),
                 model: model.clone(),
                 task: task.clone(),
                 background: *background,
+                card: card.clone(),
             }),
             Event::Notice { text } => self.push(Item::Notice { text: text.clone(), warn: false }),
             Event::Heads { text, log: true, .. } => self.push(Item::Notice { text: text.clone(), warn: true }),

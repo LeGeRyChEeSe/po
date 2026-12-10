@@ -113,6 +113,7 @@
     <string name="attach_file">Fichier</string>
     <string name="pause">Pause</string>
     <string name="resume">Reprendre</string>
+    <string name="turn_paused">Le tour est en pause, là où il s\'était arrêté</string>
     <string name="dictate">Dicter (transcrit par le PC)</string>
     <string name="dictate_stop">Arrêter et transcrire</string>
     <string name="mode_plan">Plan</string>
@@ -570,6 +571,7 @@
     <string name="md_download_text">Le PC le télécharge (%1$s, %2$s Go), vérifie chaque fichier et le range dans son dossier de modèles. Un téléchargement coupé reprend là où il s\'est arrêté.</string>
     <string name="md_download">Télécharger</string>
     <string name="st_title">Studio</string>
+    <string name="st_open_in_studio">Ouvrir dans le Studio</string>
     <string name="st_no_pc">Aucun PC connecté.</string>
     <string name="st_not_set_up">Le Studio n\'est pas encore réglé sur ce PC : sur le PC, lancez po studio setup (Po trouve ComfyUI).</string>
     <string name="st_comfy_none">introuvable</string>

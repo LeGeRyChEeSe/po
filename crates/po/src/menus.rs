@@ -11,6 +11,12 @@ use crate::local_ui::LocalManager;
 
 /// The menu of `line`, if it needs a choice it does not have.
 pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extras: &Extras) -> Option<Menu> {
+    menu_in(line, agent, local, extras, true).await
+}
+
+/// The menu of `line`; `fresh` false takes the local models as last scanned (when known) rather
+/// than walking their folders again, for the menus prepared before each turn.
+async fn menu_in(line: &str, agent: &mut Agent, local: &mut LocalManager, extras: &Extras, fresh: bool) -> Option<Menu> {
     // What the background detection found is put in the session first: the menus show it.
     crate::setup::absorb(local);
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -181,7 +187,7 @@ pub async fn menu(line: &str, agent: &mut Agent, local: &mut LocalManager, extra
                 menu
             })
         }
-        "/local" => local_menu(cmd, arg, rest, local),
+        "/local" => local_menu(cmd, arg, rest, local, fresh),
         "/replay" => arg.is_none().then(po_tui::control::replay_menu),
         "/pack" | "/packs" => arg.is_none().then(|| {
             let packs = po_agent::pack::Packs::load();
@@ -266,7 +272,7 @@ pub async fn turn_menus(agent: &mut Agent, local: &mut LocalManager, extras: &Ex
     }
     let mut out = Vec::new();
     for line in lines {
-        if let Some(menu) = menu(&line, agent, local, extras).await {
+        if let Some(menu) = menu_in(&line, agent, local, extras, false).await {
             out.push((line, menu));
         }
     }
@@ -495,12 +501,15 @@ fn criteria(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Optio
     }
 }
 
-fn local_menu(cmd: &str, arg: Option<&str>, rest: &[&str], local: &mut LocalManager) -> Option<Menu> {
+fn local_menu(cmd: &str, arg: Option<&str>, rest: &[&str], local: &mut LocalManager, fresh: bool) -> Option<Menu> {
     let unload = matches!(arg, Some("decharge" | "décharge" | "unload"));
     if arg.is_some() && !(unload && rest.is_empty()) {
         return None;
     }
-    local.refresh();
+    // The scan reads the hardware and walks the model folders (seconds on a hard disk).
+    if fresh || local.catalog.is_empty() {
+        local.refresh();
+    }
     let active = local.active_model_id.clone();
     let models: Vec<(usize, String, bool)> = local.catalog.iter().enumerate().map(|(i, e)| (i + 1, e.label(), e.plan.viable)).collect();
     if unload {

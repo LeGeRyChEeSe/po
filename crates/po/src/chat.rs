@@ -193,7 +193,10 @@ Keep the user informed while you work, the way a colleague would: before your fi
 in one sentence what you are about to do; then, whenever you learn something that matters, change \
 approach or start a new stage, write one or two short sentences about it before the next call. \
 These updates are plain text in your answer, next to the tool calls - never only in your \
-reasoning - and they are not conversational filler: they are how the user follows the work.
+reasoning - and they are not conversational filler: they are how the user follows the work. Each \
+one says only what is new since the last: never restate an answer, a finding or a plan already \
+given, and do not announce a routine call (“I check…”, “I look at…”) - with nothing new to \
+say, make the call without text.
 
 How you use your tools:
 - For files - in the workspace or anywhere else on the machine, by absolute path - use the \
@@ -878,9 +881,7 @@ pub async fn run(
                 agent.restore_goals(saved.goals.clone(), saved.goals_verified);
                 let paused = saved.paused.clone();
                 agent.session = saved.into_session();
-                if let Some(subagents) = paused {
-                    agent.restore_paused(subagents);
-                }
+                agent.restore_turn(paused);
             }
             None => println!("{}  {}{}", palette.warn, po_i18n::t!("chat.resume.none"), palette.reset),
         },
@@ -893,9 +894,7 @@ pub async fn run(
                 agent.restore_goals(saved.goals.clone(), saved.goals_verified);
                 let paused = saved.paused.clone();
                 agent.session = saved.into_session();
-                if let Some(subagents) = paused {
-                    agent.restore_paused(subagents);
-                }
+                agent.restore_turn(paused);
             }
             Err(err) => println!("{}  {err}{}", palette.warn, palette.reset),
         },
@@ -1665,7 +1664,7 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
         // The line mode shows a call by its summary.
         AgentEvent::ToolOutput { .. } | AgentEvent::ToolLive { .. } => {}
         // No thumbnail in line mode: the path, which a terminal usually makes clickable.
-        AgentEvent::Image { path } => println!("{}  ▣ {path}{}", palette.dim, palette.reset),
+        AgentEvent::Image { path, .. } => println!("{}  ▣ {path}{}", palette.dim, palette.reset),
         AgentEvent::ToolDiff { diff } => {
             if let Some((added, removed)) = po_tools::diff::counts(&diff) {
                 println!("{}    +{added}{} {}-{removed}{}", palette.accent, palette.reset, palette.error, palette.reset);
@@ -1679,7 +1678,7 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
                 palette.reset
             );
         }
-        AgentEvent::Delegated { model, agent, task, background } => {
+        AgentEvent::Delegated { model, agent, task, background, .. } => {
             let short = po_term::width::sanitize_line(&task.lines().next().unwrap_or("").chars().take(60).collect::<String>());
             println!(
                 "{}  → {agent} · {model}{} - {short}{}",
@@ -1850,9 +1849,7 @@ impl LabsFactory {
                 agent.session_key = Some(saved.id.clone());
                 let paused = saved.paused.clone();
                 agent.session = saved.into_session();
-                if let Some(subagents) = paused {
-                    agent.restore_paused(subagents);
-                }
+                agent.restore_turn(paused);
             }
             None => {
                 let id = po_agent::store::generate_id();

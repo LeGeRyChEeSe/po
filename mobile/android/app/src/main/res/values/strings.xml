@@ -113,6 +113,7 @@
     <string name="attach_file">File</string>
     <string name="pause">Pause</string>
     <string name="resume">Go on</string>
+    <string name="turn_paused">The turn is paused where it stopped</string>
     <string name="dictate">Dictate (transcribed by the PC)</string>
     <string name="dictate_stop">Stop and transcribe</string>
     <string name="mode_plan">Plan</string>
@@ -569,6 +570,7 @@
     <string name="md_download_text">The PC downloads it (%1$s, %2$s GB), checks every file and puts it in its models folder. A cut download goes on from where it stopped.</string>
     <string name="md_download">Download</string>
     <string name="st_title">Studio</string>
+    <string name="st_open_in_studio">Open in the Studio</string>
     <string name="st_no_pc">No PC connected.</string>
     <string name="st_not_set_up">The Studio is not set up on this PC yet: on the PC, run po studio setup (Po finds ComfyUI).</string>
     <string name="st_comfy_none">not found</string>

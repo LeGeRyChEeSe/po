@@ -160,6 +160,14 @@ en = "subagent {agent} on {model} - {note}"
 fr = "pas de slot libre pour une tâche de fond : {agent} s'exécute maintenant, l'agent principal attend"
 en = "no free slot for a background task: {agent} runs now, the main agent waits"
 
+[agent.notice.subagent_goes_on]
+fr = "{agent} reprend là où il s'était arrêté"
+en = "{agent} goes on from where it stopped"
+
+[agent.notice.waits_for_background]
+fr = "{agent} attend qu'un slot se libère : {running} tourne en fond"
+en = "{agent} waits for a free slot: {running} runs in the background"
+
 [agent.display.watch_video]
 fr = "vidéo {path} regardée à part"
 en = "video {path} watched separately"

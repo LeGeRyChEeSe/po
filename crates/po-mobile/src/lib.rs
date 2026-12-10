@@ -121,6 +121,9 @@ struct Inner {
     connecting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     followed: Mutex<HashMap<(String, String), Followed>>,
     next_input: AtomicU64,
+    /// The last answers of slow pages (engines, Studio), by PC: shown at once next time, while
+    /// the PC is asked again (its survey takes seconds: versions, GitHub, model folders).
+    cache: PathBuf,
 }
 
 #[derive(uniffi::Object)]
@@ -131,6 +134,30 @@ pub struct PoCore {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl PoCore {
+    /// A slow page's answer, kept for next time (see `Inner::cache`). A failure only costs the
+    /// wait next time.
+    fn keep(&self, pc: &str, page: &str, value: &impl serde::Serialize) {
+        let Ok(text) = serde_json::to_vec(value) else { return };
+        let _ = std::fs::create_dir_all(&self.inner.cache);
+        let path = self.inner.cache.join(cache_name(pc, page));
+        let fresh = path.with_extension("tmp");
+        if std::fs::write(&fresh, text).is_ok() {
+            let _ = std::fs::rename(&fresh, &path);
+        }
+    }
+
+    fn kept<T: serde::de::DeserializeOwned>(&self, pc: &str, page: &str) -> Option<T> {
+        serde_json::from_slice(&std::fs::read(self.inner.cache.join(cache_name(pc, page))).ok()?).ok()
+    }
+}
+
+/// A cache file's name: the PC's id made harmless, then the page.
+fn cache_name(pc: &str, page: &str) -> String {
+    let safe: String = pc.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    format!("{safe}-{page}.json")
 }
 
 impl Inner {
@@ -388,6 +415,7 @@ impl PoCore {
             connecting: Mutex::new(HashMap::new()),
             followed: Mutex::new(HashMap::new()),
             next_input: AtomicU64::new(millis * 1000),
+            cache: dir.join("cache"),
         });
         Ok(Arc::new(Self { runtime, inner }))
     }
@@ -572,7 +600,10 @@ impl PoCore {
     /// Every engine of the PC, installed or serving, with its models.
     pub fn engines(&self, pc: String) -> Result<Vec<EngineRec>, CoreError> {
         match self.call(&pc, Request::Engines, 20)? {
-            Reply::Engines { engines, .. } => Ok(engines.into_iter().map(EngineRec::from).collect()),
+            Reply::Engines { engines, .. } => {
+                self.keep(&pc, "engines", &engines);
+                Ok(engines.into_iter().map(EngineRec::from).collect())
+            }
             Reply::Error { message } => Err(CoreError::Pc { reason: message }),
             other => Err(CoreError::Pc { reason: format!("{other:?}") }),
         }
@@ -657,10 +688,23 @@ impl PoCore {
         self.done(&pc, Request::EngineUse { kind, folder }, 20)
     }
 
+    /// The engines as the PC last said them, from the phone itself: at once, `None` never asked.
+    pub fn engines_cached(&self, pc: String) -> Option<Vec<EngineRec>> {
+        self.kept::<Vec<po_wire::EngineInfo>>(&pc, "engines").map(|e| e.into_iter().map(EngineRec::from).collect())
+    }
+
+    /// The Studio as the PC last said it, from the phone itself: at once, `None` never asked.
+    pub fn studio_cached(&self, pc: String) -> Option<StudioRec> {
+        self.kept::<po_wire::StudioInfo>(&pc, "studio").map(Into::into)
+    }
+
     /// The Studio: gallery, workflows, models, ComfyUI's state.
     pub fn studio(&self, pc: String) -> Result<StudioRec, CoreError> {
         match self.call(&pc, Request::Studio, 30)? {
-            Reply::Studio { studio } => Ok((*studio).into()),
+            Reply::Studio { studio } => {
+                self.keep(&pc, "studio", &*studio);
+                Ok((*studio).into())
+            }
             other => Err(CoreError::Pc { reason: format!("{other:?}") }),
         }
     }

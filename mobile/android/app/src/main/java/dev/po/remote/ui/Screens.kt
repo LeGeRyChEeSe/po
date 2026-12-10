@@ -109,8 +109,15 @@ fun App(state: AppState) {
             state.toast = null
         }
     }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalOpenMenu provides { state.menuOpen = true }) {
+    // A swipe to the right, from anywhere, opens the side menu; to the left, the page's own panel.
+    val edgeAction = remember { androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null) }
+    val swipes = state.screen != Screen.SignIn && !state.menuOpen
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .sideSwipes(swipes, toRight = { state.menuOpen = true }, toLeft = { edgeAction.value?.invoke() }),
+    ) {
+        if (swipes) EdgeStrips()
+        androidx.compose.runtime.CompositionLocalProvider(LocalOpenMenu provides { state.menuOpen = true }, LocalEdgeAction provides edgeAction) {
         when (val screen = state.screen) {
             Screen.SignIn -> SignInScreen(state, snackbar)
             Screen.Home -> CockpitScreen(state)

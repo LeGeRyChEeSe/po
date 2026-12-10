@@ -703,7 +703,7 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
 
 /// Tries to auto-start the default model in the background if viable.
 async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanned {
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Relaxed) || po_local::hold::active().is_some() {
         return scanned;
     }
     let Some(default_name) = scanned.prefs.default_model.clone() else {

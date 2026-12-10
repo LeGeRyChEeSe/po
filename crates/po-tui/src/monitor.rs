@@ -246,6 +246,15 @@ impl Monitor {
                     view.paused_for += since.elapsed();
                     return;
                 }
+                // A subagent that stopped before its end and is taken up again goes on in its
+                // card: the same subagent, not a new one.
+                if let Some(view) = self.find(&id)
+                    && view.finished.is_some()
+                {
+                    view.finished = None;
+                    view.task = task;
+                    return;
+                }
                 self.views.retain(|v| v.id != id);
                 let color = self.next_color;
                 self.next_color += 1;

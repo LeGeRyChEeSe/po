@@ -182,6 +182,12 @@ pub trait Provider: Send + Sync {
     async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
         Ok(Vec::new())
     }
+
+    /// Requests the host serves at once (a llama.cpp-compatible server's `total_slots`). `None`
+    /// when it does not say: a cloud service, or a server not answering yet.
+    async fn slots(&self) -> Option<usize> {
+        None
+    }
 }
 
 #[cfg(test)]

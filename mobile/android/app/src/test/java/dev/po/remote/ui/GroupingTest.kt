@@ -9,7 +9,7 @@ import uniffi.po_mobile.ToolStatus
 
 class GroupingTest {
     private fun row(kind: ItemKind, text: String, title: String = "", status: ToolStatus = ToolStatus.NONE, streaming: Boolean = false) =
-        ItemRec(kind, text, title, "", "", status, streaming, 0uL, emptyList())
+        ItemRec(kind, text, title, "", "", status, streaming, 0uL, emptyList(), "")
 
     /** A turn that talks between its tools, as local models do. */
     private fun chattyTurn() = listOf(

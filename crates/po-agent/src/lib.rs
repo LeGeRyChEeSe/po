@@ -91,7 +91,7 @@ fn is_looping(calls: &std::collections::VecDeque<CallTrace>) -> bool {
 
 /// Joined to tool results when the model has worked a while without a word to the user: on a
 /// long task the user wants to follow along, not only read a report at the end.
-const UPDATE_REMINDER: &str = "[The user has not heard from you for a while. Before your next tool call, tell them in one or two short sentences what you found and what you are doing next, in their language, as plain text in your answer (not in your reasoning), Then continue the task.]";
+const UPDATE_REMINDER: &str = "[The user has not heard from you for a while. Before your next tool call, tell them in one or two short sentences what you found since your last update and what you are doing next, in their language, as plain text in your answer (not in your reasoning) - never what you already told them. Then continue the task.]";
 /// Steps with tools and no text before the user is told where things stand; fewer when they
 /// take long.
 const UPDATE_AFTER_STEPS: usize = 4;
@@ -234,14 +234,17 @@ pub enum AgentEvent {
     ToolDiff { diff: String },
     /// An image the conversation shows: attached by the user, or read by a tool. The full path
     /// of the file, for the interfaces to show it (a thumbnail, a link that opens it).
-    Image { path: String },
+    /// `generated`: made by the Studio (a job's `RESULT:` line), which it leads to.
+    Image { path: String, generated: bool },
     /// The user refused the execution.
     ToolDenied { name: String, summary: String },
     /// The model asked the user a question, and the user answered.
     Asked { question: String, answer: String },
     /// A task was handed to a subagent. `background`: the main agent carries on without
     /// waiting for it.
-    Delegated { model: String, agent: String, task: String, background: bool },
+    /// `card`: the subagent's id in the interfaces (its call's, see `SubagentJob::card`), which a
+    /// line naming it leads to.
+    Delegated { model: String, agent: String, task: String, background: bool, card: String },
     /// Response fragment that arrived during generation. The interface shows it immediately;
     /// the full text arrives afterwards in an [`AgentEvent::Text`].
     TextDelta(String),
@@ -680,6 +683,9 @@ pub fn tool_output(outcome: &po_core::ToolOutcome) -> String {
 /// run at the same time, or in the background.
 struct SubagentJob {
     call_id: String,
+    /// The card the interfaces show it in: its own call's id, or, taken up again after it failed,
+    /// that of the run it goes on from.
+    card: String,
     agent: String,
     /// The kind of task it is (see [`pack::Role`]): what its model's reliability is counted for.
     role: pack::Role,
@@ -1076,9 +1082,20 @@ fn subagent_digest(messages: &[Message]) -> String {
     lines.join("\n")
 }
 
+/// A subagent handed its task, as the interfaces show it: one taken up again after it failed is
+/// the same subagent going on, not a new one in the conversation.
+fn delegated(sink: &mut (impl FnMut(AgentEvent) + Send), job: &SubagentJob, task: String, background: bool) {
+    if job.card != job.call_id {
+        sink(AgentEvent::Notice(po_i18n::t!("agent.notice.subagent_goes_on", agent = job.agent)));
+        return;
+    }
+    sink(AgentEvent::Delegated { model: job.model.display_name.clone(), agent: job.agent.clone(), task, background, card: job.card.clone() });
+}
+
 async fn run_subagent(job: SubagentJob) -> SubagentResult {
     let SubagentJob {
         call_id,
+        card,
         agent,
         role,
         model,
@@ -1128,7 +1145,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
         // Paused with the main agent: stop after the tools of the step just done, keeping the
         // conversation as it is.
         if step > 0 && pause.as_ref().is_some_and(|p| p.load(Ordering::Relaxed)) {
-            notify(SubagentUpdate::Paused { id: call_id.clone() });
+            notify(SubagentUpdate::Paused { id: card.clone() });
             // The paused turn holds it now, saved with the session.
             progress.done(&call_id);
             return SubagentResult {
@@ -1152,7 +1169,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
         let started = std::time::Instant::now();
         // Streamed when possible: the interface shows the subagent writing live.
         let result = if monitor.is_some() && provider.supports_streaming() {
-            let id = call_id.clone();
+            let id = card.clone();
             let monitor = monitor.clone();
             provider
                 .stream(&request, &mut |delta| {
@@ -1172,7 +1189,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
         let response = match result {
             Ok(value) => value,
             Err(err) => {
-                notify(SubagentUpdate::Finished { id: call_id.clone(), ok: false });
+                notify(SubagentUpdate::Finished { id: card.clone(), ok: false });
                 reliability::record_run(&model.id, role, false, tool_calls, tool_faults);
                 return fail(format!("subagent {agent}: {err}"), &sub.messages, calls, agent, model);
             }
@@ -1228,12 +1245,12 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
                 ));
                 continue;
             }
-            notify(SubagentUpdate::Tool { id: call_id.clone(), name: name.clone(), summary: summarize_call(&name, &input) });
+            notify(SubagentUpdate::Tool { id: card.clone(), name: name.clone(), summary: summarize_call(&name, &input) });
             let tool_name = name.clone();
             // A file written outside the workspace: the user decides, as for the main agent,
             // instead of a refusal the subagent cannot get past. The folder opens for this call.
             if matches!(name.as_str(), "edit" | "write") && input.get("path").and_then(Value::as_str).is_some_and(is_network_path) {
-                notify(SubagentUpdate::ToolDone { id: call_id.clone(), name: tool_name, ok: false });
+                notify(SubagentUpdate::ToolDone { id: card.clone(), name: tool_name, ok: false });
                 outcomes.push(ToolOutcome::error(&tool_id, NETWORK_PATH_REFUSED));
                 continue;
             }
@@ -1251,7 +1268,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
                     approver.approve(&label, &shown).await
                 };
                 if !granted {
-                    notify(SubagentUpdate::ToolDone { id: call_id.clone(), name: tool_name, ok: false });
+                    notify(SubagentUpdate::ToolDone { id: card.clone(), name: tool_name, ok: false });
                     outcomes.push(ToolOutcome::error(&tool_id, USER_REFUSED));
                     continue;
                 }
@@ -1286,7 +1303,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
             if let Some(dir) = opened {
                 ctx.workspace.forbid_write(&dir);
             }
-            notify(SubagentUpdate::ToolDone { id: call_id.clone(), name: tool_name, ok: !outcome.is_error });
+            notify(SubagentUpdate::ToolDone { id: card.clone(), name: tool_name, ok: !outcome.is_error });
             outcomes.push(outcome);
         }
         for outcome in &outcomes {
@@ -1301,7 +1318,7 @@ async fn run_subagent(job: SubagentJob) -> SubagentResult {
     }
 
     progress.done(&call_id);
-    notify(SubagentUpdate::Finished { id: call_id.clone(), ok: !last_text.is_empty() });
+    notify(SubagentUpdate::Finished { id: card.clone(), ok: !last_text.is_empty() });
     reliability::record_run(&model.id, role, !last_text.is_empty(), tool_calls, tool_faults);
     if last_text.is_empty() {
         return fail(format!("subagent {agent} produced no result"), &sub.messages, calls, agent, model);
@@ -1570,6 +1587,13 @@ fn end_note(tools: &[ToolSpec], after_failed_call: bool) -> String {
     note
 }
 
+/// The note asking for a call after a reply without one ([`end_note`]).
+fn is_end_note(message: &Message) -> bool {
+    message.role == po_core::Role::User
+        && message.content.len() == 1
+        && matches!(&message.content[0], ContentBlock::Text { text } if text.starts_with(END_NOTE.trim_end_matches(']')))
+}
+
 /// A reply's text that is only the markup of a call the server could not read (`<tool_call>
 /// </tool_call>`): not words for the user.
 fn is_call_debris(text: &str) -> bool {
@@ -1801,6 +1825,9 @@ pub struct Agent {
     pub goals: Option<goals::Goals>,
     /// Subagents paused with the turn, resumed first when it resumes.
     paused_subagents: Vec<PausedSubagent>,
+    /// The card of each subagent call (see `SubagentJob::card`): a run taken up again after it
+    /// failed, even several times, goes on in the first one's.
+    subagent_cards: HashMap<String, String>,
     /// Model orchestrating the current turn: by default, the subagents' one.
     orchestrator: Option<ModelSpec>,
     /// Available subagents (built-in, permanent, project roles).
@@ -1961,6 +1988,7 @@ impl Agent {
             force_call: false,
             goals: None,
             paused_subagents: Vec::new(),
+            subagent_cards: HashMap::new(),
             progress: SubagentProgress::default(),
             checkpoint: None,
             context_warning_emitted: false,
@@ -2187,11 +2215,32 @@ impl Agent {
         }
     }
 
+    /// The user's setting lowers the server's count, never raises it: requests beyond the slots a
+    /// server announced only queue there, each evicting the other's cache from the slot.
     pub fn parallel_limit(&self, model: &ModelSpec) -> usize {
-        let on_session_server = self.session_model().is_some_and(|s| endpoint_key(&s) == endpoint_key(model));
+        let key = endpoint_key(model);
+        let on_session_server = self.session_model().is_some_and(|s| endpoint_key(&s) == key);
         match self.subagent_settings.max_parallel {
-            Some(n) if on_session_server => n.max(1),
+            Some(n) if on_session_server => match self.server_slots.get(&key) {
+                Some(&announced) => n.clamp(1, announced),
+                None => n.max(1),
+            },
             _ => self.detected_slots(model),
+        }
+    }
+
+    /// Asks a local model's server how many requests it serves at once, when Po does not know
+    /// yet (it was not answering when the session started: Po was starting it, or the user did
+    /// later) or `again` (a server may be restarted with another count).
+    async fn learn_slots(&mut self, model: &ModelSpec, again: bool) {
+        let key = endpoint_key(model);
+        if !model.is_local() || (!again && self.server_slots.contains_key(&key)) {
+            return;
+        }
+        if let Some(provider) = self.providers.get(&model.id).cloned()
+            && let Some(slots) = provider.slots().await
+        {
+            self.set_server_slots(key, slots);
         }
     }
 
@@ -2882,7 +2931,7 @@ impl Agent {
     fn replay_started(&self, job: &SubagentJob, input: &Value) {
         if let Some(monitor) = &self.monitor {
             let _ = monitor.send(SubagentUpdate::Started {
-                id: job.call_id.clone(),
+                id: job.card.clone(),
                 agent: job.agent.clone(),
                 model: job.model.display_name.clone(),
                 task: input.get("task").and_then(Value::as_str).unwrap_or("").to_owned(),
@@ -2897,6 +2946,8 @@ impl Agent {
     async fn pack_model(&mut self, role: pack::Role, target: String, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
         self.pack.as_ref()?;
         let switcher = self.switcher.clone()?;
+        // Wait while a script holds the local engine (`po hold`), never loading behind its back.
+        self.wait_out_engine_hold(&target, sink).await;
         if let Some((name, id, at)) = &self.pack_ready
             && *name == target
             && at.elapsed() < PACK_READY_FOR
@@ -3291,6 +3342,11 @@ impl Agent {
         sink: &mut (impl FnMut(AgentEvent) + Send),
     ) -> Result<(), AgentError> {
         self.close_outside();
+        // Whether subagents may run in the background depends on the server's slots: known
+        // before the tools are offered.
+        if let Some(model) = self.session_model() {
+            self.learn_slots(&model, false).await;
+        }
         // Auto mode weighs its choices again for each turn, with the figures of the turns before.
         self.auto_turn.clear();
         let mode = self.work_mode.get();
@@ -3377,7 +3433,11 @@ impl Agent {
             }));
         }
         for path in images {
-            sink(AgentEvent::Image { path });
+            sink(AgentEvent::Image { path, generated: false });
+        }
+        // What a job that ended made (the message waking Po says): shown by Po itself.
+        for path in mentions::job_results(&input).into_iter().filter(|p| std::path::Path::new(p).is_file()) {
+            sink(AgentEvent::Image { path, generated: true });
         }
         self.session.push(message);
         self.paused = None;
@@ -3451,7 +3511,7 @@ impl Agent {
                     job.pause = Some(self.pause.clone());
                     if let Some(monitor) = &self.monitor {
                         let _ = monitor.send(SubagentUpdate::Started {
-                            id: job.call_id.clone(),
+                            id: job.card.clone(),
                             agent: job.agent.clone(),
                             model: job.model.display_name.clone(),
                             task: paused.input.get("task").and_then(Value::as_str).unwrap_or("").to_owned(),
@@ -3525,6 +3585,23 @@ impl Agent {
         }
         self.paused = Some(self.fresh_turn());
         self.paused_subagents = subagents;
+    }
+
+    /// Puts back the turn of a session just loaded: the one saved paused, with its subagents; or,
+    /// saved without a pause, a turn the history shows cut short - it ends on the user's side
+    /// (tool results the model never read, a message never answered: the process ended, the
+    /// session was closed mid-turn). Such a turn goes on with `resume` (▶) or the next message,
+    /// as a paused one does, rather than waiting for a "continue". A history ending on the
+    /// model's answer has nothing to take up: no turn is kept.
+    pub fn restore_turn(&mut self, paused: Option<Vec<PausedSubagent>>) {
+        match paused {
+            Some(subagents) => self.restore_paused(subagents),
+            None if self.session.messages.last().is_some_and(|m| m.role == po_core::Role::User) => {
+                self.paused_subagents.clear();
+                self.paused = Some(self.fresh_turn());
+            }
+            None => self.clear_paused(),
+        }
     }
 
     fn fresh_turn(&self) -> TurnState {
@@ -3801,17 +3878,30 @@ impl Agent {
             // precisely the trade-off the user must be able to make.
             let started = std::time::Instant::now();
             let mut first_output: Option<std::time::Instant> = None;
-            let response = {
+            // The reply to the note asking for a call: its text is held until the reply is whole.
+            // With a call, it is shown; without one it can only say again what the reply before
+            // said (the note asks for `done` "without repeating") - a local model wrote its whole
+            // report twice in a row (2026-12-10). The turn then ends on the first.
+            let answering_note = self.session.messages.last().is_some_and(is_end_note);
+            let mut response = {
                 let mut observed = |event: AgentEvent| {
                     if first_output.is_none()
                         && matches!(event, AgentEvent::TextDelta(_) | AgentEvent::ThinkingDelta(_))
                     {
                         first_output = Some(std::time::Instant::now());
                     }
+                    if answering_note && matches!(event, AgentEvent::TextDelta(_)) {
+                        return;
+                    }
                     sink(event)
                 };
                 self.call_resilient(&model, &mut observed).await?
             };
+            // Empty, it is not a repeat: a call the server dropped (a wrong name) - asked again.
+            let restated = answering_note && !response.message.has_tool_use() && !response.message.visible_text().trim().is_empty();
+            if restated {
+                response.message.content.retain(|b| !matches!(b, ContentBlock::Text { .. }));
+            }
             let elapsed = started.elapsed().as_secs_f64();
             let stats = first_output.map(|first| {
                 let ttft = first.duration_since(started).as_secs_f64();
@@ -3855,7 +3945,7 @@ impl Agent {
             if cut && room_for(&model, prompt).max(MIN_ANSWER_TOKENS) >= asked {
                 self.friction(awareness::FrictionKind::OutputTruncated, "output_limit", "a reply was cut by the output limit");
             }
-            let cut_text = cut && !response.message.has_tool_use();
+            let cut_text = cut && !restated && !response.message.has_tool_use();
             // The limit was reached *inside* a call: the call stands there, half written, its
             // arguments unreadable. It must still be answered - otherwise the turn ends on a call
             // with no result, the model is never told what happened, and it hands back after
@@ -3898,7 +3988,7 @@ impl Agent {
                 }
                 if message.content.iter().any(|b| matches!(b, ContentBlock::Text { text } if !text.trim().is_empty())) {
                     self.session.push(message);
-                } else if self.session.messages.last().is_some_and(|m| m.role == po_core::Role::User && m.content.len() == 1 && matches!(&m.content[0], ContentBlock::Text { text } if text.starts_with(END_NOTE.trim_end_matches(']')))) {
+                } else if self.session.messages.last().is_some_and(is_end_note) {
                     // A bare `done` answering the note: the turn ends on the words before it.
                     self.session.messages.pop();
                 } else {
@@ -3907,6 +3997,9 @@ impl Agent {
                     let id = response.message.tool_uses().next().map(|(id, _, _)| id.to_owned()).unwrap_or_default();
                     self.session.push(Message::tool_results(result_blocks(&[ToolOutcome::ok(&id, "Turn ended.")])));
                 }
+            } else if restated {
+                // The turn ends on the reply before the note: neither the note nor the repeat stays.
+                self.session.messages.pop();
             } else {
                 self.session.push(response.message.clone());
             }
@@ -4003,7 +4096,7 @@ impl Agent {
             // No call, outside plan mode: the turn goes on, and the next request must call a tool -
             // the next step of the work, or `done`. Whatever the reply said ("je le corrige tout
             // de suite", a question, a report), the model decides by calling, not Po by reading.
-            if wants_tools || done_alone {
+            if wants_tools || done_alone || restated {
                 bare_replies = 0;
             } else if explicit_end {
                 bare_replies += 1;
@@ -4473,13 +4566,7 @@ impl Agent {
             {
                 outcome.content.push_str(&note);
             }
-            sink(AgentEvent::ToolFinished {
-                name,
-                summary: outcome.display.clone().unwrap_or_else(|| {
-                    outcome.content.lines().next().unwrap_or_default().to_owned()
-                }),
-                is_error: outcome.is_error,
-            });
+            sink(AgentEvent::ToolFinished { name, summary: finished_line(&outcome, &summary_of_call), is_error: outcome.is_error });
             sink(AgentEvent::ToolOutput { output: tool_output(&outcome) });
             if let Some(diff) = &outcome.diff {
                 sink(AgentEvent::ToolDiff { diff: diff.clone() });
@@ -4489,7 +4576,7 @@ impl Agent {
             if let Some(path) = read
                 && (outcome.shown || outcome.attachments.iter().any(|b| matches!(b, ContentBlock::Image { media_type, .. } if media_type.starts_with("image/") || media_type.starts_with("video/"))))
             {
-                sink(AgentEvent::Image { path: self.ctx.workspace.root().join(path).display().to_string() });
+                sink(AgentEvent::Image { path: self.ctx.workspace.root().join(path).display().to_string(), generated: false });
             }
             outcomes.push(outcome);
         }
@@ -4957,7 +5044,10 @@ impl Agent {
             });
         }
         // Going on from a subagent that failed: its conversation, then what to do now.
-        let resume_from = match input.get("resume").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()) {
+        let resumed = input.get("resume").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty());
+        let card = self.subagent_cards.get(resumed.unwrap_or(id)).cloned().unwrap_or_else(|| resumed.unwrap_or(id).to_owned());
+        self.subagent_cards.insert(id.to_owned(), card.clone());
+        let resume_from = match resumed {
             Some(failed) => {
                 let Some(mut messages) = self.progress.failed(failed) else {
                     return Err(ToolOutcome::error(id, format!("no failed subagent \"{failed}\" to go on from")));
@@ -4975,6 +5065,7 @@ impl Agent {
             resume_from,
             progress: self.progress.clone(),
             call_id: id.to_owned(),
+            card,
             agent: profile.name.clone(),
             model,
             provider,
@@ -5113,6 +5204,7 @@ impl Agent {
                 && self.background.is_empty()
                 && self.detached.is_empty();
             if let Some((role, target)) = role_of_call.clone() {
+                self.wait_out_engine_hold(&target, sink).await;
                 replaced = match self.switcher.clone() {
                     Some(switcher) => switcher.how(&target).await == pack::SwitchHow::Replaced,
                     None => false,
@@ -5131,19 +5223,16 @@ impl Agent {
             // The instruction as the model wrote it, not the subagent's full message (which
             // starts with its rules): that is what the user wants to see go by.
             let task_line = input.get("task").and_then(Value::as_str).unwrap_or("").to_owned();
+            // The slots as they are now, the server may have been restarted since.
+            self.learn_slots(&job.model, true).await;
             if wants_background {
                 if self.can_run_in_background(&job.model) {
                     let label = format!("t{}", self.next_background);
                     self.next_background += 1;
-                    sink(AgentEvent::Delegated {
-                        model: job.model.display_name.clone(),
-                        agent: job.agent.clone(),
-                        task: task_line,
-                        background: true,
-                    });
+                    delegated(sink, &job, task_line, true);
                     if let Some(monitor) = &self.monitor {
                         let _ = monitor.send(SubagentUpdate::Started {
-                            id: job.call_id.clone(),
+                            id: job.card.clone(),
                             agent: job.agent.clone(),
                             model: job.model.display_name.clone(),
                             task: input.get("task").and_then(Value::as_str).unwrap_or("").to_owned(),
@@ -5174,15 +5263,10 @@ impl Agent {
             {
                 offered = self.offer_replay(index, id, role, &target, sink).await;
             }
-            sink(AgentEvent::Delegated {
-                model: job.model.display_name.clone(),
-                agent: job.agent.clone(),
-                task: task_line,
-                background: false,
-            });
+            delegated(sink, &job, task_line, false);
             if let Some(monitor) = &self.monitor {
                 let _ = monitor.send(SubagentUpdate::Started {
-                    id: job.call_id.clone(),
+                    id: job.card.clone(),
                     agent: job.agent.clone(),
                     model: job.model.display_name.clone(),
                     task: input.get("task").and_then(Value::as_str).unwrap_or("").to_owned(),
@@ -5199,8 +5283,35 @@ impl Agent {
         let held_turn = !waited.is_empty() && self.turn_slot.take().is_some();
         for (_, job) in &waited {
             let endpoint = endpoint_key(&job.model);
+            if limits.contains_key(&endpoint) {
+                continue;
+            }
+            // Every slot taken by this session's own background subagents: these wait for one to
+            // end rather than run beside them (on a server that has no slot for them, they would
+            // only queue there, evicting each other's cache). Slots other sessions hold are given
+            // back at their turn's end, not awaited here.
+            let mut told = false;
+            while self.parallel_limit(&job.model).saturating_sub(self.held_on(&endpoint)) == 0
+                && self.background_on(&endpoint) > 0
+            {
+                if !told {
+                    let running: Vec<String> = self
+                        .background
+                        .iter()
+                        .filter(|b| b.endpoint == endpoint && !b.handle.is_finished())
+                        .map(|b| format!("{} ({})", b.agent, b.label))
+                        .collect();
+                    sink(AgentEvent::Notice(po_i18n::t!(
+                        "agent.notice.waits_for_background",
+                        agent = job.agent,
+                        running = running.join(", ")
+                    )));
+                    told = true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
             let free = self.parallel_limit(&job.model).saturating_sub(self.held_on(&endpoint)).max(1);
-            limits.entry(endpoint).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(free)));
+            limits.insert(endpoint, Arc::new(tokio::sync::Semaphore::new(free)));
         }
         // A subagent on the session's single-slot server takes the slot: the conversation's cache
         // goes to disk meanwhile and comes back after, instead of being read again in full.
@@ -5787,10 +5898,34 @@ impl Agent {
         self.senses.as_ref()?.model_hold(endpoint)
     }
 
+    /// Why a script stopped the local engine on purpose, regardless of port.
+    fn engine_hold(&self) -> Option<String> {
+        self.senses.as_ref()?.engine_hold()
+    }
+
+    /// Waits while a script pauses the local engine (`po hold`), so pack switching never loads a
+    /// model behind its back.
+    async fn wait_out_engine_hold(&mut self, label: &str, sink: &mut (impl FnMut(AgentEvent) + Send)) {
+        let Some(reason) = self.engine_hold() else { return };
+        let began = std::time::Instant::now();
+        sink(AgentEvent::ModelHeld { model: label.to_owned(), reason: reason.clone() });
+        while self.engine_hold().is_some() {
+            tokio::time::sleep(HOLD_POLL).await;
+        }
+        let elapsed = began.elapsed();
+        let note = self.back_from_hold_label_note(label, &reason, elapsed);
+        self.push_turn_note(&note);
+        sink(AgentEvent::ModelBack { model: label.to_owned(), minutes: elapsed.as_secs().div_ceil(60) });
+    }
+
     /// What the model reads when its engine comes back from a pause a script put on it: how long
     /// it lasted, why, the jobs of this project that started or ended meanwhile, and that what it
     /// knew before may be outdated.
     fn back_from_hold_note(&self, model: &ModelSpec, reason: &str, lasted: std::time::Duration) -> String {
+        self.back_from_hold_label_note(&model.display_name, reason, lasted)
+    }
+
+    fn back_from_hold_label_note(&self, label: &str, reason: &str, lasted: std::time::Duration) -> String {
         let minutes = lasted.as_secs().div_ceil(60);
         let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs().saturating_sub(lasted.as_secs());
         let root = self.ctx.workspace.root().display().to_string();
@@ -5812,7 +5947,7 @@ impl Agent {
             "[Po: your request was cut: the local engine of {} was stopped by a script ({reason}) for about {minutes} min, \
              and is back now.{jobs} What you knew before the pause may be outdated - check where things stand (the jobs' \
              output, the files they wrote) before going on, rather than resuming as if no time had passed.]",
-            model.display_name
+            label
         )
     }
 
@@ -5896,6 +6031,20 @@ impl Agent {
 }
 
 /// Summary of a tool call, displayed before execution. What the user reads to decide.
+/// What a finished call's line says: the tool's own words, else its result's first line - unless
+/// that result is data (JSON, a list), whose first line is a lone `{` or `[`: the call's own
+/// summary then stays (the phone showed "studio {" for a Studio query).
+fn finished_line(outcome: &ToolOutcome, call: &str) -> String {
+    if let Some(display) = &outcome.display {
+        return display.clone();
+    }
+    let first = outcome.content.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    if !outcome.is_error && first.chars().all(|c| !c.is_alphanumeric()) && !call.is_empty() {
+        return call.to_owned();
+    }
+    first.to_owned()
+}
+
 pub fn summarize_call(name: &str, input: &Value) -> String {
     match name {
         "bash" => first_line(input.get("command").and_then(Value::as_str).unwrap_or("")),
@@ -5917,8 +6066,27 @@ pub fn summarize_call(name: &str, input: &Value) -> String {
             }
         }
         "po_labs" => input.get("summary").or_else(|| input.get("resume")).and_then(Value::as_str).unwrap_or("").to_owned(),
-        _ => input.to_string(),
+        _ => plain_values(input),
     }
+}
+
+/// A call no summary is written for, read at a glance: its plain values ("node_info · QwenImage"),
+/// not its JSON; the JSON when it has none.
+fn plain_values(input: &Value) -> String {
+    let Some(fields) = input.as_object() else { return input.to_string() };
+    let values: Vec<String> = fields
+        .values()
+        .filter_map(|v| match v {
+            Value::String(text) => Some(first_line(text)).filter(|t| !t.trim().is_empty()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .collect();
+    if values.is_empty() {
+        return input.to_string();
+    }
+    let joined = values.join(" · ");
+    if joined.chars().count() > 120 { joined.chars().take(119).collect::<String>() + "…" } else { joined }
 }
 
 /// A token count read at a glance: "9,9k" rather than "9882".
@@ -6348,6 +6516,17 @@ mod tests {
         fresh.progress.keep("t2", &done);
         fresh.restore_paused(vec![PausedSubagent { call_id: "t2".into(), input: json!({"task": "explore"}), messages: vec![Message::user("explore")] }]);
         assert_eq!(fresh.paused_turn().unwrap()[0].messages.len(), 3);
+        // A session saved in the middle of a turn without its pause (closed meanwhile): it is taken
+        // up as paused, ▶ goes on; one ending on an answer has no turn to take up.
+        let mut cut = harness(BudgetMode::MaxQuality).0.agent;
+        cut.session.push(Message::user("generate it"));
+        cut.restore_turn(None);
+        assert!(cut.is_paused(), "a message never answered: the turn goes on");
+        cut.session.push(Message::assistant("done"));
+        cut.restore_turn(None);
+        assert!(!cut.is_paused(), "an answer given: nothing to go on with");
+        cut.restore_turn(Some(Vec::new()));
+        assert!(cut.is_paused(), "a turn saved paused without subagents stays paused");
         // An answer already written: nothing to undo.
         let (mut h, _keep) = harness(BudgetMode::MaxQuality);
         h.agent.session.push(Message::user("hi"));
@@ -7415,6 +7594,77 @@ mod tests {
         fn model_hold(&self, _endpoint: &str) -> Option<String> {
             self.0.load(Ordering::Relaxed).then(|| "ComfyUI video".to_owned())
         }
+        fn engine_hold(&self) -> Option<String> {
+            self.0.load(Ordering::Relaxed).then(|| "ComfyUI video".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pack_session_waits_out_an_engine_hold_before_loading_any_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(Workspace::new(dir.path()));
+        let mut builder_spec = test_model("builder-model", Tier::Strong, true);
+        builder_spec.origin = Origin::Local { backend: "strata".into(), endpoint: "http://127.0.0.1:18090/v1".into() };
+        let router = Router::new(vec![builder_spec.clone()], BudgetMode::Offline);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Build);
+        let (builder, _) = ScriptedProvider::new("builder", vec![text_reply("ok after comfyui")]);
+        agent.attach("builder-model", builder.clone());
+
+        let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        agent.set_senses(Arc::new(HoldSenses(Arc::clone(&held))));
+
+        struct HoldAwareSwitcher {
+            held: Arc<std::sync::atomic::AtomicBool>,
+            loaded_while_held: Arc<std::sync::atomic::AtomicBool>,
+            spec: ModelSpec,
+            provider: Arc<dyn Provider>,
+        }
+        #[async_trait]
+        impl pack::Switcher for HoldAwareSwitcher {
+            async fn ready(&self, model: &str) -> Result<pack::Switched, String> {
+                if self.held.load(Ordering::Relaxed) {
+                    self.loaded_while_held.store(true, Ordering::Relaxed);
+                }
+                Ok(pack::Switched {
+                    id: model.to_owned(),
+                    added: vec![(self.spec.clone(), Arc::clone(&self.provider))],
+                    gone: Vec::new(),
+                    how: pack::SwitchHow::Fresh,
+                })
+            }
+            async fn how(&self, _model: &str) -> pack::SwitchHow {
+                pack::SwitchHow::Fresh
+            }
+        }
+
+        let loaded_while_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let switcher = Arc::new(HoldAwareSwitcher {
+            held: Arc::clone(&held),
+            loaded_while_held: Arc::clone(&loaded_while_held),
+            spec: builder_spec,
+            provider: builder as Arc<dyn Provider>,
+        });
+        agent.set_switcher(switcher);
+        let pack = pack::Pack::new("Test", vec![pack::PackModel::local("builder-model")]);
+        agent.set_pack(Some(pack));
+
+        let mut events = Vec::new();
+        let release = Arc::clone(&held);
+        agent
+            .turn("hello", &mut |e| {
+                if matches!(e, AgentEvent::ModelHeld { .. }) {
+                    release.store(false, Ordering::Relaxed);
+                }
+                events.push(e);
+            })
+            .await
+            .unwrap();
+
+        assert!(!loaded_while_held.load(Ordering::Relaxed), "switcher must not load a model while hold is active");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::ModelHeld { reason, .. } if reason == "ComfyUI video")));
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::ModelBack { .. })));
+        assert!(events.contains(&AgentEvent::Text("ok after comfyui".into())));
     }
 
     /// A script stopped the local engine on purpose: refused calls - more than a transient
@@ -8320,6 +8570,56 @@ mod tests {
         assert!(!h.agent.can_run_in_background(&strata), "one slot: the main agent must wait");
     }
 
+    #[test]
+    fn a_data_result_keeps_the_calls_own_line() {
+        let data = ToolOutcome::ok("c", "{\n  \"drafts\": []\n}");
+        assert_eq!(finished_line(&data, "{\"action\":\"workflows\"}"), "{\"action\":\"workflows\"}");
+        assert_eq!(finished_line(&ToolOutcome::ok("c", "3 files\nmore"), "x"), "3 files");
+        assert_eq!(finished_line(&ToolOutcome::error("c", "{"), "x"), "{", "an error says itself");
+        assert_eq!(summarize_call("studio", &json!({"action": "node_info", "name": "QwenImage"})), "node_info · QwenImage");
+        assert_eq!(summarize_call("studio", &json!({"spec": {"a": 1}})), "{\"spec\":{\"a\":1}}");
+    }
+
+    #[tokio::test]
+    async fn the_parallelism_setting_never_exceeds_the_server() {
+        let (mut h, _keep) = two_servers(BudgetMode::Offline);
+        h.agent.subagent_settings.models.clear();
+        h.agent.set_server_slots("http://127.0.0.1:8080/v1", 1);
+        h.agent.subagent_settings.max_parallel = Some(2);
+        let (provider, seen) = ScriptedProvider::new("strata", vec![text_reply("ok")]);
+        h.agent.attach("strata", provider);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let strata = h.agent.router().get("strata").cloned().unwrap();
+        assert_eq!(h.agent.parallel_limit(&strata), 1, "a single-slot server only queues a second request");
+        assert!(!h.agent.can_run_in_background(&strata));
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].tools.iter().any(|t| t.name == "task" && t.input_schema["properties"]["background"].is_null()));
+    }
+
+    #[tokio::test]
+    async fn a_subagent_taken_up_again_goes_on_in_its_card() {
+        let (mut h, _keep) = two_servers(BudgetMode::Offline);
+        h.agent.subagent_settings.models.clear();
+        let progress = tempfile::tempdir().unwrap();
+        h.agent.set_progress_dir(progress.path().to_path_buf());
+        let (provider, _) = ScriptedProvider::new("strata", vec![text_reply("ok")]);
+        h.agent.attach("strata", provider);
+        h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
+        let first = match h.agent.prepare_subagent("c1", &json!({"task": "search", "agent": "explorer"}), &mut |_| {}) {
+            Ok((job, _)) => job,
+            Err(outcome) => panic!("{}", outcome.content),
+        };
+        assert_eq!(first.card, "c1");
+        first.progress.keep_failed("c1", &[Message::user("search")]);
+        let again = h.agent.prepare_subagent("c2", &json!({"task": "finish", "agent": "explorer", "resume": "c1"}), &mut |_| {}).ok().unwrap().0;
+        again.progress.keep_failed("c2", &[Message::user("search")]);
+        let third = h.agent.prepare_subagent("c3", &json!({"task": "finish", "agent": "explorer", "resume": "c2"}), &mut |_| {}).ok().unwrap().0;
+        assert_eq!((again.card.as_str(), third.card.as_str()), ("c1", "c1"), "every run taken up again shows in the first one's card");
+        let mut events = Vec::new();
+        delegated(&mut |e| events.push(e), &third, "finish".into(), true);
+        assert!(matches!(events.as_slice(), [AgentEvent::Notice(_)]), "not a new subagent in the conversation");
+    }
+
     #[tokio::test]
     async fn sessions_sharing_a_server_see_each_others_slots_at_once() {
         let (mut h, _keep) = two_servers(BudgetMode::Offline);
@@ -8607,6 +8907,23 @@ mod tests {
         assert!(!h.events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if *n == stopped)));
     }
 
+    /// The reply to the note without a call only says again what was said (a local model wrote
+    /// its whole report twice in a row, 2026-12-10): never shown, and the turn ends on the first.
+    #[tokio::test]
+    async fn a_reply_to_the_note_without_a_call_is_not_shown_twice() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        h.agent.work_mode().set(WorkMode::Bypass);
+        let replies = vec![text_reply("Rapport complet."), text_reply("Rapport complet, redit."), text_reply("never asked")];
+        let deaf = Arc::new(Deaf(Mutex::new(replies)));
+        h.agent.attach("opus", deaf.clone());
+        h.agent.turn("go", &mut |e| h.events.push(e)).await.unwrap();
+        assert_eq!(deaf.0.lock().unwrap().len(), 1, "the note was sent once, and the turn ended");
+        let shown: Vec<&String> = h.events.iter().filter_map(|e| if let AgentEvent::Text(t) | AgentEvent::TextDelta(t) = e { Some(t) } else { None }).collect();
+        assert!(!shown.iter().any(|t| t.contains("redit")), "{shown:?}");
+        assert!(shown.iter().any(|t| t.contains("Rapport complet.")));
+        assert_eq!(h.agent.session.messages.last().unwrap().visible_text(), "Rapport complet.", "neither the note nor the repeat stays");
+    }
+
     #[test]
     fn a_command_that_rewrites_a_file_in_place_is_told_apart() {
         for blind in [
@@ -8852,7 +9169,9 @@ mod tests {
     #[tokio::test]
     async fn a_server_that_ignores_the_required_call_cannot_hold_the_turn() {
         let (mut h, _keep) = harness(BudgetMode::MaxQuality);
-        let replies: Vec<CompletionResponse> = (0..MAX_BARE_REPLIES).map(|i| text_reply(&format!("r{i}"))).collect();
+        // The forced replies come back empty (a reply with words to the note is a repeat, which
+        // ends the turn on the first: see `a_reply_to_the_note_without_a_call_is_not_shown_twice`).
+        let replies: Vec<CompletionResponse> = (0..MAX_BARE_REPLIES).map(|i| text_reply(if i == 0 { "r0" } else { "" })).collect();
         h.agent.attach("opus", Arc::new(Deaf(Mutex::new(replies))));
         h.agent.turn("x", &mut |e| h.events.push(e)).await.unwrap();
         let told = po_i18n::t!("agent.notice.no_done", n = MAX_BARE_REPLIES);

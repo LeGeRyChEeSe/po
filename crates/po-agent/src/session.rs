@@ -485,7 +485,7 @@ pub fn is_summary(text: &str) -> bool {
 
 /// Follows a message the user sent during a turn (see `Agent::inject_user_message`).
 pub const INJECTED_NOTE: &str =
-    "[The user sent this message while you were working. Take it into account from now on.]";
+    "[The user sent this message while you were working. Take it into account from now on. If it asks something, answer it once - in a sentence now if you already know, else in your answer at the end - and do not say that answer again in your later updates.]";
 
 /// A message the user typed, as opposed to tool results and the notes Po adds (summaries,
 /// continuation prompts, subagent results), which all start with a bracket.

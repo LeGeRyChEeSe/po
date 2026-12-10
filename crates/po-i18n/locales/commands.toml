@@ -721,8 +721,8 @@ fr = "parallélisme sur {model} : {limit}{origin}"
 en = "parallelism on {model}: {limit}{origin}"
 
 [cmd.agents.parallel_forced]
-fr = " (imposé ; le serveur annonce {slots})"
-en = " (forced; the server announces {slots})"
+fr = " (réglé ; le serveur annonce {slots}, jamais dépassé)"
+en = " (set; the server announces {slots}, never exceeded)"
 
 [cmd.agents.parallel_announced]
 fr = " (annoncé par le serveur : {slots})"

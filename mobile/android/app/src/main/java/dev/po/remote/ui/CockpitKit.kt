@@ -1,5 +1,11 @@
 package dev.po.remote.ui
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.drawBehind
@@ -273,6 +279,77 @@ internal fun BottomTabs(items: List<Pair<String, androidx.compose.ui.graphics.ve
 
 /** Opens the side menu, from any page (provided by the app's root). */
 internal val LocalOpenMenu = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/**
+ * What a swipe to the left opens on the page shown (its own panel), set by the page; none,
+ * nothing happens. A swipe to the right opens the side menu everywhere.
+ */
+internal val LocalEdgeAction = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<(() -> Unit)?>> { androidx.compose.runtime.mutableStateOf(null) }
+
+/** The page's own panel for a swipe to the left, while the page is shown. */
+@Composable
+internal fun EdgeAction(action: () -> Unit) {
+    val slot = LocalEdgeAction.current
+    val current = androidx.compose.runtime.rememberUpdatedState(action)
+    androidx.compose.runtime.DisposableEffect(slot) {
+        val mine: () -> Unit = { current.value() }
+        slot.value = mine
+        onDispose { if (slot.value === mine) slot.value = null }
+    }
+}
+
+/**
+ * Sideways swipes, from anywhere on the page: to the right opens the side menu, to the left the
+ * page's own panel. Looked at after the page (final pass), and taken only when nothing in it used
+ * the movement: a slider, a horizontal list, a code block or the gallery's pager keep their own
+ * swipes, a vertical scroll stays a scroll, a touch stays a touch. A clear swipe is long enough
+ * (56 dp) and mostly sideways.
+ */
+internal fun Modifier.sideSwipes(enabled: Boolean, toRight: () -> Unit, toLeft: () -> Unit): Modifier =
+    this.pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        val enough = 56.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            var dx = 0f
+            var dy = 0f
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                // A second finger: a pinch or a zoom, not a swipe.
+                if (event.changes.count { it.pressed } > 1) return@awaitEachGesture
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                if (!change.pressed) return@awaitEachGesture
+                // Something under the finger moved with it (it scrolls, drags, slides): its gesture.
+                if (change.isConsumed) return@awaitEachGesture
+                val moved = change.positionChange()
+                dx += moved.x
+                dy += moved.y
+                if (kotlin.math.abs(dy) > enough && kotlin.math.abs(dy) > kotlin.math.abs(dx)) return@awaitEachGesture
+                if (kotlin.math.abs(dx) > enough && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 2f) {
+                    change.consume()
+                    if (dx > 0) toRight() else toLeft()
+                    // The rest of the swipe is ours.
+                    while (true) {
+                        val rest = awaitPointerEvent(PointerEventPass.Final)
+                        val c = rest.changes.firstOrNull { it.id == down.id } ?: break
+                        c.consume()
+                        if (!c.pressed) break
+                    }
+                    return@awaitEachGesture
+                }
+            }
+        }
+    }
+
+/**
+ * The middle of both edges kept from Android's back gesture (200 dp, the most the system
+ * allows), so that a swipe starting there reaches [sideSwipes]. Empty boxes: touches go through.
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.EdgeStrips() {
+    Box(Modifier.align(Alignment.CenterStart).width(28.dp).height(200.dp).systemGestureExclusion())
+    Box(Modifier.align(Alignment.CenterEnd).width(28.dp).height(200.dp).systemGestureExclusion())
+}
 
 /** The ☰ of every page: the side menu, to go anywhere without coming back to the cockpit. */
 @Composable

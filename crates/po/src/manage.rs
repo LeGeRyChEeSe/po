@@ -43,6 +43,9 @@ impl po_tools::Tool for StudioTool {
             "ComfyUI and the Studio of Po on this PC: which ComfyUI and version Po uses, installing or updating it, the video \
              workflows (list, add, remove, default, where their files are), the model files ComfyUI reads, the generated \
              videos. The same as the Studio screen of Po's app; prefer it to reading Po's files. To generate, use `generate`. \
+             ComfyUI's output folder is the user's gallery: write nothing there yourself - frames, sheets of frames, trial \
+             files go in the project or a temporary folder. To look at a result: `watch_video` for a video, `read` for an \
+             image. \
              Actions: \
              `status` (ComfyUI: version, installed by Po or the user's own, running, card, folders, the generation running); \
              `workflows` (each with its file's path, kind, models and missing ones, size/length; to change one, edit its file \

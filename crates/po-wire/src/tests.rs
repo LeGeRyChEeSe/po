@@ -250,6 +250,14 @@ fn a_subagent_builds_its_own_conversation_and_resumes_in_it() {
     assert_eq!(c.subagents.len(), 1);
     assert_eq!(c.subagents[0].items.len(), 4);
     assert_eq!(c.subagents[0].state, SubagentState::Done);
+    // Taken up again after its end: still one card, its conversation kept, the new brief after it.
+    c.apply(&sub(SubagentEvent::Finished { id: id(), ok: false }));
+    c.apply(&sub(SubagentEvent::Started { id: id(), agent: "explorer".into(), model: "qwen".into(), task: "finish".into(), background: true }));
+    assert_eq!(c.subagents.len(), 1, "the same subagent, not a new one");
+    assert_eq!(c.subagents[0].state, SubagentState::Running);
+    assert_eq!(c.subagents[0].items.len(), 5);
+    assert!(matches!(&c.subagents[0].items[4], Item::Delegation { task, .. } if task == "finish"));
+    c.apply(&sub(SubagentEvent::Finished { id: id(), ok: true }));
     // An unknown subagent's step changes nothing.
     c.apply(&sub(SubagentEvent::Text { id: "other".into(), text: "x".into() }));
     assert_eq!(c.subagents.len(), 1);
@@ -301,8 +309,8 @@ fn a_loading_keeps_its_shape_on_the_wire() {
 #[test]
 fn an_image_event_adds_its_row() {
     let mut c = Conversation::new(vec![Item::User { text: "look @shot.png".into(), failed: None }]);
-    c.apply(&Event::Image { path: "C:/w/shot.png".into() });
-    assert_eq!(c.items.last(), Some(&Item::Image { path: "C:/w/shot.png".into() }));
+    c.apply(&Event::Image { path: "C:/w/shot.png".into(), generated: false });
+    assert_eq!(c.items.last(), Some(&Item::Image { path: "C:/w/shot.png".into(), generated: false }));
     let json = serde_json::to_string(&Request::Image { session: "s".into(), path: "p.png".into() }).unwrap();
     assert!(json.contains("\"op\":\"image\""), "{json}");
 }
@@ -376,4 +384,22 @@ fn a_request_this_pc_does_not_know_decodes_to_unknown() {
     assert_eq!(r.body, Request::Unknown);
     let known: Envelope<Request> = serde_json::from_str(r#"{"rid":4,"op":"sessions"}"#).unwrap();
     assert!(matches!(known.body, Request::Sessions { .. }));
+}
+
+#[test]
+fn a_subagent_line_leads_to_its_own_card() {
+    let mut c = Conversation::default();
+    for (card, task) in [("c1", "first"), ("c2", "second")] {
+        c.apply(&Event::Delegated { agent: "builder".into(), model: "qwen".into(), task: task.into(), background: true, card: card.into() });
+    }
+    let cards: Vec<&str> = c.items.iter().filter_map(|i| match i {
+        Item::Delegation { card, .. } => Some(card.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(cards, ["c1", "c2"], "two subagents of the same name, each line its own");
+    // From an older Po, without the id: still read, the line found by its name as before.
+    let old: Item = serde_json::from_str(r#"{"kind":"delegation","agent":"builder","model":"","task":"t","background":false}"#).unwrap();
+    assert!(matches!(old, Item::Delegation { card, .. } if card.is_empty()));
+    let written = serde_json::to_string(&Item::Delegation { agent: "b".into(), model: String::new(), task: String::new(), background: false, card: String::new() }).unwrap();
+    assert!(!written.contains("card"), "{written}");
 }

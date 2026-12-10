@@ -708,11 +708,14 @@ pub struct ItemRec {
     /// Characters of reasoning (shown even when the text is not).
     pub chars: u64,
     pub lines: Vec<LineRec>,
+    /// A subagent's line: its id, that of its card among the conversation's subagents (empty
+    /// when unknown, from an older Po).
+    pub card: String,
 }
 
 impl ItemRec {
     fn new(kind: ItemKind, text: String) -> Self {
-        Self { kind, text, title: String::new(), detail: String::new(), output: String::new(), status: ToolStatus::None, streaming: false, chars: 0, lines: Vec::new() }
+        Self { kind, text, title: String::new(), detail: String::new(), output: String::new(), status: ToolStatus::None, streaming: false, chars: 0, lines: Vec::new(), card: String::new() }
     }
 }
 
@@ -749,7 +752,8 @@ impl From<&Item> for ItemRec {
                 }
             },
             Item::Asked { question, answer } => Self { detail: answer.clone(), ..Self::new(ItemKind::Asked, question.clone()) },
-            Item::Delegation { agent, model, task, background } => Self {
+            Item::Delegation { agent, model, task, background, card } => Self {
+                card: card.clone(),
                 title: if model.is_empty() { agent.clone() } else { format!("{agent} · {model}") },
                 detail: task.clone(),
                 streaming: *background,
@@ -775,7 +779,8 @@ impl From<&Item> for ItemRec {
                 ..Self::new(ItemKind::Output, command.clone())
             },
             Item::Summary { text } => Self::new(ItemKind::Summary, text.clone()),
-            Item::Image { path } => Self::new(ItemKind::Image, path.clone()),
+            // Made by the Studio: `title` says so, and a touch opens it there.
+            Item::Image { path, generated } => Self { title: if *generated { "studio".into() } else { String::new() }, ..Self::new(ItemKind::Image, path.clone()) },
         }
     }
 }

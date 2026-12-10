@@ -285,6 +285,9 @@ pub struct App {
     /// stood then (id, still running): a start or an end is told once.
     pub watch_at: std::time::Instant,
     pub jobs_known: Option<Vec<(String, bool)>>,
+    /// The size of each running job's output when last sent: the phone shows its end, which
+    /// stayed at its first line for a whole generation when sent only as the job started.
+    jobs_output: Vec<(String, u64)>,
     /// No job ran at the last look: the status needs no refresh for them (one last one goes
     /// out when the last job ends).
     pub jobs_quiet: bool,
@@ -659,6 +662,7 @@ impl App {
             watch_at: std::time::Instant::now(),
             guard_at: std::time::Instant::now(),
             jobs_known: None,
+            jobs_output: Vec::new(),
             jobs_quiet: true,
             restart_noted: false,
             labs_save: false,
@@ -785,6 +789,11 @@ impl App {
                             }
                             ContentBlock::ToolUse { name, input, .. } if name == "task" => {
                                 let agent = input["agent"].as_str().unwrap_or(po_i18n::t!("tui.delegation.default_agent"));
+                                // Taken up again after it failed: the same subagent going on.
+                                if input["resume"].as_str().is_some_and(|r| !r.trim().is_empty()) {
+                                    self.transcript.push(Line::new(LineKind::Notice, po_i18n::t!("agent.notice.subagent_goes_on", agent = agent)));
+                                    continue;
+                                }
                                 let task = input["task"].as_str().unwrap_or("");
                                 self.transcript.push(Line::new(LineKind::Delegation, agent).with_detail(task));
                             }
@@ -1342,7 +1351,7 @@ impl App {
             AgentEvent::ToolOutput { .. } => {}
             // The terminal shows a call when it ends; the phones follow it live.
             AgentEvent::ToolLive { .. } => {}
-            AgentEvent::Image { path } => self.transcript.push(Line::new(LineKind::Image, path)),
+            AgentEvent::Image { path, .. } => self.transcript.push(Line::new(LineKind::Image, path)),
             AgentEvent::ToolDiff { diff } => {
                 if let Some(position) = self.last_tool
                     && let Some(line) = self.transcript.get(position).cloned()
@@ -1353,7 +1362,7 @@ impl App {
             AgentEvent::ToolDenied { name, summary } => {
                 self.transcript.push(Line::new(LineKind::ToolError, po_i18n::t!("tui.tool.denied", name = name, summary = summary)));
             }
-            AgentEvent::Delegated { model, agent, task, background } => {
+            AgentEvent::Delegated { model, agent, task, background, .. } => {
                 // The main agent is waiting for a subagent: the bar says so, rather than showing an
                 // endless "thinking".
                 if !background && let Some(progress) = self.progress.as_mut() {
@@ -2313,6 +2322,15 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
         }
     }
     app.jobs_known = Some(jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect());
+    let output: Vec<(String, u64)> = jobs
+        .iter()
+        .filter(|(job, state)| state.running() && job.owner == Some(std::process::id()))
+        .map(|(job, _)| (job.id.clone(), po_tools::jobs::log_path(&job.id).and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len())))
+        .collect();
+    if output != app.jobs_output {
+        app.jobs_output = output;
+        changed = true;
+    }
     // A job that ended while the engine was paused: told now that Po can think again - the wake
     // used to be lost, and Po stayed idle after its generation's script had ended (2026-12-01).
     if !app.status.busy && app.model_hold.is_none() && app.pending_submit.is_none() && !app.wake_later.is_empty() {
@@ -5372,10 +5390,12 @@ async fn event_loop(
             continue;
         }
         // The engine paused for a generation: the guardian's model answers, if there is one.
+        let mut user_shown = false;
         if app.model_hold.is_some()
             && let Some(text) = app.pending_submit.take_if(|t| !t.starts_with('/') && !t.starts_with('!'))
         {
             app.transcript.push_text(LineKind::User, &text);
+            user_shown = true;
             app.toast(po_i18n::t!("tui.guardian.thinking"));
             backend.draw(&app, terminal)?;
             match host.guardian_answer(&text).await {
@@ -5413,8 +5433,10 @@ async fn event_loop(
             continue;
         }
         if let Some(text) = app.pending_submit.take() {
-            app.transcript.push_text(LineKind::User, &text);
-            app.transcript.scroll_to_bottom();
+            if !user_shown {
+                app.transcript.push_text(LineKind::User, &text);
+                app.transcript.scroll_to_bottom();
+            }
             // A message sets the Po Labs proposal aside, until the notebook changes.
             app.labs_dismissed = app.labs_book.revision;
             // Its model first: started if it is not serving (the message waits meanwhile).
@@ -7130,6 +7152,7 @@ mod tests {
             agent: "explorer".into(),
             task: "search".into(),
             background: false,
+            card: "c1".into(),
         });
         app.absorb(AgentEvent::TurnCompleted {
             usage: Usage { input_tokens: 10, output_tokens: 5, ..Default::default() },
@@ -7778,6 +7801,7 @@ The user asked for X; it was done.", po_agent::session::SUMMARY_MARKER)),
             agent: "verifier".into(),
             task: "Context: very long".into(),
             background: false,
+            card: "c2".into(),
         });
         app.apply_subagent(po_agent::SubagentUpdate::Text {
             id: "c1".into(),

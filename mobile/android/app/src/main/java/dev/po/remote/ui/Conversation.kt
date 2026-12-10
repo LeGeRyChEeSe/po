@@ -96,6 +96,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -170,6 +171,7 @@ import uniffi.po_mobile.GoalRec
 import uniffi.po_mobile.LoadingRec
 import uniffi.po_mobile.MenuRec
 import uniffi.po_mobile.StatusRec
+import uniffi.po_mobile.JobRec
 import uniffi.po_mobile.SubagentRec
 import uniffi.po_mobile.ToolStatus
 
@@ -283,7 +285,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     navigationIcon = { MenuButton() },
                     actions = {
                         val agents = state.subagents.filter { it.id != LABS_VIEW }
-                        val jobs = status?.jobs.orEmpty()
+                        val jobs = shownJobs(status?.jobs.orEmpty())
                         // The title opens the hardware too: its own icon only while the bar has room,
                         // else the chips squeezed the title down to "…" (seen with four of them).
                         if (status?.labsState == null && jobs.isEmpty() && agents.isEmpty()) {
@@ -297,6 +299,8 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                         if (agents.isNotEmpty()) SubagentsChip(agents) { agentsOpen = true }
                         if (status != null && status.contextWindow > 0u) ContextGauge(status.contextUsed.toLong(), status.contextWindow.toLong()) { contextOpen = true }
                         IconButton(onClick = { overflow = true }) { Icon(Icons.Default.MoreVert, null) }
+                        // A swipe to the left opens these actions too.
+                        EdgeAction { overflow = true }
                         DropdownMenu(overflow, { overflow = false }) {
                         if (jobs.isNotEmpty()) {
                             DropdownMenuItem(
@@ -386,6 +390,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     Text(stringResource(R.string.labs_watching), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else if (!state.closed || readOnly) {
                     if (state.running) ActivityLine(state)
+                    else if (!readOnly && state.status?.paused == true) PausedLine(state)
                     state.status?.replay?.let { ReplayChip(state, it) }
                     // A Studio generation this session asked for: followed as it goes.
                     val generating = state.status?.jobs.orEmpty().any { it.state == "running" && it.command.contains("studio run") }
@@ -483,8 +488,8 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     items(blocks, key = { it.id }) { block ->
                         when (block) {
                             // While the turn runs, its last answer is an update, not yet the answer.
-                            is DisplayItem.Single -> ConversationRow(state, block.item, actions = block.last && !(state.running && block.id == lastAnswerId), onDelegation = { agent ->
-                                agentShown = state.subagents.lastOrNull { it.agent == agent }?.id
+                            is DisplayItem.Single -> ConversationRow(state, block.item, actions = block.last && !(state.running && block.id == lastAnswerId), onDelegation = { row ->
+                                agentShown = subagentOf(state, row)?.id
                                 if (agentShown == null && state.subagents.isNotEmpty()) agentsOpen = true
                             }, onTool = showTool)
                             is DisplayItem.GroupedThinking -> GroupedThinkingRow(block, startOpen = state.verbosity == Verbosity.High)
@@ -498,10 +503,10 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                                     state.approval != null -> stringResource(R.string.alert_approval)
                                     else -> null
                                 },
-                                progressOf = { agent -> state.subagents.lastOrNull { it.agent == agent && it.state == "running" }?.progress?.ifBlank { null } },
+                                progressOf = { row -> subagentOf(state, row)?.takeIf { it.state == "running" }?.progress?.ifBlank { null } },
                             ) { items ->
-                                WorkDetail(state, items, onTool = showTool, onDelegation = { agent ->
-                                    agentShown = state.subagents.lastOrNull { it.agent == agent }?.id
+                                WorkDetail(state, items, onTool = showTool, onDelegation = { row ->
+                                    agentShown = subagentOf(state, row)?.id
                                     if (agentShown == null && state.subagents.isNotEmpty()) agentsOpen = true
                                 })
                             }
@@ -623,7 +628,7 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
     val labsShown = status?.labsState
     // Po Labs has its page: the session holding it opens it there.
     if (labsOpen) LaunchedEffect(Unit) { labsOpen = false; state.go(Screen.Labs) }
-    if (jobsOpen) JobsSheet(state, status?.jobs.orEmpty()) { jobsOpen = false }
+    if (jobsOpen) JobsSheet(state, shownJobs(status?.jobs.orEmpty())) { jobsOpen = false }
     agentShown?.let { id -> SubagentView(state, id) { agentShown = null } }
     // The level is chosen, not cycled: each one with what it shows, the current one marked.
     if (verbosityOpen) {
@@ -849,6 +854,29 @@ private fun ActivityLine(state: AppState) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** A turn left where it stopped (paused, stopped with its work kept, a session reopened in the
+ *  middle of one): it goes on from here at a touch, without a message to say "continue". */
+@Composable
+private fun PausedLine(state: AppState) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(PoIcons.Pause, null, Modifier.size(14.dp), tint = LocalPo.current.warn)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            stringResource(R.string.turn_paused),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FilledTonalButton(onClick = { state.resume() }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+            Icon(PoIcons.Play, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.resume))
+        }
     }
 }
 
@@ -1362,9 +1390,24 @@ private fun SubagentView(state: AppState, id: String, onClose: () -> Unit) {
     toolShown?.let { ToolSheet(it) { toolShown = null } }
 }
 
+/**
+ * The jobs shown as jobs: a Studio generation is not one of them - its card above the composer
+ * follows ComfyUI itself (the stage, the image forming, the time left), and its result comes in
+ * the conversation; as a job it said only its script's lines.
+ */
+internal fun shownJobs(jobs: List<JobRec>): List<JobRec> = jobs.filterNot { it.command.contains("studio run") }
+
+/**
+ * The subagent a line names: by its id, so that two subagents of the same name each lead to their
+ * own card; by its name only from an older Po, whose lines carry no id.
+ */
+internal fun subagentOf(state: AppState, row: ItemRec): SubagentRec? =
+    if (row.card.isNotEmpty()) state.subagents.firstOrNull { it.id == row.card }
+    else state.subagents.lastOrNull { it.agent == row.text }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = true, onDelegation: (String) -> Unit = {}, onTool: (ItemRec) -> Unit = {}) {
+private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = true, onDelegation: (ItemRec) -> Unit = {}, onTool: (ItemRec) -> Unit = {}) {
     val po = LocalPo.current
     when (row.kind) {
         ItemKind.USER -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1429,7 +1472,7 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
         }
         // A subagent: a line like the other work ("explorer · its task"); a touch follows it.
         ItemKind.DELEGATION -> Column(Modifier.fillMaxWidth()) {
-            val live = state.subagents.lastOrNull { it.agent == row.text }
+            val live = subagentOf(state, row)
             val toolCount = live?.items?.count { it.kind == ItemKind.TOOL } ?: 0
             val busy = live?.state == "running"
             WorkLine(
@@ -1441,7 +1484,7 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
                 running = busy,
                 open = false,
                 icon = { Icon(PoIcons.Agents, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary) },
-                onClick = { onDelegation(row.text) },
+                onClick = { onDelegation(row) },
             )
             // Working: what it says it does; otherwise its mission's first line.
             val goal = live?.progress?.takeIf { busy && it.isNotBlank() } ?: row.detail.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
@@ -1467,7 +1510,52 @@ private fun ConversationRow(state: AppState, row: ItemRec, actions: Boolean = tr
             }
         }
         ItemKind.SUMMARY -> Text(row.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ItemKind.IMAGE -> ImageRow(state, row.text)
+        ItemKind.IMAGE -> if (row.title == "studio") GeneratedRow(state, row.text) else ImageRow(state, row.text)
+    }
+}
+
+/**
+ * What a generation made (a job's result, shown by Po itself): the video plays in the thread,
+ * silent, the image shows; a touch opens it in the Studio, in its player, with the rest of the
+ * gallery a swipe away.
+ */
+@Composable
+private fun GeneratedRow(state: AppState, path: String) {
+    var shown by remember(path) { mutableStateOf<Any?>(null) }
+    LaunchedEffect(path) { state.image(path) { shown = it } }
+    val name = path.substringAfterLast('/').substringAfterLast('\\')
+    val open = { state.openStudioAt(path) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.widthIn(max = 320.dp).clickable(onClick = open),
+    ) {
+        Column {
+            Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 320.dp), contentAlignment = Alignment.Center) {
+                when (val media = shown) {
+                    is java.io.File -> androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { context ->
+                            android.widget.VideoView(context).apply {
+                                setVideoPath(media.absolutePath)
+                                setOnPreparedListener { p -> p.isLooping = true; p.setVolume(0f, 0f); start() }
+                                // The touch goes to the Studio, not to the video.
+                                setOnTouchListener { v, e -> if (e.action == android.view.MotionEvent.ACTION_UP) { v.performClick(); open() }; true }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    )
+                    is android.graphics.Bitmap -> androidx.compose.foundation.Image(media.asImageBitmap(), name, Modifier.fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                    else -> Icon(PoIcons.Studio, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(PoIcons.Studio, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.st_open_in_studio), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
@@ -2210,7 +2298,7 @@ private fun tailOf(text: String, room: Int = 90): String {
 
 /** Everything a turn did, unfolded: reasoning, tools with their results, messages on the way. */
 @Composable
-private fun WorkDetail(state: AppState, items: List<ItemRec>, onTool: (ItemRec) -> Unit, onDelegation: (String) -> Unit = {}) {
+private fun WorkDetail(state: AppState, items: List<ItemRec>, onTool: (ItemRec) -> Unit, onDelegation: (ItemRec) -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         groupRows(items, Verbosity.High).forEach { inner ->
             when (inner) {
@@ -2233,7 +2321,7 @@ private fun LowWorkRow(
     block: DisplayItem.LowWork,
     dynamicAction: String?,
     onTool: (ItemRec) -> Unit,
-    progressOf: (String) -> String? = { null },
+    progressOf: (ItemRec) -> String? = { null },
     /** What the turn waits for from the user (a question, an approval): the model writes nothing then. */
     waiting: String? = null,
     detail: @Composable (List<ItemRec>) -> Unit,
@@ -2256,7 +2344,7 @@ private fun LowWorkRow(
                 last.text.trim().takeIf { it.isNotBlank() }?.let { " : " + tailOf(it) }.orEmpty()
             // What the subagent says it is doing, as in the terminal.
             last.kind == ItemKind.DELEGATION -> stringResource(R.string.low_agent, last.title.substringBefore(" · ")) +
-                progressOf(last.text)?.let { " : " + tailOf(it) }.orEmpty()
+                progressOf(last)?.let { " : " + tailOf(it) }.orEmpty()
             else -> stringResource(R.string.low_analysing)
         }
         // A touch unfolds everything the turn did so far, as Ctrl+O in the terminal; the line

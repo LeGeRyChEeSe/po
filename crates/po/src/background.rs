@@ -314,15 +314,23 @@ pub async fn hold(reason: Option<&str>) -> Result<(), String> {
         return Err(po_i18n::t!("chat.hold.from_foreground").to_owned());
     }
     let reason = reason.map(str::trim).filter(|r| !r.is_empty()).map_or_else(|| po_i18n::t!("chat.hold.default_reason").to_owned(), str::to_owned);
-    let record = BackgroundServerInfo::load().filter(|b| b.engine == "strata");
-    let port = record.as_ref().map_or(8080, |b| b.port);
-    let running = match served_model(port).await {
-        Some(model) => Some(model),
-        None => record.map(|b| b.model),
+    let record = BackgroundServerInfo::load();
+    let po_strata_port = po_local::install::PO_STRATA_PORT;
+    let (port, running) = if let Some(b) = record {
+        let model = served_model(b.port).await.or(Some(b.model));
+        (b.port, model)
+    } else if let Some(model) = served_model(po_strata_port).await {
+        (po_strata_port, Some(model))
+    } else if let Some(s) = crate::po_strata::read().filter(|s| !s.model.is_empty()) {
+        (po_strata_port, Some(s.model))
+    } else {
+        (8080, served_model(8080).await)
     };
     // Held already (a second script, a call repeated): the model it will start again stays the
     // one that ran first.
-    let model = running.or_else(|| po_local::hold::active().and_then(|h| h.model));
+    let prev = po_local::hold::active();
+    let port = if running.is_some() { port } else { prev.as_ref().map_or(port, |h| h.port) };
+    let model = running.or_else(|| prev.and_then(|h| h.model));
     po_local::hold::set(&po_local::hold::Hold::new(reason.clone(), port, model.clone())).map_err(|e| e.to_string())?;
     unload_internal(true).await;
     println!("{}", po_i18n::t!("chat.hold.done", reason = reason));

@@ -81,6 +81,8 @@ fn main() -> std::process::ExitCode {
     // Without this, output redirected to a pipe closed early (`po doctor | head`) makes the
     // program panic instead of ending cleanly.
     po_term::restore_default_sigpipe();
+    // A process Po leaves running must not keep the caller's output pipe open (Windows).
+    po_term::keep_std_handles_to_ourselves();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The machine's signature, found aside (nvidia-smi takes a moment): until then nothing is learned.

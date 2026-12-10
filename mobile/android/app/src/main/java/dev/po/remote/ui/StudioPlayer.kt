@@ -6,30 +6,40 @@ import android.content.Intent
 import android.media.MediaPlayer
 import android.os.Build
 import android.provider.MediaStore
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,13 +54,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -64,8 +79,11 @@ import uniffi.po_mobile.StudioItemRec
 
 /**
  * The Studio's player, the whole screen: the gallery's videos, images and sounds one after the
- * other (swiped, or the arrows), each with its own controls - play and pause, back and forward 5
- * seconds, the position, the speed - and kept on the phone in one touch.
+ * other (swiped, or the side arrows), the media edge to edge under two veils - its name and its
+ * actions at the top (keep on the phone, add a sound, remove: icons, as a photo app has them),
+ * its transport at the bottom (the position, back and forward 5 s, play in the middle, the
+ * speed). A touch on the media hides them or brings them back; they go by themselves while a
+ * video plays.
  */
 @Composable
 internal fun MediaViewer(state: AppState, pc: String, items: List<StudioItemRec>, start: Int, onClose: () -> Unit) {
@@ -74,30 +92,62 @@ internal fun MediaViewer(state: AppState, pc: String, items: List<StudioItemRec>
     val context = LocalContext.current
     var removing by remember { mutableStateOf<StudioItemRec?>(null) }
     var sounding by remember { mutableStateOf<StudioItemRec?>(null) }
+    var chrome by remember { mutableStateOf(true) }
+    var touched by remember { mutableIntStateOf(0) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(pager, Modifier.fillMaxSize(), key = { items[it].path }) { page ->
-                MediaPage(state, pc, items[page], active = pager.currentPage == page)
+                MediaPage(
+                    state, pc, items[page],
+                    active = pager.currentPage == page,
+                    chrome = chrome,
+                    onToggle = { chrome = !chrome; touched++ },
+                    onUsed = { touched++ },
+                    onPlaying = { playing -> if (playing) touched++ else chrome = true },
+                )
             }
-            val item = items.getOrNull(pager.currentPage) ?: return@Box
-            // The top: close, what it is, its place in the gallery.
-            Row(Modifier.fillMaxWidth().statusBarsPadding().background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.close), tint = Color.White) }
-                Column(Modifier.weight(1f)) {
-                    Text(item.prompt ?: item.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${pager.currentPage + 1} / ${items.size} · ${item.name}", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // While a video plays, the controls step aside after a while without a touch.
+            LaunchedEffect(touched, chrome) {
+                if (chrome) {
+                    delay(3500)
+                    if (items.getOrNull(pager.currentPage)?.kind == "video") chrome = false
                 }
             }
-            // The bottom: previous and next, keep on the phone, add a sound, remove.
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (pager.currentPage > 0) ActionPill("← " + stringResource(R.string.mv_previous)) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
-                    if (pager.currentPage < items.size - 1) ActionPill(stringResource(R.string.mv_next) + " →") { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
-                    ActionPill(stringResource(R.string.mv_download), on = true) {
+            val item = items.getOrNull(pager.currentPage) ?: return@Box
+            // The top: close, what it is, its place in the gallery; its actions.
+            AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)))
+                        .statusBarsPadding()
+                        .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassButton(Icons.Default.Close, stringResource(R.string.close), onClick = onClose)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(item.prompt ?: item.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${pager.currentPage + 1} / ${items.size}  ·  ${item.name}", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    GlassButton(PoIcons.Download, stringResource(R.string.mv_download)) {
                         state.studioFile(pc, item.path) { f -> if (f != null) keepOnPhone(context, f, item) { state.toast = it } }
                     }
-                    if (item.kind == "video") ActionPill(stringResource(R.string.st_add_sound)) { sounding = item }
-                    ActionPill(stringResource(R.string.st_remove), color = MaterialTheme.colorScheme.error) { removing = item }
+                    if (item.kind == "video") {
+                        Spacer(Modifier.width(8.dp))
+                        GlassButton(PoIcons.MusicNote, stringResource(R.string.st_add_sound)) { sounding = item }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    GlassButton(Icons.Default.Delete, stringResource(R.string.st_remove), tint = Color(0xFFFF8A80)) { removing = item }
+                }
+            }
+            // The neighbours, a touch away on the sides (a swipe does it too).
+            if (chrome && pager.currentPage > 0) {
+                GlassButton(PoIcons.Chevron, stringResource(R.string.mv_previous), Modifier.align(Alignment.CenterStart).padding(start = 8.dp), rotation = 180f) {
+                    scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
+                }
+            }
+            if (chrome && pager.currentPage < items.size - 1) {
+                GlassButton(PoIcons.Chevron, stringResource(R.string.mv_next), Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
+                    scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
                 }
             }
         }
@@ -123,29 +173,65 @@ internal fun MediaViewer(state: AppState, pc: String, items: List<StudioItemRec>
     }
 }
 
-/** One media of the player: fetched from the PC, then shown with what fits its kind. */
+/** A round, translucent button over the media: an icon, nothing else. */
 @Composable
-private fun MediaPage(state: AppState, pc: String, item: StudioItemRec, active: Boolean) {
-    var file by remember(item.path) { mutableStateOf<java.io.File?>(null) }
-    var failed by remember(item.path) { mutableStateOf(false) }
-    LaunchedEffect(item.path) { state.studioFile(pc, item.path) { f -> file = f; failed = f == null } }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val shown = file
-        when {
-            shown == null && failed -> Text(stringResource(R.string.st_cannot_play), color = Color.White)
-            shown == null -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = Color.White)
-            item.kind == "image" -> {
-                val bitmap = remember(shown) { android.graphics.BitmapFactory.decodeFile(shown.absolutePath) }
-                if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            }
-            else -> Playable(shown, video = item.kind == "video", active = active)
+private fun GlassButton(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 42.dp,
+    tint: Color = Color.White,
+    rotation: Float = 0f,
+    onClick: () -> Unit,
+) {
+    Surface(onClick = onClick, shape = CircleShape, color = Color.White.copy(alpha = 0.14f), modifier = modifier.size(size)) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, label, Modifier.size(size * 0.5f).rotate(rotation), tint = tint)
         }
     }
 }
 
-/** A video or a sound, with its controls: it plays only while its page is the one shown. */
+/** One media of the player: fetched from the PC, then shown with what fits its kind. */
 @Composable
-private fun Playable(file: java.io.File, video: Boolean, active: Boolean) {
+private fun MediaPage(
+    state: AppState,
+    pc: String,
+    item: StudioItemRec,
+    active: Boolean,
+    chrome: Boolean,
+    onToggle: () -> Unit,
+    onUsed: () -> Unit,
+    onPlaying: (Boolean) -> Unit,
+) {
+    var file by remember(item.path) { mutableStateOf<java.io.File?>(null) }
+    var failed by remember(item.path) { mutableStateOf(false) }
+    LaunchedEffect(item.path) { state.studioFile(pc, item.path) { f -> file = f; failed = f == null } }
+    val tap = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onToggle)
+    Box(Modifier.fillMaxSize().then(tap), contentAlignment = Alignment.Center) {
+        val shown = file
+        when {
+            shown == null && failed -> Text(stringResource(R.string.st_cannot_play), color = Color.White.copy(alpha = 0.8f))
+            shown == null -> CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.dp, color = Color.White)
+            item.kind == "image" -> {
+                val bitmap = remember(shown) { android.graphics.BitmapFactory.decodeFile(shown.absolutePath) }
+                if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+            else -> Playable(shown, video = item.kind == "video", active = active, chrome = chrome, onToggle = onToggle, onUsed = onUsed, onPlaying = onPlaying)
+        }
+    }
+}
+
+/** A video or a sound, with its transport: it plays only while its page is the one shown. */
+@Composable
+private fun Playable(
+    file: java.io.File,
+    video: Boolean,
+    active: Boolean,
+    chrome: Boolean,
+    onToggle: () -> Unit,
+    onUsed: () -> Unit,
+    onPlaying: (Boolean) -> Unit,
+) {
     var player by remember(file) { mutableStateOf<MediaPlayer?>(null) }
     var view by remember(file) { mutableStateOf<android.widget.VideoView?>(null) }
     var playing by remember(file) { mutableStateOf(false) }
@@ -156,15 +242,18 @@ private fun Playable(file: java.io.File, video: Boolean, active: Boolean) {
     fun play(on: Boolean) {
         if (video) view?.let { if (on) it.start() else it.pause() } else player?.let { if (on) it.start() else it.pause() }
         playing = on
+        onPlaying(on)
     }
     fun seek(ms: Int) {
         val to = ms.coerceIn(0, length.coerceAtLeast(0))
         if (video) view?.seekTo(to) else player?.seekTo(to)
         position = to
+        onUsed()
     }
     fun rate(s: Float) {
         speed = s
         runCatching { player?.let { p -> p.playbackParams = p.playbackParams.setSpeed(s); if (!playing) p.pause() } }
+        onUsed()
     }
     if (!video) DisposableEffect(file) {
         val p = MediaPlayer().apply { setDataSource(file.absolutePath); prepare(); isLooping = true }
@@ -181,7 +270,7 @@ private fun Playable(file: java.io.File, video: Boolean, active: Boolean) {
             delay(200)
         }
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+    Box(Modifier.fillMaxSize()) {
         if (video) {
             AndroidView(
                 factory = { context ->
@@ -192,39 +281,80 @@ private fun Playable(file: java.io.File, video: Boolean, active: Boolean) {
                             p.isLooping = true
                             length = p.duration
                             runCatching { p.playbackParams = p.playbackParams.setSpeed(speed) }
-                            if (active) { start(); playing = true }
+                            if (active) { start(); playing = true; onPlaying(true) }
                         }
-                        setOnClickListener { play(!isPlaying) }
+                        // A touch on the picture shows or hides the controls, as on the photos.
+                        setOnClickListener { onToggle() }
                         view = this
                     }
                 },
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text("♫", color = Color.White, fontSize = 64.sp)
+            Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.08f), modifier = Modifier.align(Alignment.Center).size(140.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(PoIcons.MusicNote, null, Modifier.size(64.dp), tint = Color.White.copy(alpha = 0.85f)) }
             }
         }
-        // The controls, above the bottom bar.
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Slider(
-                value = dragging ?: if (length > 0) position.toFloat() / length else 0f,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = { dragging?.let { seek((it * length).toInt()) }; dragging = null },
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${time(position)} / ${time(length)}", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                ActionPill("⏪ 5 s") { seek(position - 5000) }
-                Text("  ")
-                ActionPill(if (playing) "⏸" else "▶", on = true) { play(!playing) }
-                Text("  ")
-                ActionPill("5 s ⏩") { seek(position + 5000) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.mv_speed), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-                listOf(0.5f, 1f, 1.5f, 2f).forEach { s -> ActionPill(if (s == 1f) "1×" else "${s}×", on = speed == s) { rate(s) } }
+        // The transport, over a veil at the bottom.
+        AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, top = 36.dp, bottom = 16.dp),
+            ) {
+                Slider(
+                    value = dragging ?: if (length > 0) position.toFloat() / length else 0f,
+                    onValueChange = { dragging = it; onUsed() },
+                    onValueChangeFinished = { dragging?.let { seek((it * length).toInt()) }; dragging = null },
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    Text(time(dragging?.let { (it * length).toInt() } ?: position), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(time(length), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Balances the speed on the right, so that play stays in the middle.
+                    Spacer(Modifier.width(56.dp))
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                        Skip(PoIcons.Rewind) { seek(position - 5000) }
+                        Surface(onClick = { play(!playing) }, shape = CircleShape, color = Color.White, modifier = Modifier.size(64.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(if (playing) PoIcons.Pause else PoIcons.Play, null, Modifier.size(32.dp), tint = Color.Black)
+                            }
+                        }
+                        Skip(PoIcons.Forward) { seek(position + 5000) }
+                    }
+                    // The speed: one touch for the next (0.5×, 1×, 1.5×, 2×).
+                    val speeds = listOf(0.5f, 1f, 1.5f, 2f)
+                    Surface(
+                        onClick = { rate(speeds[(speeds.indexOf(speed) + 1) % speeds.size]) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = if (speed == 1f) 0.12f else 0.28f),
+                        modifier = Modifier.width(56.dp),
+                    ) {
+                        Text(
+                            if (speed % 1f == 0f) "${speed.toInt()}×" else "$speed×",
+                            Modifier.padding(vertical = 8.dp),
+                            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/** Back or forward 5 seconds: the arrows, and the 5 under them. */
+@Composable
+private fun Skip(icon: ImageVector, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(CircleShape).clickable(onClick = onClick).padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, Modifier.size(28.dp), tint = Color.White)
+        Text("5 s", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
     }
 }
 

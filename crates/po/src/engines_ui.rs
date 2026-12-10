@@ -126,6 +126,9 @@ pub struct Engines {
     /// The small model on the second card, for the subagents.
     pub(crate) worker: Option<po_local::Supervisor>,
     pub(crate) worker_model: Option<String>,
+    /// When which Strata answers was last read: menus built together (those a phone may open
+    /// during a turn) read it once, not each its own probe. An action reads it again itself.
+    live_read: Option<std::time::Instant>,
 }
 
 impl Engines {
@@ -273,7 +276,8 @@ pub async fn detect_for(agent: &mut Agent, local: &mut LocalManager, engines: &m
 async fn ensure(local: &mut LocalManager, engines: &mut Engines) {
     if engines.report.is_none() {
         detect(local, engines).await;
-    } else {
+    } else if !engines.live_read.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+        // Read just now (the menus built together, an action's own reading): not again.
         refresh_live(engines).await;
     }
 }
@@ -293,6 +297,7 @@ async fn refresh_live(engines: &mut Engines) {
         }
     }
     report.strata_live = strata::probe(&ports).await;
+    engines.live_read = Some(std::time::Instant::now());
     // The model this session started on the Strata Po installed, no longer held by it as the
     // shared record says (stopped, replaced or restarted by another session): no longer its to stop.
     if let Some(mine) = &engines.po_strata

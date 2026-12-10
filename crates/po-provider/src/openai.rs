@@ -256,6 +256,22 @@ impl Provider for OpenAiProvider {
         })
     }
 
+    async fn slots(&self) -> Option<usize> {
+        if !self.local {
+            return None;
+        }
+        let root = self.base_url.trim_end_matches("/v1");
+        let response = self
+            .client
+            .get(format!("{root}/props"))
+            .timeout(std::time::Duration::from_millis(600))
+            .send()
+            .await
+            .ok()?;
+        let props: Value = response.json().await.ok()?;
+        props["total_slots"].as_u64().map(|n| n.max(1) as usize)
+    }
+
     async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
         let builder = self.client.get(format!("{}/models", self.base_url));
         let builder = match &self.api_key {

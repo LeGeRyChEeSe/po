@@ -1534,11 +1534,9 @@ fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: 
             let paused = saved.paused.clone();
             agent.session = saved.clone().into_session();
             agent.reset_awareness();
-            if let Some(subagents) = paused.filter(|s| !s.is_empty()) {
-                agent.restore_paused(subagents);
-            } else {
-                agent.clear_paused();
-            }
+            // A turn saved paused goes on, with or without subagents (an empty list is a turn
+            // paused between two model calls, not "nothing paused").
+            agent.restore_turn(paused);
             crate::roles::apply_at_start(agent, &extras.workspace);
 
             // Immediately synchronize the mirror so mobile clients receive Event::Reset with all messages!

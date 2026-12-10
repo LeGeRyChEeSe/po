@@ -99,9 +99,13 @@ private fun VersionBadge(text: String, color: Color) {
 @Composable
 internal fun EngineSummaries(state: AppState, pc: String?) {
     LaunchedEffect(pc) { pc?.let { state.loadEngines(it) } }
-    val engines = state.engines ?: return
-    val po = LocalPo.current
+    val engines = state.engines
     Overline(stringResource(R.string.en_title))
+    // Never asked on this phone yet, a bar while the PC surveys; afterwards what the phone kept
+    // shows at once, the bar only while the PC says it again.
+    if (engines == null || state.enginesLoading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(2.dp)))
+    if (engines == null) return
+    val po = LocalPo.current
     if (engines.isEmpty()) Text(stringResource(R.string.en_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
     engines.forEach { e ->
         val color = engineColor(e.kind)

@@ -54,6 +54,11 @@ pub trait Senses: Send + Sync {
     fn model_hold(&self, _endpoint: &str) -> Option<String> {
         None
     }
+    /// Why the local engine is stopped on purpose, regardless of which port it ran on: while
+    /// a script holds the card (`po hold`), nothing should load or switch a local model.
+    fn engine_hold(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A question the model set aside (the user did not answer it), and where its reminders stand.

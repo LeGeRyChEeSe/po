@@ -288,10 +288,23 @@ class AppState(private val app: PoApp) : Listener {
     var engines by mutableStateOf<List<uniffi.po_mobile.EngineRec>?>(null)
         private set
 
+    /** Asking the PC for its engines again: the page shows what it had meanwhile, with a thin bar. */
+    var enginesLoading by mutableStateOf(false)
+        private set
+
+    /**
+     * The engines: at once as the PC last said them (kept on the phone), then as it says them now
+     * - its survey takes seconds (versions, GitHub, model folders).
+     */
     fun loadEngines(pc: String) {
+        enginesLoading = true
         app.io.execute {
+            if (engines == null) runCatching { app.core.enginesCached(pc) }.getOrNull()?.let { kept -> ui { if (engines == null) engines = kept } }
             val result = runCatching { app.core.engines(pc) }
-            ui { result.onSuccess { engines = it } }
+            ui {
+                result.onSuccess { engines = it }
+                enginesLoading = false
+            }
         }
     }
 
@@ -370,15 +383,33 @@ class AppState(private val app: PoApp) : Listener {
     var studio by mutableStateOf<uniffi.po_mobile.StudioRec?>(null)
     private val studioThumbs = android.util.LruCache<String, android.graphics.Bitmap>(80)
 
+    /** Asking the PC for the Studio again: the page shows what it had meanwhile, with a thin bar. */
+    var studioLoading by mutableStateOf(false)
+        private set
+
+    /** The Studio: at once as the PC last said it (kept on the phone), then as it says it now. */
     fun loadStudio(pc: String) {
+        studioLoading = true
         app.io.execute {
+            if (studio == null) runCatching { app.core.studioCached(pc) }.getOrNull()?.let { kept -> ui { if (studio == null) studio = kept } }
             val result = runCatching { app.core.studio(pc) }
-            ui { result.onSuccess { studio = it }.onFailure { error = describe(it) } }
+            ui {
+                result.onSuccess { studio = it }.onFailure { error = describe(it) }
+                studioLoading = false
+            }
         }
     }
 
     /** The Studio generation running (from the Studio or a session), as it goes; null when none. */
     var studioLive by mutableStateOf<uniffi.po_mobile.StudioLiveRec?>(null)
+    /** A media to open in the Studio's player once there (a generation's result touched in a session): its path on the PC. */
+    var studioFocus by mutableStateOf<String?>(null)
+
+    /** The Studio, on this media: what a session made, its player open on it. */
+    fun openStudioAt(path: String) {
+        studioFocus = path
+        go(Screen.Studio)
+    }
     /** Its latest preview image (the generation as it forms). */
     var studioPreview by mutableStateOf<android.graphics.Bitmap?>(null)
     private var studioPreviewSeen = 0u

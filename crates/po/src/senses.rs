@@ -76,6 +76,10 @@ impl Senses for HostSenses {
         po_local::hold::active_for(endpoint).map(|hold| hold.reason)
     }
 
+    fn engine_hold(&self) -> Option<String> {
+        po_local::hold::active().map(|hold| hold.reason)
+    }
+
     fn friction_hints(&self, model: &str) -> Vec<String> {
         let mut known = self.hints.lock().unwrap_or_else(|e| e.into_inner());
         // Read once per model: what recurred across sessions does not change within one.

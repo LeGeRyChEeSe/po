@@ -443,8 +443,6 @@ async fn turn(
     }
     let first_exchange = agent.title.is_none();
     publish(agent, waiting, true);
-    // During the turn the agent is busy: the menus open on these.
-    let menus = host.turn_menus(agent).await;
     let pause: Arc<AtomicBool> = agent.pause_handle();
     let mode = agent.work_mode();
     let mut approval: Option<ApprovalRequest> = None;
@@ -469,6 +467,9 @@ async fn turn(
             None
         }
     };
+    // During the turn the agent is busy: the menus open on these. Prepared once the message is
+    // shown and the turn is said started, not before: the phone saw nothing for seconds.
+    let menus = host.turn_menus(agent).await;
     loop {
         let (tx, mut events) = mpsc::unbounded_channel();
         let mut sink = move |event| {

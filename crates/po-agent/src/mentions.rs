@@ -121,11 +121,38 @@ pub fn image_mentions(input: &str) -> Vec<String> {
         .collect()
 }
 
+/// The media a job made, from the lines it ended with: `RESULT: <path>` (Po's own word for a
+/// generation's result, as `po studio run` writes it), a video, an image or a sound. Po shows them
+/// itself in the conversation: the model, woken by the job's end, may well look at the file
+/// otherwise (ffprobe) and never show it.
+pub fn job_results(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some(path) = line.trim().strip_prefix("RESULT: ").map(|p| p.trim().trim_matches('"')) else { continue };
+        let media = std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "mp4" | "webm" | "mov" | "mkv" | "avi" | "mp3" | "wav" | "flac" | "ogg" | "m4a"
+            )
+        });
+        if media && !found.iter().any(|f| f == path) {
+            found.push(path.to_owned());
+        }
+    }
+    found
+}
+
 pub use po_tools::media::base64;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jobs_results_are_its_media_lines() {
+        let tail = "4/6 generating\nRESULT: C:/Videos/po/x_00001_.mp4\nRESULT: C:/Videos/po/x_00001_.mp4\nRESULT: C:/notes.txt\nsaid RESULT: C:/y.png";
+        assert_eq!(job_results(tail), vec!["C:/Videos/po/x_00001_.mp4"]);
+    }
 
     #[test]
     fn mentions_do_not_mistake_an_email_address() {

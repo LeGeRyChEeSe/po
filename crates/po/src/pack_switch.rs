@@ -83,6 +83,9 @@ impl Switcher for PoSwitcher {
     }
 
     async fn ready(&self, model: &str) -> Result<Switched, String> {
+        if let Some(hold) = po_local::hold::active() {
+            return Err(format!("local engine is held ({})", hold.reason));
+        }
         let _one = self.lock.lock().await;
         let how = self.how(model).await;
         let before: Vec<String> = crate::config::discover_local().await.into_iter().map(|m| m.spec.id).collect();

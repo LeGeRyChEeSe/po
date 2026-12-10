@@ -196,6 +196,7 @@ pub async fn command(arg: Option<&str>) -> Result<(), String> {
             let how = install()?;
             println!("{}", t!("service.installed", how = how));
             start()?;
+            wait_started().await;
             println!("{}", t!("service.started"));
             Ok(())
         }
@@ -211,6 +212,7 @@ pub async fn command(arg: Option<&str>) -> Result<(), String> {
                 return Ok(());
             }
             start()?;
+            wait_started().await;
             println!("{}", t!("service.started"));
             Ok(())
         }
@@ -321,6 +323,17 @@ fn spawn_program_with(program: &Path, args: &[&str], dir: Option<&Path>, log: &s
 
 pub fn start() -> Result<(), String> {
     spawn_background(&["service", "run"], None, "service.log").map(|_| ())
+}
+
+/// Waits until the service just started says it runs (a few seconds at most): a status read
+/// right after `start` used to say "stopped".
+async fn wait_started() {
+    for _ in 0..40 {
+        if running().is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 /// Asks the service to stop, and waits for it.
