@@ -1918,6 +1918,30 @@ mod tests {
     use super::*;
     use po_local::hardware::{Gpu, GpuBackend};
 
+    /// A server already gone is not writing, and saying so does not cost the two seconds Windows
+    /// takes to give up on a closed local port; one that answers is still read in full.
+    #[tokio::test]
+    async fn a_closed_port_is_told_quickly_and_a_busy_server_still_seen() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let started = std::time::Instant::now();
+        assert!(!server_writing(closed).await);
+        assert!(started.elapsed() < std::time::Duration::from_millis(1200), "{:?}", started.elapsed());
+
+        // A fake llama.cpp whose one slot is busy (never the user's servers).
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = stream.read(&mut buffer).await;
+            let body = r#"[{"id":0,"is_processing":true}]"#;
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = stream.write_all(reply.as_bytes()).await;
+        });
+        assert!(server_writing(port).await);
+    }
+
     fn report_with(llama_found: Option<std::path::PathBuf>, strata_install: Option<strata::Install>, live: Vec<strata::Live>) -> Report {
         let hardware = Hardware {
             gpus: vec![
