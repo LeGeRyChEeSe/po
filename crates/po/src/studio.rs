@@ -281,14 +281,23 @@ pub async fn info() -> StudioInfo {
     let Some(config) = load_config() else {
         return StudioInfo { set_up: false, ..StudioInfo::default() };
     };
-    let running = reqwest::Client::new()
-        .get(format!("http://127.0.0.1:{}/system_stats", config.port.unwrap_or(8188)))
-        .timeout(std::time::Duration::from_secs(2))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success());
+    // Whether ComfyUI answers and what lies on disk do not depend on each other: asked together.
+    // A stopped ComfyUI is told by the connection refused, not by the two seconds Windows takes
+    // to give up on a closed local port.
     let config2 = config.clone();
-    let (models, gallery) = tokio::task::spawn_blocking(move || (models(&config2), gallery(&config2, 60))).await.unwrap_or_default();
+    let (running, walked) = tokio::join!(
+        async {
+            let Ok(client) = reqwest::Client::builder().connect_timeout(std::time::Duration::from_millis(300)).build() else { return false };
+            client
+                .get(format!("http://127.0.0.1:{}/system_stats", config.port.unwrap_or(8188)))
+                .timeout(std::time::Duration::from_secs(2))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success())
+        },
+        tokio::task::spawn_blocking(move || (models(&config2), gallery(&config2, 60)))
+    );
+    let (models, gallery) = walked.unwrap_or_default();
     let present: Vec<String> = models.iter().flat_map(|g| g.files.iter().cloned()).collect();
     let nodes = std::fs::read_dir(Path::new(&config.comfy_dir).join("custom_nodes"))
         .map(|e| e.flatten().filter(|d| d.path().is_dir() && !d.file_name().to_string_lossy().starts_with("__")).map(|d| d.file_name().to_string_lossy().into_owned()).collect())

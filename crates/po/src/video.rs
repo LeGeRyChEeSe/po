@@ -701,7 +701,11 @@ pub(crate) fn client() -> reqwest::Client {
 }
 
 async fn comfy_up(config: &VideoConfig) -> bool {
-    client().get(format!("{}/system_stats", config.base())).timeout(std::time::Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success())
+    // A ComfyUI not started yet is told by the connection refused, not by the two seconds
+    // Windows takes to give up on a closed local port (each generation asks once before
+    // starting it, then every two seconds while it starts). An answer still has its 3 seconds.
+    let Ok(client) = reqwest::Client::builder().connect_timeout(std::time::Duration::from_millis(300)).build() else { return false };
+    client.get(format!("{}/system_stats", config.base())).timeout(std::time::Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success())
 }
 
 /// The memory used on the card ComfyUI takes (MiB), by `nvidia-smi`.
