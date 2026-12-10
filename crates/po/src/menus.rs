@@ -361,7 +361,7 @@ fn resume(cmd: &str, arg: Option<&str>, agent: &Agent, extras: &Extras) -> Optio
         return None;
     }
     let sessions: Vec<_> = po_agent::SessionStore::default_location()
-        .list_for(&extras.workspace)
+        .summaries_for(&extras.workspace)
         .into_iter()
         .filter(|s| Some(&s.id) != agent.session_key.as_ref())
         .take(30)

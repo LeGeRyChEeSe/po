@@ -1467,7 +1467,7 @@ fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: 
     use po_i18n::t;
     let store = po_agent::SessionStore::default_location();
     let sessions: Vec<_> = store
-        .list_for(&extras.workspace)
+        .summaries_for(&extras.workspace)
         .into_iter()
         .filter(|s| Some(&s.id) != agent.session_key.as_ref())
         .collect();
@@ -1497,7 +1497,9 @@ fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: 
         .parse::<usize>()
         .ok()
         .and_then(|n| sessions.get(n.wrapping_sub(1)))
-        .or_else(|| sessions.iter().find(|s| s.title.to_lowercase().contains(&wanted)));
+        .or_else(|| sessions.iter().find(|s| s.title.to_lowercase().contains(&wanted)))
+        // Listed from the summaries: only the chosen session is read in full.
+        .and_then(|summary| store.open(summary).ok());
     match chosen {
         Some(saved) => {
             // The session left behind is saved the way every save is made: under its own key (no

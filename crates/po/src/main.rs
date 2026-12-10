@@ -389,7 +389,7 @@ fn sessions(argument: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
 
-    let sessions = store.list();
+    let sessions = store.summaries();
     if sessions.is_empty() {
         println!("{}", po_i18n::t!("chat.sessions.none", path = store.root().display()));
         return Ok(());

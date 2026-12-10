@@ -928,7 +928,7 @@ pub async fn run(
     }
     // Opened from the phone: the model last used, so that the phone answers like the PC did.
     if headless && matches!(resume, Resume::No) {
-        let last = store.list().into_iter().find_map(|s| s.settings.model.or(s.settings.last_model));
+        let last = store.summaries().into_iter().find_map(|s| s.settings.model.or(s.settings.last_model));
         if let Some(model) = last.filter(|m| agent.router().get(m).is_some()) {
             agent.router_mut().pin(Some(model));
         }

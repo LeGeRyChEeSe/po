@@ -253,6 +253,60 @@ fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(windows) { tidy(a).eq_ignore_ascii_case(&tidy(b)) } else { tidy(a) == tidy(b) }
 }
 
+/// What a list of sessions shows of one, without its conversation: a session list (the phone's
+/// cockpit, `/resume`, `po sessions`) needs a title, a date and a count, not the megabytes of
+/// history behind them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionSummary {
+    pub id: String,
+    pub saved_at: String,
+    pub workspace: String,
+    pub title: String,
+    pub settings: crate::SessionSettings,
+    pub one_shot: bool,
+    exchanges: usize,
+    path: PathBuf,
+}
+
+impl SessionSummary {
+    fn of(saved: &SavedSession, path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            id: saved.id.clone(),
+            saved_at: saved.saved_at.clone(),
+            workspace: saved.workspace.clone(),
+            title: saved.title.clone(),
+            settings: saved.settings.clone(),
+            one_shot: saved.one_shot,
+            exchanges: saved.exchange_count(),
+        }
+    }
+
+    /// Number of exchanges, as [`SavedSession::exchange_count`] counts them.
+    pub fn exchange_count(&self) -> usize {
+        self.exchanges
+    }
+}
+
+/// A file's identity as last read: its summary is reused while neither changes. A save goes
+/// through a rename, so any write - from this process or another - changes the time or the size.
+type Stamp = (Option<std::time::SystemTime>, u64);
+
+type SummaryCache = std::collections::HashMap<PathBuf, (Stamp, Option<SessionSummary>)>;
+
+/// The summaries already read, by file (`None`: the file did not read as a session - it is not
+/// read again either until it changes). The always-on service lists the sessions twice a second
+/// while the phone shows the cockpit: parsing every saved conversation each time (tens of
+/// megabytes) cost far more than the listing itself.
+fn summaries_cache() -> &'static std::sync::Mutex<SummaryCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<SummaryCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn forget_summary(path: &Path) {
+    summaries_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(path);
+}
+
 /// Storage directory of the sessions.
 pub struct SessionStore {
     root: PathBuf,
@@ -289,12 +343,22 @@ impl SessionStore {
         let json = serde_json::to_string_pretty(session)?;
         std::fs::write(&temporary, json)?;
         std::fs::rename(&temporary, &path)?;
+        // Within one process, not even a write in the same tick of a coarse clock goes unseen.
+        forget_summary(&path);
         Ok(path)
     }
 
     pub fn load(&self, id: &str) -> Result<SavedSession, StoreError> {
-        let path = self.root.join(format!("{id}.json"));
-        let text = std::fs::read_to_string(&path).map_err(|err| {
+        Self::read(&self.root.join(format!("{id}.json")))
+    }
+
+    /// The whole session a summary stands for, read from the very file it was listed from.
+    pub fn open(&self, summary: &SessionSummary) -> Result<SavedSession, StoreError> {
+        Self::read(&summary.path)
+    }
+
+    fn read(path: &Path) -> Result<SavedSession, StoreError> {
+        let text = std::fs::read_to_string(path).map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
                 StoreError::NotFound
             } else {
@@ -333,6 +397,54 @@ impl SessionStore {
         sessions
     }
 
+    /// The saved sessions as a list shows them, from newest to oldest: the same sessions, in the
+    /// same order, as [`Self::list`]. A file is parsed only when it changed since it was last
+    /// read; otherwise listing costs one look at each file's time and size.
+    pub fn summaries(&self) -> Vec<SessionSummary> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
+        let files: Vec<(PathBuf, Stamp)> = entries
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .map(|entry| {
+                let meta = entry.metadata().ok();
+                (entry.path(), (meta.as_ref().and_then(|m| m.modified().ok()), meta.map_or(0, |m| m.len())))
+            })
+            .collect();
+        let mut sessions = Vec::with_capacity(files.len());
+        let mut cache = summaries_cache().lock().unwrap_or_else(|e| e.into_inner());
+        for (path, stamp) in &files {
+            // A file whose time cannot be read is always read again: its size alone says too little.
+            let known = cache.get(path).filter(|(seen, _)| seen == stamp && stamp.0.is_some()).map(|(_, summary)| summary.clone());
+            let summary = match known {
+                Some(summary) => summary,
+                None => {
+                    // Read exactly as `list` reads it: what `list` skips is skipped here too.
+                    let summary = std::fs::read_to_string(path)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<SavedSession>(&text).ok())
+                        .filter(|saved| saved.version <= FORMAT_VERSION)
+                        .map(|saved| SessionSummary::of(&saved, path));
+                    cache.insert(path.clone(), (*stamp, summary.clone()));
+                    summary
+                }
+            };
+            sessions.extend(summary);
+        }
+        // A file gone from this folder leaves the cache with it.
+        cache.retain(|path, _| path.parent() != Some(self.root.as_path()) || files.iter().any(|(p, _)| p == path));
+        drop(cache);
+        sessions.sort_by(|a, b| b.saved_at.cmp(&a.saved_at).then(b.id.cmp(&a.id)));
+        sessions
+    }
+
+    /// The summaries of the sessions attached to a given working directory.
+    pub fn summaries_for(&self, workspace: &Path) -> Vec<SessionSummary> {
+        let target = workspace.display().to_string();
+        self.summaries().into_iter().filter(|saved| same_folder(&saved.workspace, &target)).collect()
+    }
+
     /// Sessions attached to a given working directory.
     pub fn list_for(&self, workspace: &Path) -> Vec<SavedSession> {
         let target = workspace.display().to_string();
@@ -340,13 +452,16 @@ impl SessionStore {
     }
 
     /// The most recent session of the current directory - what `--continue` resumes. A session
-    /// made by `po -p` is passed over: it is a script's, not the user's.
+    /// made by `po -p` is passed over: it is a script's, not the user's. Found among the
+    /// summaries; only that one is then read in full.
     pub fn latest_for(&self, workspace: &Path) -> Option<SavedSession> {
-        self.list_for(workspace).into_iter().find(|saved| !saved.one_shot)
+        self.summaries_for(workspace).into_iter().filter(|saved| !saved.one_shot).find_map(|saved| self.open(&saved).ok())
     }
 
     pub fn delete(&self, id: &str) -> Result<(), StoreError> {
-        std::fs::remove_file(self.root.join(format!("{id}.json")))?;
+        let path = self.root.join(format!("{id}.json"));
+        std::fs::remove_file(&path)?;
+        forget_summary(&path);
         Ok(())
     }
 }
@@ -573,6 +688,74 @@ mod tests {
         std::fs::write(dir.path().join("broken.json"), "{ this is not json").unwrap();
 
         assert_eq!(store.list().len(), 1, "the valid session must remain accessible");
+    }
+
+    #[test]
+    fn the_summaries_list_what_the_full_list_lists_in_the_same_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path());
+        for (index, workspace) in ["/a", "/b", "/a"].into_iter().enumerate() {
+            let mut session = sample_session();
+            for _ in 0..index {
+                session.push(Message::user("again"));
+            }
+            let mut saved = SavedSession::from_session(&session, Path::new(workspace), None);
+            saved.id = format!("id{index}");
+            saved.saved_at = "2026-08-20T10:00:00Z".into();
+            store.save(&saved).unwrap();
+        }
+        let mut future = SavedSession::from_session(&sample_session(), Path::new("/a"), None);
+        future.id = "future".into();
+        future.version = FORMAT_VERSION + 1;
+        store.save(&future).unwrap();
+        std::fs::write(dir.path().join("broken.json"), "{ not json").unwrap();
+
+        let full: Vec<_> = store.list().iter().map(|s| (s.id.clone(), s.title.clone(), s.exchange_count(), s.workspace.clone())).collect();
+        let light: Vec<_> = store.summaries().iter().map(|s| (s.id.clone(), s.title.clone(), s.exchange_count(), s.workspace.clone())).collect();
+        assert_eq!(light, full);
+        assert_eq!(full.len(), 3, "the broken file and the future version stay out");
+        let here: Vec<_> = store.summaries_for(Path::new("/a")).into_iter().map(|s| s.id).collect();
+        assert_eq!(here, ["id2", "id0"], "same date: ordered by id, newest first");
+        // A summary opens the very session it stands for.
+        let first = &store.summaries()[0];
+        assert_eq!(store.open(first).unwrap().messages.len(), 4);
+    }
+
+    #[test]
+    fn a_listed_session_is_read_again_only_once_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path());
+        let mut saved = SavedSession::from_session(&sample_session(), Path::new("/p"), None);
+        saved.id = "s".into();
+        let path = store.save(&saved).unwrap();
+        assert_eq!(store.summaries()[0].exchange_count(), 1);
+
+        // Rewritten by another process (no `save` here to forget it): seen at once.
+        saved.messages.push(Message::user("one more"));
+        saved.title = "changed elsewhere".into();
+        std::fs::write(&path, serde_json::to_string_pretty(&saved).unwrap()).unwrap();
+        let listed = store.summaries();
+        assert_eq!((listed[0].title.as_str(), listed[0].exchange_count()), ("changed elsewhere", 2));
+
+        // Same time and same size: the summary already read is reused, the file is not parsed.
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let size = std::fs::metadata(&path).unwrap().len() as usize;
+        std::fs::write(&path, " ".repeat(size)).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(modified).unwrap();
+        assert_eq!(store.summaries()[0].title, "changed elsewhere");
+
+        // Saved through the store: forgotten at once, whatever the clock says.
+        saved.title = "saved here".into();
+        store.save(&saved).unwrap();
+        assert_eq!(store.summaries()[0].title, "saved here");
+
+        // Deleted: gone from the list, and a file come back under its name is read anew.
+        store.delete("s").unwrap();
+        assert!(store.summaries().is_empty());
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(store.summaries().is_empty());
+        std::fs::write(&path, serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(store.summaries().len(), 1, "a broken file that was repaired is listed again");
     }
 
     #[test]

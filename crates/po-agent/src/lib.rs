@@ -44,7 +44,7 @@ use work_mode::{Gate, WorkMode, WorkModeHandle};
 use serde_json::{Value, json};
 
 pub use session::{ContextBreakdown, Session};
-pub use store::{SavedSession, SessionStore, StoreError};
+pub use store::{SavedSession, SessionStore, SessionSummary, StoreError};
 
 /// Model/tool round trips granted to a turn before it is *offered to go on*, not ended: a long
 /// task is not cut short (see the continuation in [`Agent::run_steps`]). The bound is what makes
