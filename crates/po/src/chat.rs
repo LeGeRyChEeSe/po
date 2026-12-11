@@ -1158,6 +1158,8 @@ pub async fn run(
             crate::headless::run(&mut agent, &mut host, approvals, questions).await?;
             true
         } else {
+            // What the engines do for any Po of the PC shows here too (a pack's model loading).
+            crate::engines_ops::watch_activity();
             po_tui::run(terminal, &mut agent, &mut host, approvals, questions).await.map_err(|err| err.to_string())?
         };
         if shown {
@@ -1893,6 +1895,61 @@ struct Autosave {
 }
 
 impl PoHost {
+    /// The session's model before a message: started if it is not serving (see `before_turn`).
+    async fn prepare_model(&mut self, agent: &mut Agent) -> Option<po_tui::CommandOutput> {
+        self.sync_loaded_models(agent);
+        // A script stopped the local engine on purpose (`po hold`) and starts it again itself:
+        // nothing here starts it behind its back - the turn waits for it (see the agent's call).
+        if po_local::hold::active().is_some() {
+            return None;
+        }
+        // The remembered default model is a discovered one: not with `discovery = false`.
+        if crate::config::Config::load().0.discovery == Some(false) {
+            return None;
+        }
+        // Once a session, the model it uses is checked against its profile's start settings: a
+        // model started earlier with another profile (another session, a start without it) is
+        // started again before it answers.
+        if !self.profile_checked && agent.session_model().is_some_and(|m| agent.router().get(&m.id).is_some()) {
+            self.profile_checked = true;
+            let mut reply = commands::Reply::default();
+            crate::engines_ui::ensure_profile_applied(agent, &mut self.local, true, &mut reply).await;
+            if !reply.lines.is_empty() {
+                return Some(output(reply));
+            }
+        }
+        let prefs = po_local::prefs::LocalPrefs::load();
+        let name = prefs.default_model?;
+        if agent.router().get(&name).is_some() || agent.router().pinned().is_some_and(|p| agent.router().get(p).is_some()) {
+            return None;
+        }
+        // If a background search and auto-start is under way, wait for it to complete - unless
+        // the user asked to stop (Escape, the phone's cancel): then the message goes back to the
+        // input rather than waiting out a load nobody wants.
+        while crate::setup::is_running() {
+            if po_tui::load_cancel_requested() {
+                crate::setup::cancel();
+                return Some(po_tui::CommandOutput { lines: Vec::new(), quit: true });
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if crate::setup::register_if_ready(agent, &mut self.local).await {
+            return None;
+        }
+        if po_tui::load_cancel_requested() {
+            crate::setup::cancel();
+            return Some(po_tui::CommandOutput { lines: Vec::new(), quit: true });
+        }
+        let mut reply = commands::Reply::default();
+        let ready = crate::setup::start_default(agent, &mut self.local, true, &mut reply).await;
+        if ready == crate::setup::Ready::No {
+            crate::friction::note(po_agent::awareness::FrictionKind::ModelLoadFailed, "default_model", "the default model did not start", &name, agent.session_key.clone());
+        }
+        let mut out = output(reply);
+        out.quit = ready != crate::setup::Ready::Yes;
+        Some(out)
+    }
+
     /// Adds the local models loaded since the session opened, found by the previous look, and
     /// looks again in the background: a turn never waits for the servers to answer. Not when
     /// the configuration turned discovery off (`discovery = false`: its models only).
@@ -2119,56 +2176,15 @@ impl po_tui::Host for PoHost {
 
     async fn before_turn(&mut self, agent: &mut Agent) -> Option<po_tui::CommandOutput> {
         po_tui::clear_load_cancel();
-        self.sync_loaded_models(agent);
-        // A script stopped the local engine on purpose (`po hold`) and starts it again itself:
-        // nothing here starts it behind its back - the turn waits for it (see the agent's call).
-        if po_local::hold::active().is_some() {
-            return None;
+        // Its model replaced on the engine by another session's: told, and started again below.
+        let Some(note) = crate::engine_share::forget_if_replaced(agent).await else { return self.prepare_model(agent).await };
+        let mut said = commands::Reply::default();
+        said.warn(note);
+        let mut out = output(said);
+        if let Some(more) = self.prepare_model(agent).await {
+            out.lines.extend(more.lines);
+            out.quit = more.quit;
         }
-        // The remembered default model is a discovered one: not with `discovery = false`.
-        if crate::config::Config::load().0.discovery == Some(false) {
-            return None;
-        }
-        // Once a session, the model it uses is checked against its profile's start settings: a
-        // model started earlier with another profile (another session, a start without it) is
-        // started again before it answers.
-        if !self.profile_checked && agent.session_model().is_some_and(|m| agent.router().get(&m.id).is_some()) {
-            self.profile_checked = true;
-            let mut reply = commands::Reply::default();
-            crate::engines_ui::ensure_profile_applied(agent, &mut self.local, true, &mut reply).await;
-            if !reply.lines.is_empty() {
-                return Some(output(reply));
-            }
-        }
-        let prefs = po_local::prefs::LocalPrefs::load();
-        let name = prefs.default_model?;
-        if agent.router().get(&name).is_some() || agent.router().pinned().is_some_and(|p| agent.router().get(p).is_some()) {
-            return None;
-        }
-        // If a background search and auto-start is under way, wait for it to complete - unless
-        // the user asked to stop (Escape, the phone's cancel): then the message goes back to the
-        // input rather than waiting out a load nobody wants.
-        while crate::setup::is_running() {
-            if po_tui::load_cancel_requested() {
-                crate::setup::cancel();
-                return Some(po_tui::CommandOutput { lines: Vec::new(), quit: true });
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        if crate::setup::register_if_ready(agent, &mut self.local).await {
-            return None;
-        }
-        if po_tui::load_cancel_requested() {
-            crate::setup::cancel();
-            return Some(po_tui::CommandOutput { lines: Vec::new(), quit: true });
-        }
-        let mut reply = commands::Reply::default();
-        let ready = crate::setup::start_default(agent, &mut self.local, true, &mut reply).await;
-        if ready == crate::setup::Ready::No {
-            crate::friction::note(po_agent::awareness::FrictionKind::ModelLoadFailed, "default_model", "the default model did not start", &name, agent.session_key.clone());
-        }
-        let mut out = output(reply);
-        out.quit = ready != crate::setup::Ready::Yes;
         Some(out)
     }
 

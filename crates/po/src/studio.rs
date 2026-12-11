@@ -317,11 +317,41 @@ pub async fn info() -> StudioInfo {
         job: crate::studio::current_job(),
         comfy_version: crate::video::comfy_version(&config.comfy_dir),
         comfy_managed: Path::new(&config.comfy_dir).starts_with(po_local::install::root()),
-        comfy_installs: po_local::install::installs(po_local::install::COMFY)
-            .into_iter()
-            .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
-            .collect(),
+        comfy_installs: comfy_installs(po_local::install::installs(po_local::install::COMFY), &config.comfy_dir),
         comfy_outside: config.outside_comfy_dir.clone().or_else(|| (!Path::new(&config.comfy_dir).starts_with(po_local::install::root())).then(|| config.comfy_dir.clone())),
+    }
+}
+
+/// Po's ComfyUI versions. The one in use is the one the Studio runs (`comfy_dir`), not the last
+/// one Po installed or chose: going back to the user's own ComfyUI leaves Po's versions all idle.
+pub fn comfy_installs(installs: Vec<po_local::install::Install>, comfy_dir: &str) -> Vec<po_wire::EngineInstallInfo> {
+    installs
+        .into_iter()
+        .map(|i| po_wire::EngineInstallInfo {
+            active: !comfy_dir.is_empty() && Path::new(comfy_dir).starts_with(&i.path),
+            folder: i.folder,
+            release: i.receipt.release,
+            build: i.receipt.build,
+            backend: i.receipt.backend,
+            bytes: i.bytes,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod comfy_install_tests {
+    use po_local::install::{Install, Receipt};
+    use std::path::PathBuf;
+
+    /// A version Po installed then left for the user's own ComfyUI is not said to be in use.
+    #[test]
+    fn the_version_in_use_is_the_one_the_studio_runs() {
+        let path = PathBuf::from(r"C:\po\engines\comfyui\v0.47.0-nvidia");
+        let ours = || vec![Install { folder: "v0.47.0-nvidia".into(), path: path.clone(), receipt: Receipt::default(), active: true, bytes: 0 }];
+        let own = super::comfy_installs(ours(), r"C:\Users\someone\ComfyUI");
+        let used = super::comfy_installs(ours(), &path.join("ComfyUI").display().to_string());
+        assert!(!own[0].active, "the user's own ComfyUI runs: Po's version is idle");
+        assert!(used[0].active);
     }
 }
 

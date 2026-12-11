@@ -1147,6 +1147,7 @@ impl Running {
 
     /// Stops the server and everything it started.
     pub async fn stop(mut self) {
+        let _activity = crate::activity::begin(self.config.model_name.clone(), crate::activity::Action::Stop, "");
         #[cfg(windows)]
         if let Some(job) = &self.job {
             job.kill();
@@ -1345,6 +1346,8 @@ pub async fn start_watch(
     overrides: &Overrides,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Running, StartError> {
+    // Every Po of the PC sees it loading, whoever asked (see `crate::activity`).
+    let _activity = crate::activity::begin(config.model_name.clone(), crate::activity::Action::Start, "");
     let python = install.python.as_ref().ok_or(StartError::NoPython)?;
     if !config.missing.is_empty() {
         let files: Vec<String> = config.missing.iter().map(|f| f.display().to_string()).collect();

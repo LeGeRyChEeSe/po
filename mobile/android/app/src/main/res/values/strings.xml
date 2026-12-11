@@ -97,7 +97,10 @@
     <string name="loading_retry">PC out of reach, trying again…</string>
     <string name="loading_connecting">Connecting to the PC…</string>
     <string name="loading_seconds">%1$d s</string>
+    <string name="model_working_sub">sub-agent: %1$s</string>
+    <string name="model_none">No model loaded</string>
     <string name="loading_model">Loading the model…</string>
+    <string name="stopping_model">Stopping the model…</string>
     <string name="loading_projects">Loading the projects…</string>
     <string name="loading_sessions">Loading the sessions…</string>
     <string name="reconnecting">Reconnecting to the PC…</string>
@@ -571,6 +574,8 @@
     <string name="md_download">Download</string>
     <string name="st_title">Studio</string>
     <string name="st_open_in_studio">Open in the Studio</string>
+    <string name="cp_studio_done">Generation done</string>
+    <string name="cp_studio_failed">Generation failed</string>
     <string name="st_no_pc">No PC connected.</string>
     <string name="st_not_set_up">The Studio is not set up on this PC yet: on the PC, run po studio setup (Po finds ComfyUI).</string>
     <string name="st_comfy_none">not found</string>

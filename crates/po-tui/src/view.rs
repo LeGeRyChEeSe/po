@@ -985,7 +985,15 @@ fn segment_spans(
         }
         "tokens" if app.status.tokens > 0 && !compact => text(po_i18n::t!("view.meta.tokens", n = app.status.tokens)),
         "cost" if app.status.cost > 0.0 => text(format!("${:.2}", app.status.cost)),
-        "model" => text(app.status.model.clone()),
+        // The session's model, and those of the subagents at work when they are others.
+        "model" => {
+            let others = app.monitor.other_models(&app.status.model);
+            if others.is_empty() {
+                text(app.status.model.clone())
+            } else {
+                text(format!("{} · ↳ {}", app.status.model, others.join(", ")))
+            }
+        }
         "local_share" if app.status.tokens > 0 => text(format!("{:.0} % local", app.status.local_share * 100.0)),
         "text" => text(segment.text.clone().unwrap_or_default()),
         "command" => text(segment.command.as_deref().and_then(crate::statusline::command_output).unwrap_or_default()),
@@ -2077,7 +2085,8 @@ fn status_widget<'a>(app: &'a App, width: usize, colors: &Palette, unicode: bool
     }
     // A separator between two items only: the mode badge stands apart on its own.
     let dim_sep = || Span::styled(sep, colors.style(Color::DarkGray, true));
-    let (activity, activity_style) = if let Some(loading) = crate::control::mirror().current_loading() {
+    let own_loading = crate::control::mirror().current_loading().is_some();
+    let (activity, activity_style) = if let Some(loading) = crate::control::mirror().shown_loading() {
         let glyphs: &[&str] = if unicode {
             &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
         } else {
@@ -2086,12 +2095,16 @@ fn status_widget<'a>(app: &'a App, width: usize, colors: &Palette, unicode: bool
         let spinner = glyphs[app.frame % glyphs.len()];
         let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let secs = now_ms.saturating_sub(loading.since_ms) / 1000;
-        let desc = if !loading.stage.is_empty() {
+        let desc = if loading.stage.is_empty() {
+            po_i18n::t!("setup.starting_now", model = loading.model).to_owned()
+        } else if loading.stage.contains(&loading.model) {
             loading.stage.clone()
         } else {
-            po_i18n::t!("setup.starting_now", model = loading.model)
+            format!("{} - {}", loading.model, loading.stage)
         };
-        (Some(format!("{spinner} {desc} ({secs}s) · [Esc] {}", po_i18n::t!("setup.cancel_load"))), colors.style(Color::Yellow, false).add_modifier(Modifier::BOLD))
+        // Only this session's own loading is cancelled with Esc: another Po's is said, not held.
+        let cancel = if own_loading { format!(" · [Esc] {}", po_i18n::t!("setup.cancel_load")) } else { String::new() };
+        (Some(format!("{spinner} {desc} ({secs}s){cancel}")), colors.style(Color::Yellow, false).add_modifier(Modifier::BOLD))
     } else if let Some(p) = crate::progress() {
         let glyphs: &[&str] = if unicode {
             &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]

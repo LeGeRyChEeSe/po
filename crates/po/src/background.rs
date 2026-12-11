@@ -637,6 +637,7 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
                 let port = po_local::install::PO_STRATA_PORT;
                 println!("{}", po_i18n::t!("engines.strata.po_starting", model = name, port = port));
                 let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
+                let extra = crate::engine_share::with_session_slots(&model, extra, crate::engine_share::open_sessions());
                 crate::po_strata::begin(name, crate::po_strata::LOADING);
                 let launched = tokio::task::spawn_blocking(move || po_local::install::launch_strata(&program, &model, context_k, port, &extra))
                     .await

@@ -12,6 +12,20 @@ use po_agent::SubagentUpdate;
 
 use crate::state::{Line, LineKind, Transcript};
 
+/// Among the models at work, those that are not `main` (compared by the names people read),
+/// each named once, in order.
+pub fn working_models<'a>(models: impl Iterator<Item = &'a str>, main: &str) -> Vec<String> {
+    let main = crate::model_label(main);
+    let mut out: Vec<String> = Vec::new();
+    for model in models.filter(|m| !m.is_empty()) {
+        let label = crate::model_label(model);
+        if label != main && !out.contains(&label) {
+            out.push(label);
+        }
+    }
+    out
+}
+
 /// How long a finished subagent stays displayed.
 const LINGER: Duration = Duration::from_secs(8);
 
@@ -233,6 +247,11 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    /// The models of the subagents at work that are not `main`, each named once.
+    pub fn other_models(&self, main: &str) -> Vec<String> {
+        working_models(self.views.iter().filter(|v| v.running()).map(|v| v.model.as_str()), main)
+    }
+
     pub fn apply(&mut self, update: SubagentUpdate) {
         // The phone follows the subagents too.
         crate::control::mirror().subagent(&update);

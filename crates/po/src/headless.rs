@@ -27,6 +27,9 @@ use tokio::sync::mpsc;
 /// its model and memory for nothing.
 const IDLE_LIMIT: Duration = Duration::from_secs(6 * 3600);
 
+/// What the queue holds for "go on with the paused turn" (▶): not a message, never shown.
+const GO_ON: &str = "\u{1}go on";
+
 /// What waits: messages and commands for later, the settings for the next safe point, and
 /// whether the user paused the turn.
 #[derive(Default)]
@@ -47,7 +50,7 @@ fn publish(agent: &Agent, waiting: &Waiting, busy: bool) {
 fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
     let model = agent.session_model();
     let prefs = po_local::prefs::LocalPrefs::load();
-    let current_loading = po_tui::control::mirror().current_loading();
+    let current_loading = po_tui::control::mirror().shown_loading();
     let model_name = model.as_ref().map(|m| m.id.clone())
         .or_else(|| agent.router().pinned().map(str::to_owned))
         .or_else(|| current_loading.as_ref().map(|l| l.model.clone()))
@@ -91,8 +94,8 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         context_used: agent.estimated_request_tokens(),
         context_window: model.map(|m| m.context_window).unwrap_or(0),
         cost: agent.session.ledger.total_cost(),
-        queued: waiting.queue.len(),
-        queue: waiting.queue.iter().cloned().collect(),
+        queued: waiting.queue.iter().filter(|q| *q != GO_ON).count(),
+        queue: waiting.queue.iter().filter(|q| *q != GO_ON).cloned().collect(),
         paused: waiting.paused || (!busy && agent.is_paused()),
         labs: LABS_HOST.load(Ordering::Relaxed),
         engine: po_tui::engine_of(agent),
@@ -120,8 +123,10 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         model_gpu_name: None,
         secondary_model: None,
         dynamic_action: None,
-        subagent_parallel: 1,
+        // What runs at once, the server's slots bounding the user's setting.
+        subagent_parallel: agent.session_model().map(|m| agent.parallel_limit(&m) as u32).unwrap_or(1),
         subagent_model: None,
+        working_models: Vec::new(),
         secondary_candidates: Vec::new(),
         model_loaded: None,
         goals: Vec::new(),
@@ -224,12 +229,13 @@ pub async fn run(
     // message. The first time, or with no model at all, the phone opens the setup screen.
     crate::setup::set_start_role(agent.role());
     crate::setup::start(None);
+    // What the engines do for any Po of the PC shows here too (a pack's model loading).
+    crate::engines_ops::watch_activity();
     crate::setup::offer(crate::setup::wanted_at_start(agent.router().models().is_empty()));
     publish(agent, &waiting, false);
     let commands = host.completions();
     let mut last_activity = Instant::now();
     let mut closing = false;
-    let mut resume = false;
     // The jobs as last seen (id, running): one of this Po's that ends wakes it, as in the
     // terminal - a generation used to end with no one told, and Po waited for the user.
     let mut jobs_known: Option<Vec<(String, bool)>> = None;
@@ -243,11 +249,6 @@ pub async fn run(
             }
             last_activity = Instant::now();
             publish(agent, &waiting, false);
-        }
-        if std::mem::take(&mut resume) && agent.is_paused() {
-            waiting.paused = false;
-            closing = turn(agent, host, None, &mut requests, &mut approvals, &mut questions, &mut monitor, &mut waiting, &commands).await;
-            continue;
         }
         // A paused turn keeps what waits: it goes in when the turn goes on.
         if !(agent.is_paused() && waiting.paused)
@@ -264,8 +265,9 @@ pub async fn run(
             } else {
                 // Its model first: started if it is not serving (the message waits meanwhile).
                 // The phone is told before it starts, not after: a model takes tens of seconds,
-                // and `follow` keeps saying what it is doing while it loads.
-                if !agent.is_paused() {
+                // and `follow` keeps saying what it is doing while it loads. A paused turn too:
+                // reopened after the PC restarted, its model no longer runs.
+                {
                     publish(agent, &waiting, true);
                     // The keyboard of the phone stays live while the model loads: Interrupt (or a
                     // cancel command) stops the load, a message sent meanwhile goes to the queue.
@@ -325,7 +327,8 @@ pub async fn run(
                     }
                     publish(agent, &waiting, false);
                 }
-                closing = turn(agent, host, Some(&next), &mut requests, &mut approvals, &mut questions, &mut monitor, &mut waiting, &commands).await;
+                let prompt = (next != GO_ON).then_some(next.as_str());
+                closing = turn(agent, host, prompt, &mut requests, &mut approvals, &mut questions, &mut monitor, &mut waiting, &commands).await;
             }
             continue;
         }
@@ -351,7 +354,10 @@ pub async fn run(
                         reply
                     }
                     Action::Input(po_wire::Input::Resume) if agent.is_paused() => {
-                        resume = true;
+                        // Through the queue, ahead of what waits: its model is started (and the
+                        // phone told so) as for a message, rather than the turn waiting silently.
+                        waiting.paused = false;
+                        waiting.queue.push_front(GO_ON.to_owned());
                         (po_i18n::t!("tui.labs.resumed").to_owned(), false)
                     }
                     Action::Input(input) => answer(&input, &mut None, &mut None, &mut waiting),
@@ -394,7 +400,7 @@ pub async fn run(
 /// The jobs that ended since last seen: what tells it, and what wakes Po (its own jobs). `None`
 /// when nothing changed.
 fn jobs_ended(known: &mut Option<Vec<(String, bool)>>) -> Option<Vec<(String, Option<String>)>> {
-    let jobs = po_tools::jobs::list();
+    let jobs = po_tools::jobs::mine();
     let now: Vec<(String, bool)> = jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect();
     let before = known.replace(now.clone())?;
     let mut ended = Vec::new();

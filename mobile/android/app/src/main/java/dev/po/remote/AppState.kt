@@ -400,6 +400,9 @@ class AppState(private val app: PoApp) : Listener {
         }
     }
 
+    /** The Studio's generation as the cockpit tells it: running, or the last one for an hour after it ended. */
+    var cockpitStudio by mutableStateOf<uniffi.po_mobile.StudioLiveRec?>(null)
+
     /** The Studio generation running (from the Studio or a session), as it goes; null when none. */
     var studioLive by mutableStateOf<uniffi.po_mobile.StudioLiveRec?>(null)
     /** A media to open in the Studio's player once there (a generation's result touched in a session): its path on the PC. */
@@ -1023,6 +1026,7 @@ class AppState(private val app: PoApp) : Listener {
                 allSessions = c.sessions.filter { it.live || !isLabsFolder(it.project) }
                 usage = c.usage
                 labsOverview = c.labs
+                cockpitStudio = c.studio
             }.onFailure {
                 stamp = null
                 refreshCockpit(pc)

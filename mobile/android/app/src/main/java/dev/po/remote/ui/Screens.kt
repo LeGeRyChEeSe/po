@@ -588,7 +588,7 @@ fun ModelLoadingBanner(
             )
             Spacer(Modifier.width(10.dp))
             val detail = listOfNotNull(
-                stringResource(R.string.loading_model),
+                stringResource(if (loading.stopping) R.string.stopping_model else R.string.loading_model),
                 loading.model.takeIf { it.isNotBlank() },
                 loading.stage.takeIf { it.isNotBlank() }
             ).joinToString(" · ")
@@ -601,6 +601,8 @@ fun ModelLoadingBanner(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            // A stop is not cancelled: it is over in a moment.
+            if (!loading.stopping) {
             Spacer(Modifier.width(8.dp))
             Surface(
                 shape = CircleShape,
@@ -615,6 +617,7 @@ fun ModelLoadingBanner(
                         tint = Tone.Running.color()
                     )
                 }
+            }
             }
         }
     }

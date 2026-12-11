@@ -322,8 +322,50 @@ fn spawn_program_with(program: &Path, args: &[&str], dir: Option<&Path>, log: &s
 }
 
 pub fn start() -> Result<(), String> {
+    // Started from session 0 (a remote shell, an agent's shell after the PC restarted), the
+    // service would run there, without the user's Credential Manager: it is started in the
+    // user's own session instead, as at logon. With no one signed in, here after all.
+    #[cfg(windows)]
+    if po_term::in_services_session() && start_in_user_session() {
+        return Ok(());
+    }
     spawn_background(&["service", "run"], None, "service.log").map(|_| ())
 }
+
+/// `po service start` run in the signed-in user's session, through a one-off interactive task of
+/// the Task Scheduler (removed at once); true once the service runs.
+#[cfg(windows)]
+fn start_in_user_session() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let exe = exe.display().to_string().replace('\'', "''");
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
+         $action = New-ScheduledTaskAction -Execute '{exe}' -Argument 'service start'; \
+         $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive; \
+         Register-ScheduledTask -TaskName '{USER_SESSION_TASK}' -Action $action -Principal $principal -Force | Out-Null; \
+         Start-ScheduledTask -TaskName '{USER_SESSION_TASK}'"
+    );
+    let started = quiet("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script]);
+    let mut running = false;
+    if started {
+        for _ in 0..40 {
+            if self::running().is_some() {
+                running = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    let _ = quiet(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", &format!("Unregister-ScheduledTask -TaskName '{USER_SESSION_TASK}' -Confirm:$false")],
+    );
+    running
+}
+
+#[cfg(windows)]
+const USER_SESSION_TASK: &str = "Po service (user session)";
 
 /// Waits until the service just started says it runs (a few seconds at most): a status read
 /// right after `start` used to say "stopped".
@@ -779,6 +821,7 @@ impl Service {
             models,
             load: crate::model_catalog::progress(),
             pack: crate::packs_cmd::active().map(|p| po_wire::PackRef { id: p.id, name: p.name }),
+            engines: crate::engines_ops::shown_activity(&po_local::activity::current()),
         }
     }
 
@@ -793,9 +836,10 @@ impl Service {
             let live = self.live().await;
             let sessions = self.sessions_of(&live, None);
             let labs = Self::labs_overview_of(&live);
-            let stamp = cockpit_stamp(&sessions, &labs, crate::model_catalog::progress().as_ref());
+            let studio = tokio::task::spawn_blocking(crate::studio_live::read).await.ok().flatten();
+            let stamp = cockpit_stamp(&sessions, &labs, crate::model_catalog::progress().as_ref(), studio.as_ref());
             if since.as_deref() != Some(stamp.as_str()) || started.elapsed() >= COCKPIT_GAUGES {
-                return po_wire::CockpitInfo { stamp, sessions, labs, usage: Self::usage_of(&live).await };
+                return po_wire::CockpitInfo { stamp, sessions, labs, usage: Self::usage_of(&live).await, studio };
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -1772,10 +1816,13 @@ const COCKPIT_GAUGES: Duration = Duration::from_secs(3);
 
 /// What the cockpit's sessions, Po Labs and model load are, in a few characters: equal when
 /// nothing the phone shows of them changed.
-fn cockpit_stamp(sessions: &[SessionInfo], labs: &po_wire::LabsOverview, load: Option<&po_wire::LoadProgress>) -> String {
+/// A generation counts by its phase, step and end, not its clock: the cockpit is not sent again
+/// every second for the time alone (the gauges' round brings it).
+fn cockpit_stamp(sessions: &[SessionInfo], labs: &po_wire::LabsOverview, load: Option<&po_wire::LoadProgress>, studio: Option<&po_wire::StudioLiveInfo>) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(&(sessions, labs, load)).unwrap_or_default().hash(&mut hasher);
+    let studio = studio.map(|s| (&s.job, s.phase, &s.pass, s.step, s.steps, &s.node, s.done, &s.error, &s.result));
+    serde_json::to_string(&(sessions, labs, load, studio)).unwrap_or_default().hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 #[cfg(test)]
@@ -1787,10 +1834,10 @@ mod tests {
     fn a_cockpit_stamp_follows_what_is_shown() {
         let labs = po_wire::LabsOverview::default();
         let mut session = SessionInfo { title: "a".into(), ..Default::default() };
-        let first = super::cockpit_stamp(std::slice::from_ref(&session), &labs, None);
-        assert_eq!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None));
+        let first = super::cockpit_stamp(std::slice::from_ref(&session), &labs, None, None);
+        assert_eq!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None, None));
         session.busy = true;
-        assert_ne!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None));
+        assert_ne!(first, super::cockpit_stamp(std::slice::from_ref(&session), &labs, None, None));
     }
 
     /// The cockpit asks the open sessions once a round and reads both its list and Po Labs from

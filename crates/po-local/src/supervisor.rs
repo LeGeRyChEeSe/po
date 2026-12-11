@@ -894,6 +894,8 @@ impl Supervisor {
         // Swapping means freeing first: launching the new server before stopping the old one
         // would make two models cohabit in a VRAM sized for one.
         self.stop().await;
+        // Every Po of the PC sees it loading, whoever asked (see `crate::activity`).
+        let _activity = crate::activity::begin(model_label(model_path), crate::activity::Action::Start, "");
 
         let port = options
             .port
@@ -1071,6 +1073,8 @@ impl Supervisor {
         if !self.router_mode {
             return Err(SupervisorError::NotRouter);
         }
+        let kind = if action == "unload" { crate::activity::Action::Stop } else { crate::activity::Action::Start };
+        let _activity = crate::activity::begin(model_id, kind, "");
         let response = self
             .http()
             .post(format!("http://127.0.0.1:{}/models/{action}", server.port))
@@ -1101,6 +1105,7 @@ impl Supervisor {
     /// Stops the current server, if there is one.
     pub async fn stop(&mut self) {
         if let Some(mut server) = self.running.take() {
+            let _activity = crate::activity::begin(model_label(&server.model_path), crate::activity::Action::Stop, "");
             let port = server.port;
             // The whole tree: a router's models are processes of their own, which killing the
             // router alone left holding the card's memory.
@@ -1376,6 +1381,11 @@ pub fn port_is_free(port: u16) -> bool {
         return false;
     }
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// A model file as the user knows it: its name without the extension.
+fn model_label(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 
 #[cfg(test)]

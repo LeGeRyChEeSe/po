@@ -287,7 +287,7 @@ fn a_storage_that_refuses_keeps_the_old_files_and_writes_nothing_in_clear() {
 #[test]
 fn a_model_loading_on_the_pc_reaches_the_rows() {
     let mut c = Conversation::default();
-    c.apply(&Event::Status { status: Box::new(po_wire::Status { model: "qwen".into(), busy: true, loading: Some(po_wire::Loading { model: "qwen".into(), stage: "chargement des poids".into(), since_ms: 1000 }), ..Default::default() }) });
+    c.apply(&Event::Status { status: Box::new(po_wire::Status { model: "qwen".into(), busy: true, loading: Some(po_wire::Loading { model: "qwen".into(), stage: "chargement des poids".into(), since_ms: 1000, stopping: false }), ..Default::default() }) });
     let u = SessionUpdate::from_conversation(&c, 0, false);
     let loading = u.status.loading.clone().unwrap();
     assert_eq!(loading.model, "qwen");

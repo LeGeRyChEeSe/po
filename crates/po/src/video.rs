@@ -726,6 +726,52 @@ fn card_used_mib(config: &VideoConfig) -> Option<u64> {
         .max()
 }
 
+/// What ComfyUI's error says, from its history's messages: the node that failed and its
+/// exception's message - not the whole entry, whose inputs (an image's tensor printed out) hid
+/// the message from Po and the user (2026-12-11).
+fn error_said(messages: &Value) -> String {
+    let errors: Vec<String> = messages
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m.get(0).and_then(Value::as_str) == Some("execution_error"))
+        .filter_map(|m| m.get(1))
+        .map(|e| {
+            let field = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").trim();
+            let node = match (field("node_type"), field("node_id")) {
+                ("", _) => String::new(),
+                (kind, "") => format!("{kind}: "),
+                (kind, id) => format!("{kind} (node {id}): "),
+            };
+            let said = match (field("exception_type"), field("exception_message")) {
+                (_, "") => "error".to_owned(),
+                ("", message) => message.to_owned(),
+                (kind, message) => format!("{message} ({kind})"),
+            };
+            format!("{node}{said}")
+        })
+        .collect();
+    if errors.is_empty() { messages.to_string().chars().take(800).collect() } else { errors.join("; ").chars().take(1500).collect() }
+}
+
+/// Why ComfyUI refused a workflow: its message and each node's errors, not the whole answer.
+fn refusal_said(answer: &Value) -> String {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let mut said: Vec<String> = Vec::new();
+    let top = [text(answer.pointer("/error/message")), text(answer.pointer("/error/details"))].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ");
+    if !top.is_empty() {
+        said.push(top);
+    }
+    for (id, node) in answer.get("node_errors").and_then(Value::as_object).into_iter().flatten() {
+        let kind = text(node.get("class_type"));
+        for error in node.get("errors").and_then(Value::as_array).into_iter().flatten() {
+            let what = [text(error.get("message")), text(error.get("details"))].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ");
+            said.push(format!("{kind} (node {id}): {what}"));
+        }
+    }
+    if said.is_empty() { answer.to_string().chars().take(600).collect() } else { said.join("; ").chars().take(1500).collect() }
+}
+
 /// The generation itself (`po studio run <spec>`): every step said as it goes; the engine is
 /// started again whatever happens.
 pub async fn run(spec_path: &str) -> Result<(), String> {
@@ -1032,7 +1078,7 @@ async fn wait_for(config: &VideoConfig, prompt: Value, client_id: &str) -> Resul
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    let id = answer.get("prompt_id").and_then(Value::as_str).ok_or_else(|| format!("ComfyUI refused the workflow: {}", answer.to_string().chars().take(600).collect::<String>()))?.to_owned();
+    let id = answer.get("prompt_id").and_then(Value::as_str).ok_or_else(|| format!("ComfyUI refused the workflow: {}", refusal_said(&answer)))?.to_owned();
     let started = std::time::Instant::now();
     let limit = std::time::Duration::from_secs(config.timeout_secs.unwrap_or(1800));
     loop {
@@ -1047,7 +1093,7 @@ async fn wait_for(config: &VideoConfig, prompt: Value, client_id: &str) -> Resul
         let Some(entry) = history.get(&id) else { continue };
         let status = entry.pointer("/status/status_str").and_then(Value::as_str).unwrap_or("");
         if status == "error" {
-            return Err(format!("ComfyUI: {}", entry.pointer("/status/messages").map(|m| m.to_string()).unwrap_or_default().chars().take(800).collect::<String>()));
+            return Err(format!("ComfyUI: {}", error_said(entry.pointer("/status/messages").unwrap_or(&Value::Null))));
         }
         let outputs = entry.get("outputs").and_then(Value::as_object);
         for files in outputs.into_iter().flat_map(|o| o.values()) {
@@ -1412,6 +1458,24 @@ impl po_tools::Tool for GenerateTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed run says the node and its exception, not the inputs it had (a tensor printed).
+    #[test]
+    fn a_comfyui_error_says_the_node_and_its_message_only() {
+        let messages = json!([
+            ["execution_start", {"prompt_id": "a"}],
+            ["execution_error", {"node_id": "12", "node_type": "TextEncodeQwenImage21", "exception_type": "TypeError",
+                "exception_message": "execute() got an unexpected keyword argument 'image_1'. Did you mean 'images'?\n",
+                "current_inputs": {"image_1": ["tensor([[[[0.2431, 0.2353]]]])".repeat(200)]}, "traceback": ["..."]}]
+        ]);
+        assert_eq!(
+            error_said(&messages),
+            "TextEncodeQwenImage21 (node 12): execute() got an unexpected keyword argument 'image_1'. Did you mean 'images'? (TypeError)"
+        );
+        let refused = json!({"error": {"type": "prompt_outputs_failed_validation", "message": "Prompt outputs failed validation", "details": ""},
+            "node_errors": {"7": {"class_type": "CLIPLoader", "errors": [{"message": "Value not in list", "details": "type: 'x' not in ['qwen_image']"}]}}});
+        assert_eq!(refusal_said(&refused), "Prompt outputs failed validation; CLIPLoader (node 7): Value not in list: type: 'x' not in ['qwen_image']");
+    }
 
     /// A workflow as ComfyUI's interface saves it: the prompt, the image, the prefix and the seed
     /// go where they belong, the negative text stays, and every value keeps its name.

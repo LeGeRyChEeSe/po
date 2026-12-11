@@ -88,6 +88,14 @@ en = "Context compaction · {model} is preparing the summary · ~{written} think
 fr = "Compaction du contexte · {model} écrit le résumé · ~{written} tokens · {secs} s"
 en = "Context compaction · {model} is writing the summary · ~{written} tokens · {secs} s"
 
+[agent.compaction.eta]
+fr = "sur ~{total} estimées"
+en = "of ~{total} expected"
+
+[agent.compaction.over]
+fr = "(plus long que les ~{total} estimées)"
+en = "(longer than the ~{total} expected)"
+
 [agent.compaction.done]
 fr = "Contexte compacté en {secs} s · ~{before} → ~{after} tokens · résumé par {model}"
 en = "Context compacted in {secs} s · ~{before} → ~{after} tokens · summarized by {model}"

@@ -1072,6 +1072,7 @@ fn remove_link(link: &Path) -> Result<(), String> {
 
 /// Stops the model the Strata Po installed serves on `port`.
 pub fn stop_strata(program: &Path, port: u16) -> Result<String, String> {
+    let _activity = crate::activity::begin(format!("Strata :{port}"), crate::activity::Action::Stop, "");
     run_strata(program, &["launch", "--stop", "--port", &port.to_string()])
 }
 

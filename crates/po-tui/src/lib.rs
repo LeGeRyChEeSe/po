@@ -2273,7 +2273,7 @@ fn take_back<H: Host + ?Sized>(app: &mut App, host: &mut H) {
 }
 
 /// Every two seconds, what happens beside the turn: a pause a script put on the local engine,
-/// and the jobs running in the background. A start or an end is said once in the conversation
+/// and the jobs this session runs in the background (not another session's). A start or an end is said once in the conversation
 /// and sent to the phone as a notification; the pause line stays while the pause does, whether a
 /// turn waits for the engine or not (a generation started by a script used to go unseen).
 fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
@@ -2306,7 +2306,7 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
             heads(app, text);
         }
     }
-    let jobs = po_tools::jobs::list();
+    let jobs = po_tools::jobs::mine();
     if let Some(known) = app.jobs_known.take() {
         for (job, state) in &jobs {
             let (id, label, running) = (&job.id, &job.label, state.running());
@@ -2324,7 +2324,7 @@ fn watch_engine_and_jobs<H: Host + ?Sized>(app: &mut App, host: &mut H) {
     app.jobs_known = Some(jobs.iter().map(|(job, state)| (job.id.clone(), state.running())).collect());
     let output: Vec<(String, u64)> = jobs
         .iter()
-        .filter(|(job, state)| state.running() && job.owner == Some(std::process::id()))
+        .filter(|(_, state)| state.running())
         .map(|(job, _)| (job.id.clone(), po_tools::jobs::log_path(&job.id).and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len())))
         .collect();
     if output != app.jobs_output {
@@ -2365,13 +2365,28 @@ fn wake_for_job(app: &mut App, job: &po_tools::jobs::Job, state: po_tools::jobs:
     }
 }
 
+/// A message of the user's starting a turn takes along the wakes that waited (a job that ended
+/// while the engine was paused or a message was already on its way): Po reads them with it. Kept
+/// for the next rest, they went out at the end of that turn - often as the generation it started
+/// paused the engine: the previous generation's end and video came then, as if the new one had
+/// ended already (2026-12-11). Put before the message: the conversation shows only what was typed.
+fn with_waiting_wakes(app: &mut App, text: &str) -> String {
+    if app.wake_later.is_empty() || text.starts_with('/') || text.starts_with('!') {
+        return text.to_owned();
+    }
+    let mut parts = std::mem::take(&mut app.wake_later);
+    parts.push(text.to_owned());
+    parts.join("\n\n")
+}
+
 /// What wakes Po when a job of this process ended (how it ended, the end of its output), unless
 /// the user stopped it or does not want Po woken.
 pub fn job_wake(job: &po_tools::jobs::Job, state: po_tools::jobs::State) -> Option<String> {
     if job.owner != Some(std::process::id()) || state == po_tools::jobs::State::Stopped || !po_i18n::prefs::get_bool("wake_on_jobs").unwrap_or(true) {
         return None;
     }
-    let tail = po_tools::jobs::output(&job.id, 15).unwrap_or_default();
+    // Without its blank lines: the wake stays one paragraph of Po's, never read as the user's.
+    let tail = po_tools::jobs::output(&job.id, 15).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n");
     let tail = if tail.trim().is_empty() { po_i18n::t!("tui.jobs.no_output").to_owned() } else { tail };
     Some(po_i18n::t!("tui.jobs.wake", label = job.label, id = job.id, state = job_state_label(state), tail = tail).to_owned())
 }
@@ -4299,6 +4314,7 @@ pub fn publish_status(app: &App) {
         dynamic_action: app.dynamic_action.clone(),
         subagent_parallel: app.subagent_parallel,
         subagent_model: app.subagent_model.clone(),
+        working_models: Vec::new(),
         secondary_candidates: app.secondary_candidates.clone(),
         model_loaded: app.status.model_loaded,
         goals: app
@@ -5371,6 +5387,15 @@ async fn event_loop(
         if std::mem::take(&mut app.pending_resume) && agent.is_paused() {
             app.user_pause = false;
             app.note(po_i18n::t!("tui.labs.resumed"));
+            // Its model first, as for a message: reopened after the PC restarted, a paused turn's
+            // model no longer runs - started, and said so, rather than the turn waiting silently.
+            if !prepare_turn(&mut app, agent, host, &mut backend, terminal, &mut events, &mut control_rx, &mut questions).await? {
+                if control::closed_remotely() {
+                    break;
+                }
+                backend.draw(&app, terminal)?;
+                continue;
+            }
             run_turn(&mut app, agent, host, None, &mut events, &mut approvals, &mut questions,
                      &mut monitor_rx, &mut control_rx, &mut voice_rx, &mut backend, terminal, &mut mouse, &mut labs_run).await?;
             labs_save_done(&mut app, host);
@@ -5439,8 +5464,9 @@ async fn event_loop(
             }
             // A message sets the Po Labs proposal aside, until the notebook changes.
             app.labs_dismissed = app.labs_book.revision;
-            // Its model first: started if it is not serving (the message waits meanwhile).
-            if !agent.is_paused() && !prepare_turn(&mut app, agent, host, &mut backend, terminal, &mut events, &mut control_rx, &mut questions).await? {
+            // Its model first: started if it is not serving (the message waits meanwhile), a
+            // paused turn's too.
+            if !prepare_turn(&mut app, agent, host, &mut backend, terminal, &mut events, &mut control_rx, &mut questions).await? {
                 // Closed from the phone meanwhile: the session ends, the message with it.
                 if control::closed_remotely() {
                     break;
@@ -5449,14 +5475,15 @@ async fn event_loop(
                 backend.draw(&app, terminal)?;
                 continue;
             }
+            let sent = with_waiting_wakes(&mut app, &text);
             // A paused agent takes the message where it stopped, and goes on.
             let prompt = if agent.is_paused() {
-                agent.inject_user_message(&text);
+                agent.inject_user_message(&sent);
                 control::mirror().push(po_wire::Event::User { text: text.clone() });
                 app.user_pause = false;
                 None
             } else {
-                Some(text.as_str())
+                Some(sent.as_str())
             };
             run_turn(&mut app, agent, host, prompt, &mut events, &mut approvals, &mut questions,
                      &mut monitor_rx, &mut control_rx, &mut voice_rx, &mut backend, terminal, &mut mouse, &mut labs_run).await?;
@@ -5490,6 +5517,7 @@ async fn event_loop(
                 }
                 app.transcript.push_text(LineKind::User, &next);
                 app.transcript.scroll_to_bottom();
+                let next = with_waiting_wakes(&mut app, &next);
                 run_turn(&mut app, agent, host, Some(&next), &mut events, &mut approvals, &mut questions,
                          &mut monitor_rx, &mut control_rx, &mut voice_rx, &mut backend, terminal, &mut mouse, &mut labs_run).await?;
                 labs_save_done(&mut app, host);
@@ -7668,6 +7696,23 @@ mod tests {
         wake_for_job(&mut app, &mine, po_tools::jobs::State::Ended(Some(0)));
         assert!(app.pending_submit.is_none(), "the engine is paused");
         assert_eq!(app.wake_later.len(), 1, "kept for when it is back");
+    }
+
+    /// A wake kept while a message was on its way goes out with that message, not at the end of
+    /// its turn (when the next generation starts): the conversation shows only what was typed,
+    /// the job's result is there for Po and the screens. A command takes none.
+    #[test]
+    fn waiting_wakes_go_out_with_the_next_message() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let mut app = App::new();
+        app.wake_later.push("[Po: the background job \"studio\" (j1) just ended: done. End of its output:\n4/6 generating\nRESULT: C:/v/a_00001_.mp4\nLook at its result.]".into());
+        assert_eq!(with_waiting_wakes(&mut app, "/model"), "/model");
+        assert_eq!(app.wake_later.len(), 1);
+        let sent = with_waiting_wakes(&mut app, "try another face");
+        assert!(app.wake_later.is_empty());
+        assert_eq!(po_agent::session::typed_text(&sent), "try another face");
+        assert_eq!(po_agent::mentions::job_results(&sent), vec!["C:/v/a_00001_.mp4".to_owned()]);
+        assert_eq!(with_waiting_wakes(&mut app, "and again"), "and again");
     }
 
     /// The Po Labs notebook in the big card scrolls with the wheel, within what it holds.

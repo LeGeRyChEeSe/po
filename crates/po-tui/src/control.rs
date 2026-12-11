@@ -428,6 +428,12 @@ pub struct Mirror {
     live: tokio::sync::broadcast::Sender<(u64, po_wire::Event)>,
 }
 
+impl MirrorState {
+    fn shown_loading(&self) -> Option<po_wire::Loading> {
+        self.loading.clone().or_else(|| self.engines.clone())
+    }
+}
+
 struct MirrorState {
     journal: po_wire::Journal,
     next_id: u64,
@@ -449,6 +455,11 @@ struct MirrorState {
     /// A model being loaded for this session, whatever started it (a command, a message,
     /// another Po): the terminal's progress line, as data, so every end shows it.
     loading: Option<po_wire::Loading>,
+    /// The subagents at work, by their card, and the model each runs on.
+    working: std::collections::BTreeMap<String, String>,
+    /// What the PC's engines are doing, started by another Po (a pack's `po load`, another
+    /// session, the cockpit, a script): shown when this session follows no loading of its own.
+    engines: Option<po_wire::Loading>,
     /// The local servers this session's models are on: the service asks them too, so a model
     /// on any port shows on the phone.
     endpoints: Vec<String>,
@@ -503,6 +514,8 @@ fn new_mirror(tag: &str) -> Mirror {
                 speeds: (0.0, 0.0),
                 offer: None,
                 loading: None,
+                engines: None,
+                working: std::collections::BTreeMap::new(),
                 endpoints: Vec::new(),
                 quiet: Vec::new(),
             }),
@@ -688,11 +701,13 @@ impl Mirror {
             // follows it every second.
             A::Compaction { stage, text } => {
                 use po_agent::CompactionStage as S;
+                // A copy: changed in place, the status kept would already say it, and `status`
+                // would find nothing new to send - the phone stayed at the first second.
                 let status = {
-                    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    state.status.as_mut().map(|s| {
+                    let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.status.clone().map(|mut s| {
                         s.dynamic_action = (*stage != S::Done).then(|| text.clone());
-                        s.clone()
+                        s
                     })
                 };
                 if let Some(status) = status {
@@ -895,6 +910,7 @@ impl Mirror {
                 }
                 U::Started { id, agent, model, task, background } => {
                     state.partial.remove(id);
+                    state.working.insert(id.clone(), model.clone());
                     out.push(S::Started { id: id.clone(), agent: agent.clone(), model: model.clone(), task: task.clone(), background: *background });
                 }
                 U::Thinking { id, text } => {
@@ -907,10 +923,12 @@ impl Mirror {
                 }
                 U::ToolDone { id, name, ok } => out.push(S::ToolDone { id: id.clone(), name: name.clone(), ok: *ok }),
                 U::Paused { id } => {
+                    state.working.remove(id);
                     flush(&mut state.partial, id, &mut out);
                     out.push(S::Paused { id: id.clone() });
                 }
                 U::Finished { id, ok } => {
+                    state.working.remove(id);
                     flush(&mut state.partial, id, &mut out);
                     out.push(S::Finished { id: id.clone(), ok: *ok });
                 }
@@ -918,6 +936,13 @@ impl Mirror {
         }
         for update in out {
             self.push(po_wire::Event::Subagent { update: Box::new(update) });
+        }
+        // A subagent starting or ending changes which models are at work: the status says it.
+        if matches!(update, U::Started { .. } | U::Paused { .. } | U::Finished { .. }) {
+            let status = self.state.lock().unwrap_or_else(|e| e.into_inner()).status.clone();
+            if let Some(status) = status {
+                self.status(status);
+            }
         }
     }
 
@@ -953,7 +978,8 @@ impl Mirror {
             status.offer = state.offer.clone();
             // A loading the session is waiting for belongs to the mirror, not to whoever
             // publishes: a status going out in the middle of a load must carry it.
-            status.loading = state.loading.clone();
+            status.loading = state.shown_loading();
+            status.working_models = crate::monitor::working_models(state.working.values().map(String::as_str), &status.model);
             status.replay = replay_info();
             if state.status.as_ref() == Some(&status) {
                 return;
@@ -967,6 +993,32 @@ impl Mirror {
     /// out again at once when it changed: a phone shows what the terminal's progress line says.
     pub fn current_loading(&self) -> Option<po_wire::Loading> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).loading.clone()
+    }
+
+    /// What is shown of the engines: this session's own loading, else what another Po is doing
+    /// with them. Only the former can be cancelled from here.
+    pub fn shown_loading(&self) -> Option<po_wire::Loading> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).shown_loading()
+    }
+
+    /// What the PC's engines are doing for another Po (`None`: nothing); the status goes out
+    /// again at once when what is shown changes.
+    pub fn engines(&self, activity: Option<po_wire::Loading>) {
+        let status = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.engines == activity {
+                return;
+            }
+            let before = state.shown_loading();
+            state.engines = activity;
+            if state.shown_loading() == before {
+                return;
+            }
+            state.status.clone()
+        };
+        if let Some(status) = status {
+            self.status(status);
+        }
     }
 
     pub fn loading(&self, loading: Option<po_wire::Loading>) {
@@ -1016,7 +1068,7 @@ impl Mirror {
                 // A phone coming back in the middle of a load must see it, even if no status went
                 // out since it left.
                 let mut status = state.status.clone().unwrap_or_default();
-                status.loading = state.loading.clone();
+                status.loading = state.shown_loading();
                 status
             };
             // The phone gets the whole conversation, archived part included, as the screen does.
@@ -1049,7 +1101,7 @@ impl Mirror {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let conversation = state.journal.conversation();
         // The loading the mirror knows about, even if no status went out since it began.
-        let known = state.loading.clone().or_else(|| conversation.status.loading.clone());
+        let known = state.shown_loading().or_else(|| conversation.status.loading.clone());
         let status = po_wire::Status { loading: known, ..conversation.status.clone() };
         json!({
             "epoch": state.journal.epoch,
@@ -1346,6 +1398,8 @@ fix it"),
                 speeds: (0.0, 0.0),
                 offer: None,
                 loading: None,
+                engines: None,
+                working: std::collections::BTreeMap::new(),
                 endpoints: Vec::new(),
                 quiet: Vec::new(),
             }),
@@ -1369,6 +1423,48 @@ fix it"),
         out
     }
 
+    /// A subagent at work on another model makes the status say so, and its end takes it back.
+    #[tokio::test]
+    async fn a_subagent_on_another_model_shows_in_the_status() {
+        use po_agent::SubagentUpdate as U;
+        let mirror = local_mirror();
+        let (_, _, mut live) = mirror.subscribe(None, 0);
+        mirror.status(po_wire::Status { model: "qwen-main".into(), busy: true, ..Default::default() });
+        let started = |id: &str, model: &str| U::Started { id: id.into(), agent: "explorer".into(), model: model.into(), task: "look".into(), background: false };
+        mirror.subagent(&started("c1", "qwen-coder"));
+        mirror.subagent(&started("c2", "qwen-main"));
+        mirror.subagent(&U::Finished { id: "c1".into(), ok: true });
+        let mut seen = Vec::new();
+        while let Ok(Ok((_, event))) = tokio::time::timeout(Duration::from_millis(250), live.recv()).await {
+            if let po_wire::Event::Status { status } = event {
+                seen.push(status.working_models);
+            }
+        }
+        assert_eq!(seen, vec![Vec::<String>::new(), vec![crate::model_label("qwen-coder")], Vec::new()]);
+    }
+
+    /// A compaction's line, updated every second, reaches the phones each time: it once stayed
+    /// at its first second there.
+    #[tokio::test]
+    async fn a_running_compaction_reaches_the_phones_every_second() {
+        use po_agent::{AgentEvent, CompactionStage as S};
+        let mirror = local_mirror();
+        let (_, _, mut live) = mirror.subscribe(None, 0);
+        mirror.status(po_wire::Status { model: "qwen".into(), busy: true, ..Default::default() });
+        for (stage, text) in [(S::Started, "compaction · 0 s"), (S::Running, "compaction · 1 s"), (S::Running, "compaction · 2 s")] {
+            mirror.agent(&AgentEvent::Compaction { stage, text: text.into() });
+        }
+        let mut seen = Vec::new();
+        while let Ok(Ok((_, event))) = tokio::time::timeout(Duration::from_millis(250), live.recv()).await {
+            if let po_wire::Event::Status { status } = event
+                && let Some(action) = status.dynamic_action
+            {
+                seen.push(action);
+            }
+        }
+        assert_eq!(seen, vec!["compaction · 0 s", "compaction · 1 s", "compaction · 2 s"]);
+    }
+
     #[test]
     fn a_setting_changed_from_a_screen_leaves_no_card_in_the_conversation() {
         let mirror = local_mirror();
@@ -1388,7 +1484,7 @@ fix it"),
 
     #[tokio::test]
     async fn a_loading_reaches_the_phones_once_per_stage_and_survives_a_snapshot() {
-        let loading = |stage: &str| po_wire::Loading { model: "qwen".into(), stage: stage.into(), since_ms: 1000 };
+        let loading = |stage: &str| po_wire::Loading { model: "qwen".into(), stage: stage.into(), since_ms: 1000, stopping: false };
         let mirror = local_mirror();
         let (epoch, catchup, mut live) = mirror.subscribe(None, 0);
         let seq = match &catchup {

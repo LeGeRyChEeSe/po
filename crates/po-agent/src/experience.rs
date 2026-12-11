@@ -44,6 +44,71 @@ pub struct Measured {
     pub longest_prompt: u64,
     /// When it was last measured (seconds since 1970).
     pub last: u64,
+    /// Its summaries of a conversation (compactions), latest ones: what they took.
+    pub summaries: Vec<Summary>,
+}
+
+/// One summary written by a model: how much it summed up, how long it took, and whether the
+/// conversation was already in the server's cache (then it only writes, it does not reread).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Summary {
+    pub tokens: u64,
+    pub secs: f64,
+    pub cached: bool,
+}
+
+/// What a summary is expected to be long, with what thinking goes before it, when nothing was
+/// measured of the model's summaries yet.
+const SUMMARY_GUESS: f64 = 2000.0;
+
+impl Measured {
+    /// How long a summary of `tokens` should take this model, in seconds: from its own summaries
+    /// of the same kind, else from how fast it reads and writes. `None`: nothing to go by.
+    pub fn summary_secs(&self, tokens: u64, cached: bool) -> Option<f64> {
+        let alike: Vec<&Summary> = self.summaries.iter().filter(|s| s.cached == cached && s.tokens > 0).collect();
+        if !alike.is_empty() {
+            // From the cache, it only writes: about as long whatever was summed up. Otherwise
+            // the rereading dominates, in proportion to what is read.
+            return if cached {
+                Self::median(&alike.iter().map(|s| s.secs).collect::<Vec<_>>())
+            } else {
+                Self::median(&alike.iter().map(|s| s.secs / s.tokens as f64).collect::<Vec<_>>()).map(|per| per * tokens as f64)
+            };
+        }
+        let write = SUMMARY_GUESS / Self::median(&self.writing).filter(|v| *v > 0.0)?;
+        let read = if cached { 0.0 } else { tokens as f64 / Self::median(&self.reading).filter(|v| *v > 0.0)? };
+        Some(write + read)
+    }
+}
+
+/// Records what a summary of `tokens` took `model` on this machine.
+pub fn record_summary(model: &str, tokens: u64, secs: f64, cached: bool) {
+    let machine = machine();
+    if model.is_empty() || machine.is_empty() || tokens == 0 || secs <= 0.0 {
+        return;
+    }
+    let Some(path) = path() else { return };
+    let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut book = load();
+    let entry = book.entry(key(model, &machine)).or_default();
+    entry.summaries.push(Summary { tokens, secs: (secs * 10.0).round() / 10.0, cached });
+    if entry.summaries.len() > KEPT {
+        entry.summaries.remove(0);
+    }
+    save(&path, &book);
+}
+
+fn save(path: &std::path::Path, book: &Book) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(book) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
 }
 
 impl Measured {
@@ -112,15 +177,7 @@ pub fn record(model: &str, written: u64, writing_tok_s: f64, read: u64, reading_
     }
     entry.longest_prompt = entry.longest_prompt.max(read);
     entry.last = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(&book) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
-    }
+    save(&path, &book);
 }
 
 /// What was measured of `model` on this machine, if anything.
@@ -134,6 +191,24 @@ pub fn of(model: &str) -> Option<Measured> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Measured, Summary};
+
+    /// A summary's time comes from the model's own summaries of the same kind, else from its
+    /// speeds; with nothing measured, no figure is made up.
+    #[test]
+    fn a_summarys_time_is_learned_then_guessed_from_speeds() {
+        let speeds = Measured { writing: vec![20.0], reading: vec![1000.0], ..Default::default() };
+        assert_eq!(speeds.summary_secs(50_000, true), Some(100.0), "2000 tokens written at 20 tok/s");
+        assert_eq!(speeds.summary_secs(50_000, false), Some(150.0), "and 50k read at 1000 tok/s");
+        assert_eq!(Measured::default().summary_secs(50_000, false), None);
+        let learned = Measured {
+            summaries: vec![Summary { tokens: 10_000, secs: 30.0, cached: false }, Summary { tokens: 40_000, secs: 70.0, cached: true }],
+            ..speeds
+        };
+        assert_eq!(learned.summary_secs(20_000, false), Some(60.0), "3 s per 1000 tokens reread");
+        assert_eq!(learned.summary_secs(90_000, true), Some(70.0), "from the cache, it only writes");
+    }
+
     /// Answers are kept per model and machine; short ones count for nothing; another machine's
     /// figures are not this one's.
     #[test]

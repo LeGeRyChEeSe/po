@@ -213,6 +213,9 @@ pub struct Loading {
     pub stage: String,
     /// When it started, epoch milliseconds.
     pub since_ms: u64,
+    /// The model is being stopped, not loaded.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stopping: bool,
 }
 
 impl Loading {
@@ -354,6 +357,10 @@ pub struct Status {
     /// Model assigned to subagents (default "session" or specific model).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_model: Option<String>,
+    /// Models other than the session's at work right now, by their names (a subagent's model of
+    /// the pack, started beside the session's or in its place).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub working_models: Vec<String>,
     /// Recommended second models that fit without overload on available GPU/RAM.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secondary_candidates: Vec<SecondaryModelRec>,

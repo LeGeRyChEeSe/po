@@ -279,7 +279,7 @@ fn the_new_inputs_and_requests_keep_their_shape_on_the_wire() {
 #[test]
 fn a_loading_says_what_is_being_loaded_and_for_how_long() {
     let mut c = Conversation::default();
-    c.apply(&Event::Status { status: Box::new(Status { model: "qwen".into(), busy: true, loading: Some(Loading { model: "qwen".into(), stage: "loading the weights".into(), since_ms: 1000 }), ..Default::default() }) });
+    c.apply(&Event::Status { status: Box::new(Status { model: "qwen".into(), busy: true, loading: Some(Loading { model: "qwen".into(), stage: "loading the weights".into(), since_ms: 1000, stopping: false }), ..Default::default() }) });
     let loading = c.status.loading.clone().unwrap();
     assert_eq!(loading.model, "qwen");
     assert_eq!(loading.stage, "loading the weights");
@@ -295,7 +295,7 @@ fn a_loading_says_what_is_being_loaded_and_for_how_long() {
 #[test]
 fn a_loading_keeps_its_shape_on_the_wire() {
     let status: Status = serde_json::from_str(r#"{"model":"m","loading":{"model":"m","stage":"w","since_ms":1234}}"#).unwrap();
-    assert_eq!(status.loading, Some(Loading { model: "m".into(), stage: "w".into(), since_ms: 1234 }));
+    assert_eq!(status.loading, Some(Loading { model: "m".into(), stage: "w".into(), since_ms: 1234, stopping: false }));
     let text = serde_json::to_string(&status.loading.unwrap()).unwrap();
     assert_eq!(text, r#"{"model":"m","stage":"w","since_ms":1234}"#);
     // A PC from before this field exists: a status without it still reads, and says nothing.

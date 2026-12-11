@@ -311,6 +311,9 @@ struct CompactionLive {
     window: u32,
     /// The model writing the summary, once one is asked.
     model: Option<String>,
+    /// That model's identifier, when it was asked, whether it summarizes from its cache, and how
+    /// long it should take (seconds; `None`: nothing measured to tell).
+    asked: Option<(String, std::time::Instant, bool, Option<u64>)>,
     thinking_chars: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     text_chars: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -323,13 +326,42 @@ impl CompactionLive {
             tokens,
             window,
             model: None,
+            asked: None,
             thinking_chars: Default::default(),
             text_chars: Default::default(),
         }
     }
 
-    /// The line as it stands: who sums up what, what was written, for how long.
+    /// `model` is asked for the summary: from now on the line says how long it should take,
+    /// from what the model's summaries took here before.
+    fn ask(&mut self, model: &ModelSpec, cached: bool) {
+        self.model = Some(model.display_name.clone());
+        let expected = experience::of(&model.id).and_then(|m| m.summary_secs(u64::from(self.tokens), cached)).map(|s| s.round() as u64);
+        self.asked = Some((model.id.clone(), std::time::Instant::now(), cached, expected));
+    }
+
+    /// The model's summary is in: what it took is kept, for the next estimate.
+    fn learn(&self) {
+        if let Some((id, since, cached, _)) = &self.asked {
+            experience::record_summary(id, u64::from(self.tokens), since.elapsed().as_secs_f64(), *cached);
+        }
+    }
+
+    /// The line as it stands, with how long it should take in all when that is known.
     fn text(&self) -> String {
+        let line = self.line();
+        let Some((_, since, _, Some(expected))) = &self.asked else { return line };
+        let total = since.duration_since(self.started).as_secs() + expected;
+        let secs = self.started.elapsed().as_secs();
+        if secs <= total {
+            format!("{line} {}", po_i18n::t!("agent.compaction.eta", total = short_duration(total)))
+        } else {
+            format!("{line} {}", po_i18n::t!("agent.compaction.over", total = short_duration(total)))
+        }
+    }
+
+    /// The line as it stands: who sums up what, what was written, for how long.
+    fn line(&self) -> String {
         use std::sync::atomic::Ordering::Relaxed;
         let secs = self.started.elapsed().as_secs();
         let thinking = self.thinking_chars.load(Relaxed);
@@ -613,6 +645,53 @@ pub trait Parking: Send + Sync {
     async fn unpark(&self, key: &str) -> bool;
     /// Drops what was saved for `key`: the conversation was cleared, compacted or closed.
     fn forget(&self, key: &str);
+}
+
+/// The session's conversation read again on a server of several slots, where nothing parks it:
+/// its subagents' requests take the slot that held it. Once each subagent has its slot, the first
+/// slot one of them leaves while others still work reads the conversation again (one token
+/// asked), so the turn goes on from a warm cache when they are done instead of reading it all then.
+/// The server gives a request the slot whose cache starts it: the turn's next request, the same
+/// history followed by the subagents' results, lands there.
+struct Rewarm {
+    provider: Arc<dyn Provider>,
+    request: Completion,
+    endpoint: String,
+    /// Subagents on that server, of this batch.
+    total: usize,
+    limit: Arc<tokio::sync::Semaphore>,
+    ledger: Option<Arc<SlotLedger>>,
+    /// Those of them that got a slot, and those that ended.
+    started: Arc<std::sync::atomic::AtomicUsize>,
+    finished: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Rewarm {
+    fn ended(&self) -> bool {
+        self.finished.load(std::sync::atomic::Ordering::SeqCst) >= self.total
+    }
+
+    async fn run(self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        // A subagent still waiting for a slot gets the next one first.
+        while self.started.load(SeqCst) < self.total {
+            if self.ended() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let permit = tokio::select! {
+            permit = self.limit.clone().acquire_owned() => permit,
+            () = async { while !self.ended() { tokio::time::sleep(std::time::Duration::from_millis(100)).await; } } => return,
+        };
+        // All done meanwhile: the turn's own request reads it now, nothing gained.
+        if self.ended() {
+            return;
+        }
+        let _guard = self.ledger.as_ref().map(|l| l.take(&self.endpoint));
+        let _ = self.provider.complete(&self.request).await;
+        drop(permit);
+    }
 }
 
 /// Below this many tokens, reading the conversation again is quick: no parking.
@@ -2324,6 +2403,42 @@ impl Agent {
             return None;
         }
         parking.park(&key).await.then_some(key)
+    }
+
+    /// The reading again of this conversation while its subagents run on the session's server of
+    /// several slots (`total` of them, sharing `limit`): its request as the turn will send it on,
+    /// asking one token. None when the server has one slot, or the conversation is short.
+    fn rewarm_plan(&self, endpoint: &str, total: usize, limit: Arc<tokio::sync::Semaphore>) -> Option<Rewarm> {
+        let model = self.orchestrator.clone()?;
+        if total == 0
+            || !model.is_local()
+            || self.parallel_limit_at(endpoint) < 2
+            || self.session.estimated_prompt_tokens() < PARK_MIN_TOKENS
+        {
+            return None;
+        }
+        let provider = self.providers.get(&model.id)?.clone();
+        let tools = self.main_tools(&model);
+        let mut request = self.fitted(
+            &model,
+            &tools,
+            self.configure(
+                Completion::new(model.clone(), self.session.system.clone(), self.session.messages.clone())
+                    .with_tools(tools.clone()),
+            ),
+        );
+        request.max_output_tokens = 1;
+        request.require_tool = false;
+        Some(Rewarm {
+            provider,
+            request,
+            endpoint: endpoint.to_owned(),
+            total,
+            limit,
+            ledger: self.ledger.clone(),
+            started: Arc::default(),
+            finished: Arc::default(),
+        })
     }
 
     /// Saves this conversation's server cache to disk in the background, so that a server
@@ -5315,23 +5430,52 @@ impl Agent {
         }
         // A subagent on the session's single-slot server takes the slot: the conversation's cache
         // goes to disk meanwhile and comes back after, instead of being read again in full.
-        let shared = self.orchestrator.as_ref().map(endpoint_key);
-        let parked = match shared.filter(|e| waited.iter().any(|(_, job)| endpoint_key(&job.model) == *e)) {
-            Some(endpoint) => self.park_main(&endpoint).await,
+        let shared = self
+            .orchestrator
+            .as_ref()
+            .map(endpoint_key)
+            .filter(|e| waited.iter().any(|(_, job)| endpoint_key(&job.model) == *e));
+        let parked = match &shared {
+            Some(endpoint) => self.park_main(endpoint).await,
             None => None,
         };
+        // On a server of several slots nothing is parked (Strata keeps no session file with
+        // parallel requests): the subagents take the slot that held the conversation. It is read
+        // again in a slot one of them leaves while the last ones still run, not after them.
+        let rewarm = match &shared {
+            Some(endpoint) if parked.is_none() => {
+                let total = waited.iter().filter(|(_, job)| endpoint_key(&job.model) == *endpoint).count();
+                self.rewarm_plan(endpoint, total, limits[endpoint].clone())
+            }
+            _ => None,
+        };
+        let counts = rewarm.as_ref().map(|r| (r.started.clone(), r.finished.clone()));
         let calls_by_index: Vec<(String, Value)> = calls.clone();
         let runs = waited.into_iter().map(|(index, mut job)| {
             job.pause = Some(self.pause.clone());
             let limit = limits[&endpoint_key(&job.model)].clone();
             let ledger = self.ledger.clone();
+            let counts = counts.clone().filter(|_| shared.as_deref() == Some(endpoint_key(&job.model).as_str()));
             async move {
                 let _slot = limit.acquire_owned().await;
                 let _shared = ledger.map(|l| l.take(&endpoint_key(&job.model)));
-                (index, run_subagent(job).await)
+                if let Some((started, _)) = &counts {
+                    started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let result = run_subagent(job).await;
+                if let Some((_, finished)) = &counts {
+                    finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                (index, result)
             }
         });
-        for (index, result) in futures_util::future::join_all(runs).await {
+        let warming = async move {
+            if let Some(rewarm) = rewarm {
+                rewarm.run().await;
+            }
+        };
+        let (results, ()) = tokio::join!(futures_util::future::join_all(runs), warming);
+        for (index, result) in results {
             for (usage, elapsed) in &result.calls {
                 self.session.record(&result.model.id, *usage, &result.model.pricing, *elapsed);
             }
@@ -5650,12 +5794,13 @@ impl Agent {
         {
             let request = self.side_request(&model, &format!("{SUMMARY_INSTRUCTION} Summarize the conversation above."), cut);
             let started = std::time::Instant::now();
-            live.model = Some(model.display_name.clone());
+            live.ask(&model, true);
             sink(AgentEvent::Compaction { stage: CompactionStage::Running, text: live.text() });
             if let Ok(response) = stream_followed(provider.as_ref(), &request, live, sink).await {
                 self.session.record(&model.id, response.usage, &model.pricing, started.elapsed().as_secs_f64());
                 let text = response.message.visible_text();
                 if !text.trim().is_empty() {
+                    live.learn();
                     return (text, true);
                 }
             }
@@ -5690,7 +5835,13 @@ impl Agent {
         );
 
         let started = std::time::Instant::now();
-        live.model = Some(model.display_name.clone());
+        // Only a local model's time says something of this PC.
+        if model.origin.is_local() {
+            live.ask(&model, false);
+        } else {
+            live.model = Some(model.display_name.clone());
+            live.asked = None;
+        }
         live.thinking_chars.store(0, std::sync::atomic::Ordering::Relaxed);
         live.text_chars.store(0, std::sync::atomic::Ordering::Relaxed);
         sink(AgentEvent::Compaction { stage: CompactionStage::Running, text: live.text() });
@@ -5706,6 +5857,7 @@ impl Agent {
                 if text.trim().is_empty() {
                     (fallback, false)
                 } else {
+                    live.learn();
                     (text, true)
                 }
             }
@@ -6090,6 +6242,15 @@ fn plain_values(input: &Value) -> String {
 }
 
 /// A token count read at a glance: "9,9k" rather than "9882".
+/// A duration as said in a line: "45 s", "3 min", "1 h 05".
+fn short_duration(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs.div_ceil(60)),
+        _ => format!("{} h {:02}", secs / 3600, (secs % 3600) / 60),
+    }
+}
+
 fn short_tokens(n: u32) -> String {
     if n < 1000 {
         return n.to_string();
@@ -8525,6 +8686,72 @@ mod tests {
             input: json!({"task": "search b", "agent": "explorer"}),
         });
         r
+    }
+
+    /// Subagents of different lengths, the order of what reached the server written down.
+    struct Lanes {
+        log: Mutex<Vec<String>>,
+        main: Mutex<Vec<CompletionResponse>>,
+    }
+
+    #[async_trait]
+    impl Provider for Lanes {
+        fn name(&self) -> &str {
+            "lanes"
+        }
+
+        async fn complete(&self, request: &Completion) -> Result<CompletionResponse, ProviderError> {
+            let first = request.messages.first().map(|m| m.visible_text()).unwrap_or_default();
+            if first.starts_with("[Subagent") {
+                let task = ["a", "b", "c"].into_iter().find(|t| first.contains(&format!("search {t}"))).unwrap_or("?");
+                self.log.lock().unwrap().push(format!("start {task}"));
+                let ms = if task == "a" { 20 } else { 400 };
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                self.log.lock().unwrap().push(format!("end {task}"));
+                return Ok(text_reply("found"));
+            }
+            if request.max_output_tokens == 1 {
+                self.log.lock().unwrap().push("warm".into());
+                return Ok(text_reply("."));
+            }
+            if request.require_tool {
+                return Ok(auto_done());
+            }
+            Ok(self.main.lock().unwrap().remove(0))
+        }
+    }
+
+    async fn warm_log(slots: usize, prompt: &str) -> Vec<String> {
+        let (mut h, _keep) = two_servers(BudgetMode::Offline);
+        h.agent.subagent_settings.models.clear();
+        h.agent.set_server_slots("http://127.0.0.1:8080/v1", slots);
+        let mut three = two_tasks();
+        three.message.content.push(ContentBlock::ToolUse {
+            id: "c3".into(),
+            name: "task".into(),
+            input: json!({"task": "search c", "agent": "explorer"}),
+        });
+        let provider = Arc::new(Lanes { log: Mutex::new(Vec::new()), main: Mutex::new(vec![three, text_reply("finished")]) });
+        h.agent.attach("strata", provider.clone());
+        h.agent.turn(prompt, &mut |e| h.events.push(e)).await.unwrap();
+        provider.log.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn on_two_slots_the_conversation_is_read_again_while_the_last_subagents_run() {
+        let long = "word ".repeat(30_000);
+        let log = warm_log(2, &long).await;
+        let at = |s: &str| log.iter().position(|e| e == s).unwrap_or_else(|| panic!("{s} missing: {log:?}"));
+        assert_eq!(log.iter().filter(|e| *e == "warm").count(), 1, "{log:?}");
+        assert!(at("warm") > at("start c"), "every subagent has its slot first: {log:?}");
+        let last_end = log.iter().rposition(|e| e.starts_with("end")).unwrap();
+        assert!(at("warm") < last_end, "while the last one runs: {log:?}");
+    }
+
+    #[tokio::test]
+    async fn a_short_conversation_or_a_single_slot_is_not_read_again() {
+        assert!(!warm_log(2, "search").await.contains(&"warm".to_owned()));
+        assert!(!warm_log(1, &"word ".repeat(30_000)).await.contains(&"warm".to_owned()));
     }
 
     async fn run_two_subagents_with(slots: usize) -> usize {

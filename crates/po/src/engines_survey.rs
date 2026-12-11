@@ -147,10 +147,7 @@ pub async fn survey() -> (Vec<EngineInfo>, u64) {
             recommended: true,
             installable: cfg!(windows),
             auto_update: crate::engine_installs::auto_update("comfyui"),
-            installs: comfy_installs
-                .into_iter()
-                .map(|i| po_wire::EngineInstallInfo { folder: i.folder, release: i.receipt.release, build: i.receipt.build, backend: i.receipt.backend, bytes: i.bytes, active: i.active })
-                .collect(),
+            installs: crate::studio::comfy_installs(comfy_installs, config.as_ref().map(|c| c.comfy_dir.as_str()).unwrap_or("")),
             ..Default::default()
         });
     }

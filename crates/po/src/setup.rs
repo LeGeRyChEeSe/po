@@ -669,6 +669,39 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
         reply.dim(t!("setup.big_declined", model = po_tui::model_label(&name)));
         return Ready::Declined;
     }
+    // Po's engine holds another model, that another open session works with: the user says
+    // whether this session answers with it, or its own model is loaded once the other's turn is
+    // over (the message waits) - not an engine's refusal shown as an error (2026-12-11).
+    if for_message && let Some(taken) = crate::engine_share::taken_by_other(&name).await {
+        let loaded = po_tui::model_label(&taken.model.id);
+        match crate::engine_share::ask(agent, &name, &taken).await {
+            crate::engine_share::Choice::UseLoaded => {
+                local.engines = engines;
+                if crate::engine_share::use_loaded(agent, &taken.model).await {
+                    reply.dim(t!("setup.share.using", model = loaded, project = taken.project));
+                    return Ready::Yes;
+                }
+                reply.warn(t!("setup.share.use_failed", model = loaded));
+                return Ready::Declined;
+            }
+            crate::engine_share::Choice::LoadMine => {
+                if taken.busy && !crate::engine_share::wait_until_free(&name, &taken).await {
+                    local.engines = engines;
+                    reply.dim(t!("setup.load_cancelled"));
+                    return Ready::Declined;
+                }
+            }
+            crate::engine_share::Choice::Cancel => {
+                local.engines = engines;
+                reply.dim(t!("setup.share.cancelled", model = po_tui::model_label(&name)));
+                return Ready::Declined;
+            }
+        }
+    }
+    // Po's Strata holds one model: the one there goes first (it refused to start another over it).
+    if model.kind() == crate::engines_ui::Kind::Strata {
+        crate::engine_share::make_room(&name, po_local::install::PO_STRATA_PORT).await;
+    }
     reply.dim(if for_message { t!("setup.starting", model = name) } else { t!("setup.starting_now", model = name) });
     crate::engines_ui::start_model(&model, agent, local, &mut engines, false, reply).await;
     // Served by a Strata still loading (started by another session): waited for, and said so -
@@ -678,7 +711,7 @@ pub async fn start_default(agent: &mut Agent, local: &mut LocalManager, for_mess
         let since_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let stage = t!("setup.waiting_other").to_owned();
         po_tui::set_progress(Some(t!("engines.progress.line", model = name, stage = stage.clone(), secs = 0)));
-        mirror.loading(Some(po_wire::Loading { model: name.clone(), stage, since_ms }));
+        mirror.loading(Some(po_wire::Loading { model: name.clone(), stage, since_ms, stopping: false }));
         let deadline = Instant::now() + po_local::strata::READY_TIMEOUT;
         while Instant::now() < deadline {
             let live = po_local::strata::probe(&[po_local::strata::DEFAULT_PORT]).await;
@@ -758,7 +791,7 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         let since_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let stage_name = po_i18n::t!("setup.starting_now", model = default_name.clone());
         po_tui::set_progress(Some(po_i18n::t!("engines.progress.line", model = default_name.clone(), stage = stage_name.clone(), secs = 0)));
-        mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms }));
+        mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms, stopping: false }));
 
         // The preset too: the same start as by hand (left out, a `decenseure` session ran
         // without its vector).
@@ -816,7 +849,7 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
         let since_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let stage_name = po_i18n::t!("setup.starting_now", model = default_name.clone());
         po_tui::set_progress(Some(po_i18n::t!("engines.progress.line", model = default_name.clone(), stage = stage_name.clone(), secs = 0)));
-        mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms }));
+        mirror.loading(Some(po_wire::Loading { model: default_name.clone(), stage: stage_name, since_ms, stopping: false }));
 
         let mut supervisor = po_local::Supervisor::with_binary(located.path.clone());
         let _ = (pin, options, &plan);

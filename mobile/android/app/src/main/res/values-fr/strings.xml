@@ -97,7 +97,10 @@
     <string name="loading_retry">PC injoignable, nouvel essai…</string>
     <string name="loading_connecting">Connexion au PC…</string>
     <string name="loading_seconds">%1$d s</string>
+    <string name="model_working_sub">sous-agent : %1$s</string>
+    <string name="model_none">Aucun modèle chargé</string>
     <string name="loading_model">Chargement du modèle…</string>
+    <string name="stopping_model">Arrêt du modèle…</string>
     <string name="loading_projects">Chargement des projets…</string>
     <string name="loading_sessions">Chargement des sessions…</string>
     <string name="reconnecting">Reconnexion au PC…</string>
@@ -571,6 +574,8 @@
     <string name="md_download_text">Le PC le télécharge (%1$s, %2$s Go), vérifie chaque fichier et le range dans son dossier de modèles. Un téléchargement coupé reprend là où il s\'est arrêté.</string>
     <string name="md_download">Télécharger</string>
     <string name="st_title">Studio</string>
+    <string name="cp_studio_done">Génération terminée</string>
+    <string name="cp_studio_failed">Génération échouée</string>
     <string name="st_open_in_studio">Ouvrir dans le Studio</string>
     <string name="st_no_pc">Aucun PC connecté.</string>
     <string name="st_not_set_up">Le Studio n\'est pas encore réglé sur ce PC : sur le PC, lancez po studio setup (Po trouve ComfyUI).</string>

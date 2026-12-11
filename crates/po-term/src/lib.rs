@@ -188,6 +188,23 @@ pub fn keep_std_handles_to_ourselves() {
     }
 }
 
+/// This process runs in Windows' session 0, the services' one: not the user's desktop session.
+/// A program started from there (a remote shell, an agent's shell after a restart of the PC)
+/// stays there - without the user's Credential Manager, among others. Always false elsewhere.
+pub fn in_services_session() -> bool {
+    #[cfg(windows)]
+    {
+        let mut session = u32::MAX;
+        // SAFETY: reads the session of our own process id into a local.
+        let ok = unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut session) };
+        ok != 0 && session == 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 fn yes_no(value: bool) -> &'static str {
     if value { po_i18n::t!("common.yes") } else { po_i18n::t!("common.no") }
 }

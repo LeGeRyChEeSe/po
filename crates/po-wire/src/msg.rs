@@ -1150,6 +1150,10 @@ pub struct MachineUsage {
     /// The pack started as a model is (its identifier, its name): the new sessions work with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack: Option<PackRef>,
+    /// A model being started or stopped on the PC right now, by any Po (a session, a pack's
+    /// `po load`, a script): shown even with no session open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engines: Option<crate::Loading>,
 }
 
 /// A pack named: its identifier and its name.
@@ -1420,6 +1424,9 @@ pub struct CockpitInfo {
     pub sessions: Vec<SessionInfo>,
     pub labs: LabsOverview,
     pub usage: MachineUsage,
+    /// The Studio's generation running, or the last one for an hour after it ended (its result
+    /// opened from there): whatever started it, a session or the Studio.
+    pub studio: Option<StudioLiveInfo>,
 }
 
 /// Po Labs on a PC, for its own screen on the phone.

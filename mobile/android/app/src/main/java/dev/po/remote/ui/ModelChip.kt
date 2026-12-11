@@ -100,7 +100,15 @@ private fun commandFor(style: Style, asks: Boolean) = when (style) {
 @Composable
 internal fun ModelChip(state: AppState, status: StatusRec, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    val label = status.modelLabel.ifBlank { status.model.ifBlank { stringResource(R.string.model_auto) } }
+    // What answers, at a glance: the model starting or stopping (named), none at all (said, not
+    // "Auto"), or the one in use.
+    val activity = status.loading
+    val none = activity == null && status.models.isEmpty() && status.model.isBlank()
+    val label = when {
+        activity != null && activity.model.isNotBlank() -> activity.model
+        none -> stringResource(R.string.model_none)
+        else -> status.modelLabel.ifBlank { status.model.ifBlank { stringResource(R.string.model_auto) } }
+    }
     val style = styleOf(status.workMode)
     val asks = asksOf(status.workMode)
     Row(
@@ -109,9 +117,20 @@ internal fun ModelChip(state: AppState, status: StatusRec, modifier: Modifier = 
     ) {
         val loading = status.loading != null
         if (loading) CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = engineColor(status.engine))
-        else Box(Modifier.size(9.dp).clip(CircleShape).background(engineColor(status.engine).copy(alpha = if (status.modelLoaded == false) 0.35f else 1f)))
+        else Box(Modifier.size(9.dp).clip(CircleShape).background(if (none) Tone.Todo.color() else engineColor(status.engine).copy(alpha = if (status.modelLoaded == false) 0.35f else 1f)))
         Spacer(Modifier.width(7.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        // A subagent at work on another model of the pack: said beside, the session's model stays named.
+        if (activity == null && status.workingModels.isNotEmpty()) {
+            Spacer(Modifier.width(6.dp))
+            CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.5.dp, color = Tone.Running.color())
+            Spacer(Modifier.width(4.dp))
+            Text(
+                stringResource(R.string.model_working_sub, status.workingModels.joinToString(", ")),
+                style = MaterialTheme.typography.labelMedium, color = Tone.Running.color(),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            )
+        }
         when {
             style == Style.Plan -> Tag(stringResource(R.string.mode_plan), Color(0xFF4F8EF7))
             style == Style.Auto -> Tag(stringResource(R.string.mode_auto), Color(0xFF9D7CD8))

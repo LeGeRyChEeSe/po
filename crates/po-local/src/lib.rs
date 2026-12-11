@@ -4,6 +4,7 @@
 //! covers the whole chain: discovering the hardware, reading the models' geometry, deriving
 //! launch parameters that hold, then driving the server.
 
+pub mod activity;
 pub mod background;
 pub mod catalog;
 pub mod fetch;

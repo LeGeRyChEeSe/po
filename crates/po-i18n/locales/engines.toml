@@ -656,6 +656,14 @@ en = "Several models match “{fragment}”:"
 fr = "démarrage du serveur…"
 en = "starting the server…"
 
+[engines.activity.loading]
+fr = "chargement du modèle…"
+en = "loading the model…"
+
+[engines.activity.stopping]
+fr = "arrêt du modèle…"
+en = "stopping the model…"
+
 [engines.progress.line]
 fr = "{model} - {stage} ({secs} s)"
 en = "{model} - {stage} ({secs} s)"
@@ -1211,3 +1219,63 @@ en = "The Strata Po installed (port {port}) could not be stopped: Po keeps track
 [engines.origin.strata_po]
 fr = "Strata installé par Po"
 en = "Strata installed by Po"
+
+[setup.share.ask]
+fr = "{loaded} est chargé et sert la session « {project} » ({state}). Ce PC n'a la place que pour un modèle à la fois : avec lequel répondre à ce message plutôt que {mine} ?"
+en = "{loaded} is loaded and serves the session “{project}” ({state}). This PC only has room for one model at a time: which one should answer this message instead of {mine}?"
+
+[setup.share.busy]
+fr = "elle est en train de répondre"
+en = "it is answering right now"
+
+[setup.share.idle]
+fr = "elle est au repos"
+en = "it is idle"
+
+[setup.share.use]
+fr = "Utiliser {model}"
+en = "Use {model}"
+
+[setup.share.use_about]
+fr = "Le message part tout de suite. Les deux sessions partagent le moteur : une seule réponse à la fois, l'autre attend son tour."
+en = "The message goes at once. Both sessions share the engine: one answer at a time, the other waits its turn."
+
+[setup.share.wait]
+fr = "Attendre, puis charger {model}"
+en = "Wait, then load {model}"
+
+[setup.share.load]
+fr = "Charger {model}"
+en = "Load {model}"
+
+[setup.share.load_about]
+fr = "Le message attend la fin du tour en cours de « {project} », puis le modèle de cette session remplace le sien. « {project} » rechargera le sien à son prochain message."
+en = "The message waits for the end of “{project}”'s current turn, then this session's model replaces its own. “{project}” will load its own again at its next message."
+
+[setup.share.cancel]
+fr = "Ne rien envoyer"
+en = "Send nothing"
+
+[setup.share.cancel_about]
+fr = "Le message revient dans la zone de saisie."
+en = "The message goes back to the input."
+
+[setup.share.waiting]
+fr = "attend la fin du tour de « {project} »"
+en = "waiting for “{project}” to end its turn"
+
+[setup.share.using]
+fr = "Cette session répond avec {model}, déjà chargé pour « {project} » : le moteur est partagé, une réponse à la fois."
+en = "This session answers with {model}, already loaded for “{project}”: the engine is shared, one answer at a time."
+
+[setup.share.use_failed]
+fr = "{model} ne répond pas à cette session : le message n'est pas parti."
+en = "{model} does not answer this session: the message did not go."
+
+[setup.share.cancelled]
+fr = "Message gardé : {model} n'est pas chargé."
+en = "Message kept: {model} is not loaded."
+
+[setup.share.replaced]
+fr = "Le modèle de cette session ({model}) a été remplacé sur le moteur par {other}, chargé par une autre session."
+en = "This session's model ({model}) was replaced on the engine by {other}, loaded by another session."

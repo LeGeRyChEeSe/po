@@ -308,6 +308,14 @@ pub fn list() -> Vec<(Job, State)> {
     jobs
 }
 
+/// The jobs this process started (`owner`): those its session tells the start and the end of.
+/// Another session's - started in another project, or by the service - are not its news: a
+/// session opened beside a running one told the end of the other's script (2026-12-11).
+pub fn mine() -> Vec<(Job, State)> {
+    let me = Some(std::process::id());
+    list().into_iter().filter(|(job, _)| job.owner == me).collect()
+}
+
 /// How many run now.
 pub fn running() -> usize {
     list().iter().filter(|(_, s)| s.running()).count()
@@ -623,6 +631,21 @@ false", dir.path(), "", None).unwrap();
         assert!(output(&job.id, 10).unwrap().contains("hello from the job"));
         assert_eq!(list().len(), 1);
         assert_eq!(running(), 0);
+    }
+
+    /// A session's news are its own jobs: one another Po started (another session, the service)
+    /// is listed, not among this process's.
+    #[test]
+    fn mine_leaves_out_another_processs_jobs() {
+        let (_guard, dir) = scratch();
+        let own = start("echo mine", dir.path(), "", None).unwrap();
+        let mut other = start("echo theirs", dir.path(), "", None).unwrap();
+        assert!(wait_for(|| list().iter().all(|(_, s)| !s.running())), "both end");
+        other = get(&other.id).unwrap();
+        other.owner = Some(std::process::id() + 1);
+        save(dir.path(), &other).unwrap();
+        assert_eq!(list().len(), 2);
+        assert_eq!(mine().into_iter().map(|(j, _)| j.id).collect::<Vec<_>>(), vec![own.id]);
     }
 
     /// A job that runs is stopped, with what it started, and says so.

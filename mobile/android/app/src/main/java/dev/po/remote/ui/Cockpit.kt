@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -188,6 +189,12 @@ fun CockpitScreen(state: AppState) {
                 }
                 // The model: what runs, a load under way, or the default one a touch away.
                 if (pc != null) item(key = "model") { CockpitModelCard(state, pc.id) }
+                // The Studio: a generation under way, or the last one's media a touch away.
+                val generation = state.cockpitStudio
+                if (pc != null && generation != null) {
+                    val pcId = pc.id
+                    item(key = "studio") { StudioCockpitCard(state, pcId, generation) }
+                }
                 val running = pc?.let { state.optimizeFor(it.id) }?.takeIf { it.running }
                 if (pc != null && running != null) {
                     val o = running
@@ -336,6 +343,50 @@ private fun WaitingCard(state: AppState, pc: String?, s: SessionRec) {
 private fun Choice(label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(bg).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Text(label, color = fg, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/**
+ * The Studio's generation, whoever started it (a session, the Studio): while it runs, where it
+ * stands (its strip, its details a touch away); once over, what it made - its picture, a touch
+ * opens it in the Studio's player - or why it failed.
+ */
+@Composable
+private fun StudioCockpitCard(state: AppState, pc: String, generation: uniffi.po_mobile.StudioLiveRec) {
+    if (!generation.done) {
+        FollowStudioLive(state, pc, true)
+        val live = state.studioLive?.takeIf { it.job == generation.job && !it.done } ?: generation
+        Column {
+            Overline(stringResource(R.string.st_title), Tone.Running.color(), Modifier.padding(start = 12.dp, bottom = 2.dp))
+            StudioLiveStrip(state, live)
+        }
+        return
+    }
+    val result = generation.result
+    val failed = result == null
+    val tone = if (failed) Tone.Broken else Tone.Done
+    CutCard(tone.color(), onClick = { if (result != null) state.openStudioAt(result) else state.go(Screen.Studio) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (result != null) {
+                var thumb by remember(result) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                LaunchedEffect(result) { state.studioThumb(pc, result) { thumb = it } }
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                    thumb?.let { androidx.compose.foundation.Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+                        ?: Icon(PoIcons.Studio, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Overline(stringResource(if (failed) R.string.cp_studio_failed else R.string.cp_studio_done), tone.color())
+                Text(generation.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (failed) generation.error.orEmpty() else result!!.substringAfterLast('\\').substringAfterLast('/'),
+                    maxLines = if (failed) 3 else 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                    color = if (failed) tone.color() else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!failed) Text(stringResource(R.string.st_open_in_studio), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
 

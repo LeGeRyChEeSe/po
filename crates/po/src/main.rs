@@ -62,6 +62,7 @@ mod profile;
 mod projects;
 mod remote_project;
 mod roles;
+mod engine_share;
 mod setup;
 mod rc;
 mod sandbox;

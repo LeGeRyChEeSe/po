@@ -65,6 +65,10 @@ import dev.po.remote.R
 import uniffi.po_mobile.LoadProgressRec
 import uniffi.po_mobile.LoadedModelRec
 import uniffi.po_mobile.ModelChoiceRec
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
+import uniffi.po_mobile.LoadingRec
+import androidx.compose.ui.text.style.TextOverflow
 
 /** "131072" is "131k", "262144" is "262k". */
 internal fun contextText(tokens: UInt): String = when {
@@ -406,6 +410,31 @@ internal fun LoadingRing(load: LoadProgressRec) {
     }
 }
 
+@Composable
+private fun EngineActivityLine(activity: LoadingRec) {
+    var seconds by remember(activity.sinceMs) { mutableIntStateOf(0) }
+    LaunchedEffect(activity.sinceMs) {
+        while (true) {
+            seconds = ((System.currentTimeMillis() - activity.sinceMs.toLong()) / 1000).toInt().coerceAtLeast(0)
+            delay(1000)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Tone.Running.color())
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(if (activity.stopping) R.string.stopping_model else R.string.loading_model) + " " + activity.model,
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                listOf(activity.stage, stringResource(R.string.loading_seconds, seconds)).filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /**
  * The cockpit's model card: the model at work with its facts and a way to change it; a load under
  * way with its ring; or nothing in memory and the default model one touch away.
@@ -422,7 +451,10 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
     val load = usage?.load
     val loaded = usage?.models.orEmpty()
     val loading = load != null && !load.done && load.error == null
-    CutCard(if (loading) MaterialTheme.colorScheme.primary else if (loaded.isNotEmpty()) LocalPo.current.ok else MaterialTheme.colorScheme.outline) {
+    // A model started or stopped by anyone on the PC (a session, a pack, a script): said here,
+    // without opening anything.
+    val engines = usage?.engines.takeIf { !loading }
+    CutCard(if (loading || engines != null) MaterialTheme.colorScheme.primary else if (loaded.isNotEmpty()) LocalPo.current.ok else MaterialTheme.colorScheme.outline) {
         Overline(stringResource(R.string.md_model))
         // The pack started as a model is: the new conversations work with it.
         usage?.packName?.let { name ->
@@ -430,6 +462,7 @@ internal fun CockpitModelCard(state: AppState, pc: String) {
         }
         when {
             loading -> LoadingRing(load!!)
+            engines != null -> EngineActivityLine(engines)
             loaded.isNotEmpty() -> {
                 // How fast the model writes, from the sessions at work (refreshed with the cockpit).
                 val tokS = state.allSessions.filter { it.busy }.maxOfOrNull { it.tokS.toInt() } ?: 0

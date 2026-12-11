@@ -217,6 +217,9 @@ pub fn apply_session_defaults(agent: &mut Agent, prefs: &LocalPrefs) {
 /// session gets. A guard dropped in a panic or an early return clears both.
 pub struct Progress {
     task: tokio::task::JoinHandle<()>,
+    /// Said to every other Po of the PC too (see `po_local::activity`): a session that did not
+    /// start the model itself shows it loading.
+    _activity: std::sync::Arc<po_local::activity::Guard>,
 }
 
 impl Drop for Progress {
@@ -225,6 +228,39 @@ impl Drop for Progress {
         po_tui::set_progress(None);
         po_tui::control::mirror().loading(None);
     }
+}
+
+/// What the PC's engines do for any Po (see `po_local::activity`), shown by this session's
+/// mirror - its terminal and every phone following it - twice a second. Started once a process.
+pub fn watch_activity() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        tokio::spawn(async {
+            let mirror = po_tui::control::mirror();
+            loop {
+                let found = tokio::task::spawn_blocking(po_local::activity::current).await.unwrap_or_default();
+                mirror.engines(shown_activity(&found));
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
+    });
+}
+
+/// The engine activity to show among those under way: the oldest, with the words of whichever
+/// record of the same work says more (a start followed in its log has its stage).
+pub(crate) fn shown_activity(found: &[po_local::activity::Activity]) -> Option<po_wire::Loading> {
+    use po_local::activity::Action;
+    let first = found.first()?;
+    let stage = found
+        .iter()
+        .filter(|a| a.model == first.model && a.action == first.action)
+        .map(|a| a.stage.clone())
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| match first.action {
+            Action::Start => t!("engines.activity.loading").to_owned(),
+            Action::Stop => t!("engines.activity.stopping").to_owned(),
+        });
+    Some(po_wire::Loading { model: first.model.clone(), stage, since_ms: first.since_ms, stopping: first.action == Action::Stop })
 }
 
 /// The newest `po-llama-*.log` written since `since`: the server being started.
@@ -247,6 +283,8 @@ pub fn follow(model: String, kind: Kind, logs: impl Fn() -> Vec<PathBuf> + Send 
     let started = Instant::now();
     let since_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mirror = po_tui::control::mirror();
+    let activity = std::sync::Arc::new(po_local::activity::begin(model.clone(), po_local::activity::Action::Start, t!("engines.progress.starting")));
+    let shared = activity.clone();
     let task = tokio::spawn(async move {
         // The first beat is immediate: a phone that just sent a message should not wait half a
         // second to learn that something is happening.
@@ -258,11 +296,12 @@ pub fn follow(model: String, kind: Kind, logs: impl Fn() -> Vec<PathBuf> + Send 
             }
             .unwrap_or_else(|| t!("engines.progress.starting").to_owned());
             po_tui::set_progress(Some(t!("engines.progress.line", model = model, stage = stage, secs = started.elapsed().as_secs())));
-            mirror.loading(Some(po_wire::Loading { model: model.clone(), stage, since_ms }));
+            shared.stage(stage.clone());
+            mirror.loading(Some(po_wire::Loading { model: model.clone(), stage, since_ms, stopping: false }));
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     });
-    Progress { task }
+    Progress { task, _activity: activity }
 }
 
 /// Follows a llama.cpp server being started now.
@@ -862,5 +901,23 @@ mod model_setting_tests {
         assert_eq!(po_local::prefs::LocalPrefs::load().model("m").name.as_deref(), Some("Mine"));
         assert!(super::set_model_setting("m", "favorite", "maybe").is_err());
         unsafe { std::env::remove_var("PO_LOCAL_PREFS") };
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use po_local::activity::{Action, Activity};
+
+    /// The oldest work is shown, with the stage another record of it gives; a stop says so.
+    #[test]
+    fn the_oldest_engine_work_is_shown_with_its_best_words() {
+        po_i18n::set_lang(po_i18n::Lang::En);
+        let act = |model: &str, action, stage: &str, since_ms| Activity { model: model.into(), action, stage: stage.into(), since_ms, pid: 1 };
+        assert_eq!(super::shown_activity(&[]), None);
+        let shown = super::shown_activity(&[act("qwen", Action::Start, "", 10), act("qwen", Action::Start, "loading the weights", 11), act("gemma", Action::Stop, "", 12)]).unwrap();
+        assert_eq!((shown.model.as_str(), shown.stage.as_str(), shown.since_ms, shown.stopping), ("qwen", "loading the weights", 10, false));
+        let stop = super::shown_activity(&[act("gemma", Action::Stop, "", 12)]).unwrap();
+        assert!(stop.stopping);
+        assert_eq!(stop.stage, "stopping the model…");
     }
 }

@@ -62,7 +62,7 @@ pub struct ProjectRec {
 
 impl From<po_wire::ProjectInfo> for ProjectRec {
     fn from(p: po_wire::ProjectInfo) -> Self {
-        let loading = p.loading.map(|l| LoadingRec { model: l.model, stage: l.stage, since_ms: l.since_ms });
+        let loading = p.loading.map(LoadingRec::from);
         Self {
             path: p.path,
             name: p.name,
@@ -793,6 +793,14 @@ pub struct LoadingRec {
     pub stage: String,
     /// When it started, epoch milliseconds: the app counts the seconds itself.
     pub since_ms: u64,
+    /// The model is being stopped, not loaded.
+    pub stopping: bool,
+}
+
+impl From<po_wire::Loading> for LoadingRec {
+    fn from(l: po_wire::Loading) -> Self {
+        Self { model: l.model, stage: l.stage, since_ms: l.since_ms, stopping: l.stopping }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -846,6 +854,8 @@ pub struct StatusRec {
     pub subagent_parallel: u32,
     /// The local model is in memory on the PC (`None`: a cloud model).
     pub model_loaded: Option<bool>,
+    /// Models other than the session's at work right now (a subagent's), by their names.
+    pub working_models: Vec<String>,
     pub secondary_candidates: Vec<SecondaryModelRec>,
     /// The task goals and where each stands ("pending", "met", "failed").
     pub goals: Vec<GoalRec>,
@@ -1232,11 +1242,19 @@ pub struct CockpitRec {
     pub sessions: Vec<SessionRec>,
     pub labs: LabsOverviewRec,
     pub usage: UsageRec,
+    /// The Studio's generation running, or the last one for an hour after it ended.
+    pub studio: Option<StudioLiveRec>,
 }
 
 impl From<po_wire::CockpitInfo> for CockpitRec {
     fn from(c: po_wire::CockpitInfo) -> Self {
-        Self { labs: LabsOverviewRec::from(&c.labs), stamp: c.stamp, sessions: c.sessions.into_iter().map(SessionRec::from).collect(), usage: c.usage.into() }
+        Self {
+            labs: LabsOverviewRec::from(&c.labs),
+            stamp: c.stamp,
+            sessions: c.sessions.into_iter().map(SessionRec::from).collect(),
+            usage: c.usage.into(),
+            studio: c.studio.map(StudioLiveRec::from),
+        }
     }
 }
 
@@ -1256,6 +1274,8 @@ pub struct UsageRec {
     /// The pack started as a model is: the new sessions work with it.
     pub pack_id: Option<String>,
     pub pack_name: Option<String>,
+    /// A model being started or stopped on the PC right now, by any Po.
+    pub engines: Option<LoadingRec>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1502,6 +1522,7 @@ impl From<po_wire::MachineUsage> for UsageRec {
             load: u.load.map(|l| LoadProgressRec { model: l.model, label: l.label, stage: l.stage, elapsed_ms: l.elapsed_ms, expected_ms: l.expected_ms, done: l.done, error: l.error }),
             pack_id: u.pack.as_ref().map(|p| p.id.clone()),
             pack_name: u.pack.map(|p| p.name),
+            engines: u.engines.map(LoadingRec::from),
         }
     }
 }
@@ -1608,7 +1629,7 @@ impl SessionUpdate {
                 generation_tok_s: s.generation_tok_s,
                 prefill_tok_s: s.prefill_tok_s,
                 offer: s.offer.clone(),
-                loading: s.loading.as_ref().map(|l| LoadingRec { model: l.model.clone(), stage: l.stage.clone(), since_ms: l.since_ms }),
+                loading: s.loading.clone().map(LoadingRec::from),
                 placement: s.placement.clone(),
                 branch: s.branch.clone(),
                 git_added: s.git_added as u32,
@@ -1637,6 +1658,7 @@ impl SessionUpdate {
                     temperature: c.temperature,
                 }).collect(),
                 model_loaded: s.model_loaded,
+                working_models: s.working_models.clone(),
                 goals: s.goals.iter().map(|g| GoalRec { text: g.text.clone(), state: g.state.clone() }).collect(),
                 labs_state: s.labs_state.as_ref().map(LabsRec::from),
                 jobs: s
