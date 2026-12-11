@@ -46,8 +46,8 @@ fn pref_number(key: &str) -> u64 {
     po_i18n::prefs::get_str(key).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Starts looking for where the server at `base_url` (a single-slot local server) saves its
-/// slots, and plugs the parking into the agent.
+/// Starts looking for where the local server at `base_url` saves its slots, and plugs the
+/// parking into the agent.
 pub fn setup(agent: &mut po_agent::Agent, endpoint: &str, base_url: &str) {
     let local = base_url.contains("127.0.0.1") || base_url.contains("localhost");
     let (Some(port), Some(registers)) = (port_of(base_url), register_dir()) else { return };
@@ -130,24 +130,28 @@ pub fn current() -> Option<KvStore> {
 
 struct DiskParking;
 
-/// The parking, if its server holds one conversation at a time: one with several slots keeps
-/// each conversation's cache itself, and its slot 0 may hold another one.
-async fn single_slot_store() -> Option<KvStore> {
+/// The parking of the server's slot: its only one, or on a server of several the one the server
+/// picks (`auto`: the last request's to save, the one a lone request runs in to load back). A
+/// server that cannot do that (llama.cpp, a Strata from before it) refuses, and nothing is parked.
+async fn slot_store() -> Option<KvStore> {
     let store = store().await?;
-    (crate::chat::server_slots_at(store.root()).await == Some(1)).then_some(store)
+    match crate::chat::server_slots_at(store.root()).await? {
+        1 => Some(store),
+        _ => Some(store.on_slot("auto")),
+    }
 }
 
 #[async_trait]
 impl po_agent::Parking for DiskParking {
     async fn park(&self, key: &str) -> bool {
-        match single_slot_store().await {
+        match slot_store().await {
             Some(store) => store.park(key).await.is_ok(),
             None => false,
         }
     }
 
     async fn unpark(&self, key: &str) -> bool {
-        match single_slot_store().await {
+        match slot_store().await {
             Some(store) => store.unpark(key).await.is_some(),
             None => false,
         }

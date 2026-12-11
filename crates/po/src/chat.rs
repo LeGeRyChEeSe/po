@@ -830,12 +830,12 @@ pub async fn run(
     for (endpoint, count) in &slots {
         agent.set_server_slots(endpoint.clone(), *count);
     }
-    // A single-slot local server loses a conversation's cache to any other one (a subagent, a
+    // A local server loses a conversation's cache to the others (subagents taking its slots, a
     // later session): it is parked on disk instead, when the server can save its slots. A server
     // not answering yet (Po starts the model itself, or the user later) is plugged in too: each
-    // save and restore checks first that it has one slot.
+    // save and restore asks first how many slots it has.
     if let Some((endpoint, base)) = resolved.iter().find_map(|m| match &m.spec.origin {
-        po_core::Origin::Local { endpoint, .. } if slots.iter().all(|(e, n)| e != endpoint || *n == 1) => {
+        po_core::Origin::Local { endpoint, .. } => {
             Some((endpoint.clone(), m.base_url.clone()))
         }
         _ => None,

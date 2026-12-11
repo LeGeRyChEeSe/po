@@ -7,7 +7,8 @@
 //! 13.9 s, against 0.33 s to load them back from an NVMe disk (650 MB, ~24 KB per token).
 //!
 //! The server writes the files (llama.cpp's `POST /slots/0?action=save|restore`, which Strata
-//! implements too) into its own folder; Po keeps a register of the ones it created, all named
+//! implements too; on a Strata of several slots, `/slots/auto`: the slot of the last request, and
+//! back into the slot a lone request runs in) into its own folder; Po keeps a register of the ones it created, all named
 //! `po-…`, and cleans them up: one file per conversation, overwritten; deleted when the
 //! conversation ends, is cleared or compacted; a size limit, the least recently used going
 //! first; a maximum age; and a sweep at startup for what a crash left behind. Files that are not
@@ -66,6 +67,8 @@ pub struct KvStore {
     /// Where the server writes its files.
     dir: PathBuf,
     register: PathBuf,
+    /// The slot the files are written from and read into: `0`, or `auto` on a server of several.
+    slot: String,
     pub quota_bytes: u64,
     pub max_age: Duration,
 }
@@ -94,6 +97,7 @@ impl KvStore {
             root: base_url.trim_end_matches('/').trim_end_matches("/v1").to_owned(),
             dir,
             register,
+            slot: "0".into(),
             quota_bytes: DEFAULT_QUOTA_GB * 1_000_000_000,
             max_age: Duration::from_secs(DEFAULT_MAX_DAYS * 86_400),
         }
@@ -107,6 +111,12 @@ impl KvStore {
         if max_days > 0 {
             self.max_age = Duration::from_secs(max_days * 86_400);
         }
+        self
+    }
+
+    /// The same parking on another slot of the server (`auto`: the server picks it).
+    pub fn on_slot(mut self, slot: &str) -> Self {
+        slot.clone_into(&mut self.slot);
         self
     }
 
@@ -138,7 +148,7 @@ impl KvStore {
     async fn call(&self, action: &str, file: &str) -> Result<serde_json::Value, String> {
         let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
         let response = client
-            .post(format!("{}/slots/0?action={action}", self.root))
+            .post(format!("{}/slots/{}?action={action}", self.root, self.slot))
             .json(&serde_json::json!({"filename": file}))
             .send()
             .await
