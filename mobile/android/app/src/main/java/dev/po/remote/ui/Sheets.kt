@@ -1075,7 +1075,8 @@ fun ModelSheet(state: AppState, pinned: String?, models: List<String>, onClose: 
                                     Button(
                                         onClick = {
                                             onClose()
-                                            state.send(InputRec.Command("/local start ${candidate.name}"))
+                                            // Beside the session's model: this one is a second model, on another card.
+                                            state.open?.first?.let { pc -> state.loadModelAs(pc, candidate.name, "beside") }
                                             state.toast = "Lancement de ${candidate.name} sur ${candidate.targetGpu}…"
                                         },
                                         modifier = Modifier.fillMaxWidth(),

@@ -355,11 +355,13 @@ pub async fn during_turn(line: &str, extras: &Extras, reports: &[(&'static str, 
         return Some(said);
     }
     match words[0] {
-        "/studio" => studio(&mut reply).await,
+        "/studio" => studio(argument, rest, &mut reply).await,
+        // Alone, the full screen opens its menu.
+        "/scripts" | "/jobs" if argument.is_some() => scripts(argument, rest, &mut reply),
         "/permissions" | "/autorisations" => permissions(extras, argument, &rest.join(" "), &mut reply),
         "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
         "/instructions" => instructions(extras, &mut reply),
-        "/bench" | "/bancs" => bench(&mut reply),
+        "/bench" | "/bancs" if argument.is_none() => bench(&mut reply),
         "/optimize" | "/optimiser" if matches!(argument, None | Some("list" | "liste" | "show" | "voir" | "stop" | "arreter" | "arrêter")) => {
             optimize(argument, rest, &mut reply).await;
         }
@@ -380,6 +382,52 @@ fn instructions(extras: &Extras, reply: &mut Reply) {
         reply.item(name, file.parent().map(|p| p.display().to_string()).unwrap_or_default());
     }
     reply.dim(t!("cmd.instructions.note"));
+}
+
+/// `/bench run`: the loaded model measured in the background - a few minutes, followed in
+/// `/scripts`.
+fn bench_run(workspace: &Path, session: Option<String>, reply: &mut Reply) {
+    use po_i18n::t;
+    let po = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "po".into());
+    match po_tools::jobs::start(&format!("\"{po}\" bench run"), workspace, "po bench run", session) {
+        Ok(job) => reply.accent(t!("cmd.bench.started", id = job.id)),
+        Err(err) => reply.warn(err),
+    }
+}
+
+/// `/scripts`: the jobs in the background, `log <id>` what one wrote, `stop <id>`.
+fn scripts(argument: Option<&str>, rest: &[&str], reply: &mut Reply) {
+    use po_i18n::t;
+    use po_tools::jobs;
+    match (argument, rest.first().copied()) {
+        (Some("stop" | "arreter" | "arrêter"), Some(id)) => match jobs::stop(id) {
+            Ok(label) => reply.accent(t!("tui.jobs.stopped_toast", label = label)),
+            Err(err) => reply.warn(err),
+        },
+        (Some("log" | "sortie"), Some(id)) | (Some(id), None) if !matches!(id, "stop" | "arreter" | "arrêter" | "log" | "sortie") => {
+            match jobs::get(id) {
+                None => reply.warn(t!("tui.jobs.unknown", id = id)),
+                Some(job) => {
+                    reply.section(format!("{} · {}", job.label, po_tui::job_state_label(jobs::state(&job))));
+                    let text = jobs::output(id, 40).unwrap_or_default();
+                    if text.trim().is_empty() {
+                        reply.dim(t!("tui.jobs.no_output"));
+                    }
+                    text.lines().for_each(|line| reply.plain(line.to_owned()));
+                }
+            }
+        }
+        _ => {
+            let all = jobs::list();
+            if all.is_empty() {
+                reply.dim(t!("tui.jobs.none"));
+            }
+            for (job, state) in all {
+                reply.item(format!("{} · {}", job.id, job.label), po_tui::job_state_label(state));
+            }
+            reply.dim(t!("cmd.scripts.usage"));
+        }
+    }
 }
 
 fn bench(reply: &mut Reply) {
@@ -657,8 +705,20 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             }
         }
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
-        "/studio" => studio(&mut reply).await,
+        "/studio" => studio(argument, &rest, &mut reply).await,
+        "/bench" | "/bancs" if matches!(argument, Some("run" | "mesurer")) => bench_run(&extras.workspace, agent.session_key.clone(), &mut reply),
         "/bench" | "/bancs" => bench(&mut reply),
+        // The full screen has its own menu and toasts for these: here for line mode and for a
+        // session opened from the phone.
+        "/scripts" | "/jobs" => scripts(argument, &rest, &mut reply),
+        "/titre" | "/title" => {
+            let title = argument.map(|first| format!("{first} {}", rest.join(" "))).and_then(|t| po_agent::clean_title(&t));
+            reply.accent(if title.is_some() { t!("tui.toast.title_changed") } else { t!("tui.toast.title_rewrite") });
+            agent.title = title;
+        }
+        "/contributions" | "/souris" | "/mouse" => {
+            reply.plain(t!("cmd.fullscreen_only"));
+        }
         // `/optimize` where it stands, `/optimize <model> [64k] [full]` starts it (in the
         // background), `/optimize apply` keeps the best, `/optimize stop`.
         "/optimize" | "/optimiser" => optimize(argument, &rest, &mut reply).await,
@@ -2049,7 +2109,83 @@ async fn mcp(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, res
 
 /// `/studio`: what Po generates - ComfyUI's state, the workflows (and the models they lack), the
 /// models by kind, the latest of the gallery.
-async fn studio(reply: &mut Reply) {
+/// `/studio`: what it holds; `make`, `sound`, `fetch`, `import`, `remove` do what the phone's
+/// Studio does.
+async fn studio(argument: Option<&str>, rest: &[&str], reply: &mut Reply) {
+    use po_i18n::t;
+    let Some(verb) = argument else { return studio_shown(reply).await };
+    if crate::video::load_config().is_none() {
+        return reply.warn(t!("video.no_setup"));
+    }
+    let words: Vec<String> = rest.iter().map(|w| (*w).to_owned()).collect();
+    let verb = verb.to_owned();
+    // The folders are read before anything starts: off the interface's thread.
+    let done = tokio::task::spawn_blocking(move || studio_act(&verb, words)).await.unwrap_or_else(|e| Err(e.to_string()));
+    match done {
+        Ok(text) => reply.accent(text),
+        Err(err) => reply.warn(err),
+    }
+}
+
+fn studio_act(verb: &str, words: Vec<String>) -> Result<String, String> {
+    use po_i18n::t;
+    let usage = || t!("cmd.studio.usage").to_owned();
+    // A creation of the gallery: its name, or its number from the newest.
+    let item = |wanted: &str| -> Result<String, String> {
+        let config = crate::video::load_config().ok_or_else(usage)?;
+        let all = crate::studio::gallery(&config, 500);
+        let by_number = wanted.parse::<usize>().ok().and_then(|n| all.get(n.wrapping_sub(1)));
+        all.iter().find(|i| i.name == wanted).or(by_number).map(|i| i.path.clone()).ok_or_else(|| t!("cmd.studio.no_item", name = wanted))
+    };
+    match verb {
+        "make" | "generate" | "creer" | "créer" => {
+            let (mut workflow, mut image) = (None, None);
+            let mut prompt = Vec::new();
+            for word in words {
+                // Options come first: `workflow=` inside the request stays part of it.
+                match word.split_once('=') {
+                    Some(("workflow", name)) if prompt.is_empty() => workflow = Some(name.to_owned()),
+                    Some(("image", path)) if prompt.is_empty() => image = Some(path.trim_matches('"').to_owned()),
+                    _ => prompt.push(word),
+                }
+            }
+            if prompt.is_empty() {
+                return Err(usage());
+            }
+            if let Some(path) = image.as_deref().filter(|p| !Path::new(p).is_file()) {
+                return Err(t!("cmd.studio.no_image", path = path));
+            }
+            let job = crate::studio::generate(prompt.join(" "), None, workflow, image, None, None, None, None, None, Default::default())?;
+            Ok(t!("cmd.studio.started", id = job))
+        }
+        "sound" | "son" => {
+            let (name, heard) = words.split_first().ok_or_else(usage)?;
+            let job = crate::studio::add_sound(&item(name)?, (!heard.is_empty()).then(|| heard.join(" ")))?;
+            Ok(t!("cmd.studio.started", id = job))
+        }
+        "fetch" => {
+            let config = crate::video::load_config().ok_or_else(usage)?;
+            let workflow = words.first().cloned().or(config.default_workflow).ok_or_else(usage)?;
+            crate::studio_models::start_fetch(workflow.clone(), None)?;
+            Ok(t!("cmd.studio.fetching", workflow = workflow))
+        }
+        "import" | "importer" if !words.is_empty() => {
+            let path = words.join(" ");
+            let path = Path::new(path.trim_matches('"'));
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::studio::import_workflow(&name, &text).map(|name| t!("cmd.studio.imported", name = name))
+        }
+        // By its whole name only: a number may mean another one a moment later.
+        "remove" | "supprimer" if words.len() == 1 && words[0].parse::<usize>().is_err() => {
+            crate::studio::remove(&item(&words[0])?)?;
+            Ok(t!("cmd.studio.removed", name = words[0]))
+        }
+        _ => Err(usage()),
+    }
+}
+
+async fn studio_shown(reply: &mut Reply) {
     use po_i18n::t;
     let studio = crate::studio::info().await;
     if !studio.set_up {
@@ -2070,9 +2206,10 @@ async fn studio(reply: &mut Reply) {
         reply.item(g.kind.clone(), format!("{} · {:.1} Go", g.files.len(), g.bytes as f64 / 1e9));
     }
     reply.dim(t!("studio.gallery", n = studio.gallery.len()));
-    for item in studio.gallery.iter().take(5) {
-        reply.item(item.name.clone(), item.prompt.clone().unwrap_or_default());
+    for (i, item) in studio.gallery.iter().enumerate().take(5) {
+        reply.item(format!("{}. {}", i + 1, item.name), item.prompt.clone().unwrap_or_default());
     }
+    reply.dim(t!("cmd.studio.usage"));
 }
 
 /// Plugs in a server. Returns the configuration on failure, so that it stays on offer.
@@ -2470,7 +2607,7 @@ fn retry(agent: &mut Agent, reply: &mut Reply) {
     let last = (0..count).rev().find_map(|n| agent.session.user_message(n, None).ok().map(|_| n));
     match last {
         Some(users) => rewind_to(agent, &[users.to_string().as_str(), "keep", "", "send"], reply),
-        None => reply.warn(t!("cmd.rewind.no_message")),
+        None => reply.warn(t!("cmd.retry.nothing")),
     }
 }
 
@@ -2600,6 +2737,12 @@ async fn local_command(
                     reply.warn(t!("cmd.local.no_binary"));
                 }
             }
+        }
+        // By name, whatever its engine: the same start as `/engines start`.
+        Some("start" | "demarrer" | "démarrer" | "lancer") if !rest.is_empty() => {
+            let mut words = vec!["start"];
+            words.extend_from_slice(rest);
+            crate::engines_ui::command(agent, local, &words, reply).await;
         }
         Some("stop" | "arret" | "arrêt") => reply.dim(local.deactivate(agent).await),
         Some("decharge" | "décharge" | "unload") => match index.and_then(|n| n.parse::<usize>().ok()) {

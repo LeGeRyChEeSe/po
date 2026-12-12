@@ -345,9 +345,10 @@ pub fn output(id: &str, lines: usize) -> Option<String> {
 /// Stops the job and what it started. Returns its label.
 pub fn stop(id: &str) -> Result<String, String> {
     let dir = dir().ok_or("no folder for Po's jobs")?;
-    let mut job = load(&dir, id.trim()).ok_or_else(|| format!("no job {id}"))?;
+    // Said to the user as to the model: in the interface's language.
+    let mut job = load(&dir, id.trim()).ok_or_else(|| po_i18n::t!("tui.jobs.unknown", id = id))?;
     if !state(&job).running() {
-        return Err(format!("{} is not running", job.id));
+        return Err(po_i18n::t!("tui.jobs.not_running", id = job.id));
     }
     // Stopped is written first: the thread waiting for the process writes its end the moment it
     // falls, and read a record not yet marked stopped (it then said "ended", on Linux where the

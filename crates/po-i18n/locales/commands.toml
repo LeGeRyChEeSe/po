@@ -68,12 +68,15 @@ Outils
   /mcp add <name> <command|url> [args…]   branche un serveur (stdio, ou HTTP par son adresse)
   /mcp keep <name>        l'enregistre dans .mcp.json pour les prochaines sessions
   /mcp remove <name>      le débranche
-  /studio                 le Studio : génération de vidéos, images et sons (ComfyUI), galerie, workflows, modèles
-  /bench                  les bancs : vitesse et justesse des modèles mesurées sur ce PC
+  /studio [make|sound|fetch…]  le Studio : génération de vidéos, images et sons (ComfyUI), galerie, workflows, modèles
+  /bench [run]            les bancs : vitesse et justesse des modèles mesurées sur ce PC
   /optimize               cherche le meilleur réglage d'un modèle sur ce PC (cartes, moteur)
   /diagnose               fait analyser le dernier problème (démarrage, installation) par le modèle local
   /skills [reload]        compétences disponibles (.po/skills, .claude/skills)
   /memory [forget <name>]   ce que Po retient de lui-même, pour ce projet et partout
+  /title [titre]          renomme la conversation (sans titre : le modèle en choisit un)
+  /mouse [on|off]         souris dans le terminal, ou sélection de texte native
+  /retry                  renvoie votre dernier message
   /rewind [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
   /permissions [allow|deny|remove <rule>]  règles durables : toujours autorisé, toujours refusé
 Dictée vocale (whisper.cpp, désactivée par défaut)
@@ -161,12 +164,15 @@ Tools
   /mcp add <name> <command|url> [args…]   connect a server (stdio, or HTTP by its address)
   /mcp keep <name>        save it to .mcp.json for future sessions
   /mcp remove <name>      disconnect it
-  /studio                 the Studio: videos, images and sounds (ComfyUI), gallery, workflows, models
-  /bench                  benchmarks: speed and accuracy of the models measured on this PC
+  /studio [make|sound|fetch…]  the Studio: videos, images and sounds (ComfyUI), gallery, workflows, models
+  /bench [run]            benchmarks: speed and accuracy of the models measured on this PC
   /optimize               finds a model's best settings on this PC (cards, engine)
   /diagnose               has the local model look at the last problem (a start, an install)
   /skills [reload]        available skills (.po/skills, .claude/skills)
   /memory [forget <name>]   what Po remembers by itself, for this project and everywhere
+  /title [title]          renames the conversation (left out: the model picks one)
+  /mouse [on|off]         mouse in the terminal, or its own text selection
+  /retry                  sends your last message again
   /rewind [n]             undoes the last turn (or the last n): files and conversation
   /permissions [allow|deny|remove <rule>]  lasting rules: always allowed, always refused
 Voice dictation (whisper.cpp, off by default)
@@ -2050,3 +2056,43 @@ en = "model of the session"
 [cmd.statusline.what.local_share]
 fr = "part du travail faite par les modèles locaux"
 en = "share of the work done by local models"
+
+[cmd.retry.nothing]
+fr = "Rien à renvoyer : aucun message dans cette conversation."
+en = "Nothing to send again: no message in this conversation."
+
+[cmd.bench.started]
+fr = "Mesure du modèle chargé lancée en arrière-plan : /scripts {id}"
+en = "Measuring the loaded model in the background: /scripts {id}"
+
+[cmd.scripts.usage]
+fr = "/scripts <id> : sa sortie · /scripts stop <id> : l'arrêter"
+en = "/scripts <id>: its output · /scripts stop <id>: stops it"
+
+[cmd.studio.usage]
+fr = "/studio make [workflow=<nom>] [image=<chemin>] <description> · sound <n> [ce qu'on entend] · fetch [workflow] · import <fichier.json> · remove <nom du fichier>"
+en = "/studio make [workflow=<name>] [image=<path>] <description> · sound <n> [what is heard] · fetch [workflow] · import <file.json> · remove <file name>"
+
+[cmd.studio.started]
+fr = "Création lancée en arrière-plan : /scripts {id}"
+en = "Creation started in the background: /scripts {id}"
+
+[cmd.studio.fetching]
+fr = "Téléchargement des modèles manquants de {workflow} lancé"
+en = "Downloading the models {workflow} lacks"
+
+[cmd.studio.imported]
+fr = "Workflow ajouté : {name}"
+en = "Workflow added: {name}"
+
+[cmd.studio.removed]
+fr = "Supprimé de la galerie : {name}"
+en = "Removed from the gallery: {name}"
+
+[cmd.studio.no_item]
+fr = "Rien de ce nom dans la galerie : {name}"
+en = "Nothing by that name in the gallery: {name}"
+
+[cmd.studio.no_image]
+fr = "Image introuvable : {path}"
+en = "Image not found: {path}"

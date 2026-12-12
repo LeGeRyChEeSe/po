@@ -37,8 +37,8 @@ fr = "{command} (à distance)"
 en = "{command} (remote)"
 
 [tui.control.prompt_sent]
-fr = "message envoyé - po_ecran ou po_conversation pour suivre la réponse"
-en = "message sent - use po_ecran or po_conversation to follow the reply"
+fr = "message envoyé - po_screen ou po_conversation pour suivre la réponse"
+en = "message sent - use po_screen or po_conversation to follow the reply"
 
 [tui.control.restart_now]
 fr = "redémarrage sur la même session ; la prise de contrôle change d'adresse (voir le dossier live)"
@@ -265,8 +265,8 @@ fr = "Brancher"
 en = "Connect"
 
 [tui.card.control.tools]
-fr = "outils : po_etat, po_ecran, po_conversation, po_commande, po_message, po_redemarrer"
-en = "tools: po_etat, po_ecran, po_conversation, po_commande, po_message, po_redemarrer"
+fr = "outils : po_state, po_screen, po_conversation, po_command, po_message, po_restart, po_approve, po_interrupt"
+en = "tools: po_state, po_screen, po_conversation, po_command, po_message, po_restart, po_approve, po_interrupt"
 
 [tui.card.control.unavailable]
 fr = "prise de contrôle indisponible (le serveur local n'a pas pu s'ouvrir)"
@@ -1489,3 +1489,7 @@ en = "Change undone."
 [tui.menu.note_more]
 fr = "… PgPréc/PgSuiv : le reste du texte"
 en = "… PgUp/PgDn: the rest of the text"
+
+[tui.jobs.not_running]
+fr = "{id} n'est pas en cours"
+en = "{id} is not running"

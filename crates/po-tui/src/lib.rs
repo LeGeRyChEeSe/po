@@ -2403,7 +2403,7 @@ fn heads_title(app: &App) -> String {
 }
 
 /// How a job stands, in the user's words.
-fn job_state_label(state: po_tools::jobs::State) -> String {
+pub fn job_state_label(state: po_tools::jobs::State) -> String {
     match state {
         po_tools::jobs::State::Running => po_i18n::t!("tui.jobs.running").to_owned(),
         po_tools::jobs::State::Ended(Some(0)) => po_i18n::t!("tui.jobs.done").to_owned(),

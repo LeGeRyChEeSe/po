@@ -9,9 +9,16 @@ use po_i18n::t;
 use crate::commands::Reply;
 use crate::local_ui::LocalManager;
 
-/// The names of the models this PC can start.
-fn on_pc(local: &LocalManager) -> Vec<String> {
-    crate::engines_ops::all_models(local, local.engines.report.as_ref()).iter().map(|m| m.name().to_owned()).collect()
+/// The names of the models this PC can start, and those the session already reaches (one declared in `po.toml`, a server on the network).
+fn on_pc(agent: &Agent, local: &LocalManager) -> Vec<String> {
+    let mut names: Vec<String> = crate::engines_ops::all_models(local, local.engines.report.as_ref()).iter().map(|m| m.name().to_owned()).collect();
+    let key = crate::pack_switch::key;
+    for model in agent.router().models() {
+        if !names.iter().any(|n| key(n) == key(&model.id)) {
+            names.push(model.id.clone());
+        }
+    }
+    names
 }
 
 /// A model named in a command: one of the PC's (its whole name, or words of it naming one only),
@@ -177,7 +184,7 @@ pub async fn command(agent: &mut Agent, local: &mut LocalManager, words: &[&str]
             reply.accent(t!("pack.cmd.off"));
         }
         ["new" | "nouveau" | "create", name, models @ ..] => {
-            let on_pc = on_pc(local);
+            let on_pc = on_pc(agent, local);
             let mut chosen = Vec::new();
             for token in models {
                 match parse_model(token, &on_pc) {
@@ -249,7 +256,7 @@ pub async fn command(agent: &mut Agent, local: &mut LocalManager, words: &[&str]
             });
         }
         ["add" | "ajouter", id, model] => {
-            let on_pc = on_pc(local);
+            let on_pc = on_pc(agent, local);
             match parse_model(model, &on_pc) {
                 Ok(new) => {
                     edit(agent, &mut packs, id, reply, |pack| {
