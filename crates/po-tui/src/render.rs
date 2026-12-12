@@ -811,10 +811,11 @@ fn verb_and_target(text: &str) -> (Option<String>, String, String) {
     let target = target.trim_start().strip_prefix("$ ").unwrap_or(target.trim_start()).to_owned();
     // A file tool says what it did itself ("modifié src/a.rs", "créé b.rs"): its word is the
     // verb, otherwise the row read "Modifié modifié src/a.rs" (observed).
-    if matches!(act(name), Act::Edited | Act::Wrote) {
-        for key in ["tools.edit.display", "tools.write.created", "tools.write.replaced"] {
-            let said = po_i18n::format(key, &[("path", &"")]);
-            let word = said.trim();
+    if matches!(act(name), Act::Edited | Act::Wrote | Act::Read) {
+        for key in ["tools.edit.display", "tools.write.created", "tools.write.replaced", "tools.read.display", "tools.read.display_one"] {
+            // What comes before the path is the verb ("lu a.txt (3 lignes)").
+            let said = po_i18n::format(key, &[("path", &"\u{1}")]);
+            let word = said.split('\u{1}').next().unwrap_or_default().trim();
             if let Some(rest) = target.strip_prefix(word).and_then(|r| r.strip_prefix(' '))
                 && !word.is_empty()
             {

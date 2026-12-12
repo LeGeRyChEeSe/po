@@ -5109,6 +5109,10 @@ async fn event_loop(
             } else if !tui_command(&mut app, &command, &mut || host.settings(agent), &mut mouse) {
                 app.transcript.push(Line::new(LineKind::CardTitle, command.clone()));
                 let output = host_command(&mut app, &command, agent, host, &mut backend, terminal).await?;
+                // `/quit` typed during a turn comes through here once the turn has stopped.
+                if output.quit {
+                    break;
+                }
                 push_output(&mut app, output.lines);
                 app.transcript.scroll_to_bottom();
                 if let Some(text) = take_send_after() {
@@ -6183,6 +6187,8 @@ async fn run_turn(
         // Paused by the user: the agent keeps its turn, to resume later.
         if app.user_pause || take_pause_request() {
             app.user_pause = true;
+            // "pausing after the current tool…" is no longer true.
+            app.toast = None;
             app.note(po_i18n::t!("tui.labs.paused", key = labs::shortcut("labs").label()));
             break (finished, interrupted);
         }

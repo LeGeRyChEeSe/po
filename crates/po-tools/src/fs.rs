@@ -103,7 +103,11 @@ impl Tool for ReadTool {
         }
 
         ToolOutcome::ok(id, ctx.clamp(&numbered))
-            .with_display(po_i18n::t!("tools.read.display", path = path, n = total))
+            .with_display(if total == 1 {
+                po_i18n::t!("tools.read.display_one", path = path)
+            } else {
+                po_i18n::t!("tools.read.display", path = path, n = total)
+            })
     }
 }
 

@@ -154,8 +154,11 @@ fun CockpitScreen(state: AppState) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (tab == 1) {
+                    // The open ones first, live: a conversation under way is looked for here too.
+                    items(waiting, key = { "lw" + it.key }) { s -> WaitingCard(state, pc?.id, s) }
+                    items(open, key = { "lo" + it.key }) { s -> SessionCard(state, pc?.id, s) }
                     // Every conversation kept on the PC, the latest first: a touch takes it up.
-                    if (past.isEmpty()) item { Text(stringResource(R.string.cp_no_conversation), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp)) }
+                    if (past.isEmpty() && live.isEmpty()) item { Text(stringResource(R.string.cp_no_conversation), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp)) }
                     items(past.take(80), key = { "r" + it.key }) { s ->
                         CutCard(MaterialTheme.colorScheme.outlineVariant, onClick = { pc?.let { state.openConversation(it.id, s.key) } }) {
                             Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

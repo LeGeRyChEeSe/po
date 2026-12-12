@@ -4,6 +4,10 @@
 fr = "lu {path} ({n} lignes)"
 en = "read {path} ({n} lines)"
 
+[tools.read.display_one]
+fr = "lu {path} (1 ligne)"
+en = "read {path} (1 line)"
+
 [tools.read.media]
 fr = "{kind} {path}"
 en = "{kind} {path}"

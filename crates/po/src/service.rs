@@ -724,8 +724,15 @@ pub(crate) fn live_sessions() -> Vec<Live> {
                 kind: v["kind"].as_str().unwrap_or("tui").to_owned(),
             })
         })
-        // An entry left by a process that ended without cleaning up (killed, crashed).
-        .filter(|l| po_tools::jobs::process_alive(l.pid))
+        // An entry left by a process that ended without cleaning up (killed, crashed): removed,
+        // or a later process given the same number would pass for that session.
+        .filter(|l| {
+            let alive = po_tools::jobs::process_alive(l.pid);
+            if !alive && let Some(dir) = po_tui::control::live_dir() {
+                let _ = std::fs::remove_file(dir.join(format!("{}.json", l.pid)));
+            }
+            alive
+        })
         .collect()
 }
 
