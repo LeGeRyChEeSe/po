@@ -2061,10 +2061,10 @@ private fun diffCounts(diff: String): Pair<Int, Int>? {
 }
 
 /** The words a file tool says itself before its path ("modifié src/a.rs"): its verb, said once. */
-private val SAID_VERBS = listOf("modifié", "créé", "remplacé", "edited", "created", "replaced")
+private val SAID_VERBS = listOf("modifié", "créé", "remplacé", "lu", "edited", "created", "replaced", "read")
 
 private fun saidVerb(tool: ItemRec): String? {
-    if (act(tool.title) != Act.EDITED && act(tool.title) != Act.WROTE) return null
+    if (act(tool.title) !in setOf(Act.EDITED, Act.WROTE, Act.READ)) return null
     val text = tool.text.removePrefix(tool.title).trim()
     return SAID_VERBS.firstOrNull { text.startsWith("$it ") }
 }
