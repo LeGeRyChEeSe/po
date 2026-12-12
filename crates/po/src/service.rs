@@ -767,6 +767,7 @@ impl Service {
                 Ok(response) => response,
                 Err(e) => {
                     if e.is_connect()
+                        && !e.is_timeout()
                         && let Some(dir) = po_tui::control::live_dir()
                     {
                         let _ = std::fs::remove_file(dir.join(format!("{}.json", live.pid)));

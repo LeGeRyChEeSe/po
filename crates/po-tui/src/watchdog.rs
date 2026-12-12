@@ -90,6 +90,10 @@ fn emergency_exit() -> ! {
     po_term::restore_now();
     let _ = crossterm::terminal::disable_raw_mode();
     eprintln!("\n{}", po_i18n::t!("tui.watchdog.exit"));
+    // No longer an open session for the phone: nothing else cleans it up from here.
+    if let Some(dir) = crate::control::live_dir() {
+        let _ = std::fs::remove_file(dir.join(format!("{}.json", std::process::id())));
+    }
     std::process::exit(130);
 }
 
