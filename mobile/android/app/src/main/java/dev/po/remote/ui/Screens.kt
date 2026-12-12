@@ -284,6 +284,12 @@ fun ago(seconds: ULong): String {
 /** Sessions of the last days first; the older ones folded, at hand. */
 private const val RECENT = 8
 
+/** A moment the PC saved (RFC 3339, UTC), as the phone's clock shows it. */
+internal fun localTime(saved: String): String = runCatching {
+    java.time.OffsetDateTime.parse(saved).atZoneSameInstant(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+}.getOrElse { saved.take(16).replace('T', ' ') }
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectScreen(state: AppState, screen: Screen.Project, snackbar: SnackbarHostState) {
@@ -411,7 +417,7 @@ private fun SessionRow(s: SessionRec, edge: Color, onLong: (() -> Unit)?, onClic
             val detail = listOfNotNull(
                 s.model.takeIf { it.isNotBlank() },
                 pluralStringResource(R.plurals.exchanges, s.exchanges.toInt(), s.exchanges.toInt()),
-                s.updated.takeIf { it.isNotBlank() }?.take(16)?.replace('T', ' '),
+                localTime(s.updated).takeIf { it.isNotBlank() },
             ).joinToString(" · ")
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

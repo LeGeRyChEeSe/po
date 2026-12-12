@@ -13,6 +13,18 @@ fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(label, command)| ((*label).to_owned(), (*command).to_owned())).collect()
 }
 
+/// Numbers to choose among, the one in force with them: one chosen outside the list is added at
+/// its place, rather than another one shown instead.
+fn numbers(values: &[u64], now: u64) -> (Vec<u64>, usize) {
+    let mut all = values.to_vec();
+    if !all.contains(&now) {
+        all.push(now);
+        all.sort_unstable();
+    }
+    let at = all.iter().position(|n| *n == now).unwrap_or(0);
+    (all, at)
+}
+
 fn position(options: &[(String, String)], label: &str) -> usize {
     options.iter().position(|(l, _)| l == label).unwrap_or(0)
 }
@@ -25,6 +37,7 @@ pub fn tabs(agent: &Agent, extras: &Extras, engines: &str) -> Vec<Tab> {
 fn session(agent: &Agent) -> Tab {
     let s = &agent.settings;
     let labs_on = crate::labs::enabled();
+    let (minutes, minutes_now) = numbers(&[0, 10, 30, 60, 120], po_tui::labs::idle_minutes());
     let featured = vec![
         Row::choice(
             po_i18n::t!("labs.name"),
@@ -38,14 +51,14 @@ fn session(agent: &Agent) -> Tab {
         .featured(),
         Row::choice(
             po_i18n::t!("labs.timer_label"),
-            ["0", "10", "30", "60", "120"]
+            minutes
                 .iter()
                 .map(|m| {
-                    let label = if *m == "0" { po_i18n::t!("labs.timer_never").to_owned() } else { format!("{m} min") };
+                    let label = if *m == 0 { po_i18n::t!("labs.timer_never").to_owned() } else { format!("{m} min") };
                     (label, format!("/labs minuteur {m}"))
                 })
                 .collect(),
-            ["0", "10", "30", "60", "120"].iter().position(|m| m.parse::<u64>().ok() == Some(po_tui::labs::idle_minutes())).unwrap_or(2),
+            minutes_now,
         )
         .hint(po_i18n::t!("labs.timer_hint")),
         Row::prompt(
@@ -76,7 +89,7 @@ fn session(agent: &Agent) -> Tab {
     ]);
     let current = position(&effort, s.reasoning_effort.as_deref().unwrap_or(server));
 
-    let thinking_budget = options(&[
+    let mut thinking_budget = options(&[
         ("auto", "/effort budget auto"),
         ("2k", "/effort budget 2k"),
         ("4k", "/effort budget 4k"),
@@ -87,7 +100,13 @@ fn session(agent: &Agent) -> Tab {
     let current_budget = match s.thinking_budget {
         None => 0,
         Some(0) => thinking_budget.len() - 1,
-        Some(n) => position(&thinking_budget, &format!("{}k", n / 1024)),
+        Some(n) => {
+            let label = if n % 1024 == 0 { format!("{}k", n / 1024) } else { n.to_string() };
+            thinking_budget.iter().position(|(l, _)| *l == label).unwrap_or_else(|| {
+                thinking_budget.push((label, format!("/effort budget {n}")));
+                thinking_budget.len() - 1
+            })
+        }
     };
 
     use po_tui::render::Verbosity;
@@ -217,23 +236,21 @@ fn models(agent: &Agent, engines: &str) -> Tab {
     let pref = |key: &str, default: u64| {
         po_i18n::prefs::get_str(key).and_then(|v| v.trim().parse::<u64>().ok()).filter(|n| *n > 0).unwrap_or(default)
     };
-    let quotas = [5u64, 10, 20, 50, 100];
-    let quota = pref("kv_quota_gb", po_local::kvstore::DEFAULT_QUOTA_GB);
+    let (quotas, quota) = numbers(&[5, 10, 20, 50, 100], pref("kv_quota_gb", po_local::kvstore::DEFAULT_QUOTA_GB));
     rows.push(
         Row::choice(
             t!("cmd.panel.kv_quota"),
             quotas.iter().map(|g| (format!("{g} Go"), format!("/cache limite {g}"))).collect(),
-            quotas.iter().position(|g| *g == quota).unwrap_or(2),
+            quota,
         )
         .hint(t!("cmd.panel.kv_quota.hint")),
     );
-    let ages = [1u64, 3, 7, 30];
-    let age = pref("kv_max_days", po_local::kvstore::DEFAULT_MAX_DAYS);
+    let (ages, age) = numbers(&[1, 3, 7, 30], pref("kv_max_days", po_local::kvstore::DEFAULT_MAX_DAYS));
     rows.push(
         Row::choice(
             t!("cmd.panel.kv_days"),
             ages.iter().map(|d| (t!("cmd.panel.kv_days.value", n = d), format!("/cache jours {d}"))).collect(),
-            ages.iter().position(|d| *d == age).unwrap_or(2),
+            age,
         )
         .hint(t!("cmd.panel.kv_days.hint")),
     );

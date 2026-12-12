@@ -2354,12 +2354,14 @@ fn panel_widget<'a>(
     // Room for the rows: frame, tabs, rules and footer removed.
     let room = (height as usize).saturating_sub(7).max(1);
     let first = panel.row.saturating_sub(room.saturating_sub(1));
+    // A row without a value has the whole line for its name: it does not widen the column.
     let label_width =
-        rows.iter().map(|r| display_width(&r.label, UnicodeLevel::Full)).max().unwrap_or(0).min(width / 2).max(8);
+        rows.iter().filter(|r| !r.value.is_empty()).map(|r| display_width(&r.label, UnicodeLevel::Full)).max().unwrap_or(0).min(width / 2).max(8);
     for (i, row) in rows.iter().enumerate().skip(first).take(room) {
         let selected = i == panel.row;
         let pointer = if selected { if fancy { "› " } else { "> " } } else { "  " };
-        let label = truncate(&row.label, label_width, UnicodeLevel::Full).to_owned();
+        let label_room = if row.value.is_empty() { width.saturating_sub(8).max(label_width) } else { label_width };
+        let label = truncate(&row.label, label_room, UnicodeLevel::Full).to_owned();
         let pad = " ".repeat(label_width.saturating_sub(display_width(&label, UnicodeLevel::Full)) + 2);
         let value_room = width.saturating_sub(label_width + 8);
         let value = truncate(&row.value, value_room, UnicodeLevel::Full).to_owned();
@@ -2645,7 +2647,19 @@ fn menu_lines<'a>(menu: &crate::menu::Menu, colors: &Palette, unicode: UnicodeLe
             lines
         })
         .collect();
-    let list_room = room.saturating_sub(head.len() + foot.len()).max(3);
+    // A note as tall as the screen (a QR code on a small one) leaves room for the choices and the
+    // keys: hidden below it, nothing could be chosen. The rest of it is a page away.
+    let list_min = rows.iter().map(Vec::len).sum::<usize>().min(3);
+    if head.len() + list_min + foot.len() > room {
+        foot.remove(0);
+        if head.len() + 1 + foot.len() > room {
+            let shown = room.saturating_sub(2 + foot.len()).max(1);
+            let from = menu.note_from.min(head.len().saturating_sub(shown));
+            head = head.into_iter().skip(from).take(shown).collect();
+            head.push(TuiLine::from(Span::styled(po_i18n::t!("tui.menu.note_more"), colors.style(Color::Cyan, false))));
+        }
+    }
+    let list_room = room.saturating_sub(head.len() + foot.len()).max(1);
     // The first item shown: the highlighted one and as many before it as the room holds.
     let selected = menu.selected().min(rows.len().saturating_sub(1));
     let mut first = selected;
@@ -2937,6 +2951,29 @@ mod tests {
         // Scrolled in a small room, the highlighted item stays whole in sight.
         let (_, few) = menu_lines(&menu, &colors, UnicodeLevel::Full, 40, 9, 0);
         assert!(few.iter().any(|(_, i)| *i == 1), "{few:?}");
+    }
+
+    #[test]
+    fn a_note_taller_than_the_screen_leaves_the_choices_and_the_keys_in_sight() {
+        use crate::menu::{Item, Menu};
+        po_i18n::set_lang(po_i18n::Lang::Fr);
+        let note = (0..30).map(|i| format!("ligne {i}")).collect::<Vec<_>>().join("\n");
+        let mut menu = Menu::new("t", vec![Item::run("ouvrir", "/x a"), Item::run("retour", "/x b")]).note(note);
+        let colors = Palette::new(ColorDepth::Ansi256);
+        let shown = |menu: &Menu, room: usize| -> Vec<String> {
+            let (lines, rows) = menu_lines(menu, &colors, UnicodeLevel::Full, 50, room, 0);
+            assert!(!rows.is_empty() && lines.len() <= room, "{} rows in {room}", lines.len());
+            lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+        };
+        for room in [8, 12, 20] {
+            let text = shown(&menu, room).join("\n");
+            assert!(text.contains("ligne 0") && text.contains("ouvrir") && text.contains("Échap"), "{text}");
+        }
+        menu.page(5);
+        let text = shown(&menu, 12).join("\n");
+        assert!(!text.contains("ligne 4\n") && text.contains("ligne 5"), "{text}");
+        menu.page(99);
+        assert!(shown(&menu, 12).join("\n").contains("ligne 29"));
     }
 
     #[test]

@@ -665,3 +665,7 @@ en = "{model} could not be optimized: {why}"
 [optimize.pack_none]
 fr = "Aucun modèle du pack n'a pu être optimisé."
 en = "No model of the pack could be optimized."
+
+[optimize.nothing_runs]
+fr = "Aucune optimisation en cours."
+en = "No optimization is running."

@@ -159,7 +159,7 @@ fun CockpitScreen(state: AppState) {
                     items(past.take(80), key = { "r" + it.key }) { s ->
                         CutCard(MaterialTheme.colorScheme.outlineVariant, onClick = { pc?.let { state.openConversation(it.id, s.key) } }) {
                             Text(s.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(listOf(projectName(s.project), s.modelLabel, s.updated).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(projectName(s.project), s.modelLabel, localTime(s.updated)).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     return@LazyColumn

@@ -675,3 +675,11 @@ en = "Po's service did not start ({error}): the phone cannot reach this PC. Try 
 [rc.unknown_request]
 fr = "Ce PC ne connaît pas encore cette demande : mettez Po à jour sur le PC."
 en = "This PC does not know this request yet: update Po on the PC."
+
+[rc.account.none]
+fr = "Aucun compte GitHub connecté."
+en = "No GitHub account connected."
+
+[rc.account.connect]
+fr = "Se connecter avec GitHub"
+en = "Connect with GitHub"

@@ -33,6 +33,10 @@ pub struct LocalManager {
     usage_clock: u64,
     /// The engines (`/moteurs`): what was detected, and the Strata server Po started.
     pub engines: crate::engines_ui::Engines,
+    /// The default model already put in this session: not imposed again over what the user chose.
+    pub default_settled: Option<String>,
+    /// The user gave the choice of the model back to the router (`/model auto`), or to a pack.
+    pub auto: bool,
 }
 
 /// Width reserved for the model name in the tabular form.
@@ -75,6 +79,8 @@ impl LocalManager {
             active_model_id: None,
             last_used: HashMap::new(),
             usage_clock: 0,
+            default_settled: None,
+            auto: false,
             engines: Default::default(),
         }
     }
@@ -92,6 +98,8 @@ impl LocalManager {
             active_model_id: None,
             last_used: HashMap::new(),
             usage_clock: 0,
+            default_settled: None,
+            auto: false,
             engines: Default::default(),
         }
     }
@@ -104,6 +112,8 @@ impl LocalManager {
             active_model_id: None,
             last_used: HashMap::new(),
             usage_clock: 0,
+            default_settled: None,
+            auto: false,
             engines: Default::default(),
         }
     }
@@ -551,6 +561,8 @@ mod tests {
             active_model_id: None,
             last_used: HashMap::new(),
             usage_clock: 0,
+            default_settled: None,
+            auto: false,
             engines: Default::default(),
         }
     }
@@ -593,6 +605,8 @@ mod tests {
             active_model_id: None,
             last_used: HashMap::new(),
             usage_clock: 0,
+            default_settled: None,
+            auto: false,
             engines: Default::default(),
         };
         assert!(manager.listing().is_empty());
@@ -611,6 +625,8 @@ mod tests {
             active_model_id: None,
             last_used: HashMap::new(),
             usage_clock: 0,
+            default_settled: None,
+            auto: false,
             engines: Default::default(),
         };
         assert!(manager.status().contains("aucun GPU"));

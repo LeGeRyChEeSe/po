@@ -241,8 +241,8 @@ fr = "Automatique"
 en = "Automatic"
 
 [menu.effort.budget_off]
-fr = "Pas de réflexion"
-en = "No thinking"
+fr = "Le serveur décide"
+en = "The server decides"
 
 [menu.cache]
 fr = "Cache"

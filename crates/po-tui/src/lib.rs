@@ -311,6 +311,8 @@ pub struct App {
     /// Reasoning being displayed, and its unfinished line.
     thinking_open: bool,
     thinking_partial: String,
+    /// The line of the conversation being written (its absolute position).
+    writing_at: usize,
     /// The reasoning of the current call was streamed line by line.
     thinking_streamed: bool,
     /// Start and end of the current call's reasoning, and position of its header.
@@ -685,6 +687,7 @@ impl App {
             last_interrupted: false,
             thinking_open: false,
             thinking_partial: String::new(),
+            writing_at: 0,
             thinking_streamed: false,
             thinking_started: None,
             thinking_ended: None,
@@ -1137,18 +1140,18 @@ impl App {
         self.thinking_open = false;
         if !self.streaming {
             self.streaming = true;
-            self.transcript.push(Line::new(LineKind::Assistant, String::new()));
+            self.open_line(LineKind::Assistant);
         }
         for c in fragment.chars() {
             if c == '\n' {
-                self.transcript.replace_last(self.partial.clone());
-                self.transcript.push(Line::new(LineKind::Assistant, String::new()));
+                self.transcript.set_text_at(self.writing_at, self.partial.clone());
+                self.open_line(LineKind::Assistant);
                 self.partial.clear();
             } else {
                 self.partial.push(c);
             }
         }
-        self.transcript.replace_last(self.partial.clone());
+        self.transcript.set_text_at(self.writing_at, self.partial.clone());
     }
 
     /// Reasoning displayed as it flows, in dimmed lines. It precedes the answer and does not mix
@@ -1158,28 +1161,35 @@ impl App {
         self.thinking_streamed = true;
         if !self.thinking_open {
             self.thinking_open = true;
-            self.transcript.push(Line::new(LineKind::Thinking, String::new()));
+            self.open_line(LineKind::Thinking);
             self.thinking_partial.clear();
         }
         for c in fragment.chars() {
             if c == '\n' {
-                self.transcript.replace_last(self.thinking_partial.clone());
-                self.transcript.push(Line::new(LineKind::Thinking, String::new()));
+                self.transcript.set_text_at(self.writing_at, self.thinking_partial.clone());
+                self.open_line(LineKind::Thinking);
                 self.thinking_partial.clear();
             } else {
                 self.thinking_partial.push(c);
             }
         }
-        self.transcript.replace_last(self.thinking_partial.clone());
+        self.transcript.set_text_at(self.writing_at, self.thinking_partial.clone());
     }
 
     /// Closes the streaming in progress.
     fn finish_streaming(&mut self) {
         if !self.partial.is_empty() {
-            self.transcript.replace_last(self.partial.clone());
+            self.transcript.set_text_at(self.writing_at, self.partial.clone());
             self.partial.clear();
         }
         self.streaming = false;
+    }
+
+    /// Opens the line the model writes next. Its place is kept: a command's report, a notice may
+    /// come after it while it is written, and the rest of it must not land in them.
+    fn open_line(&mut self, kind: LineKind) {
+        self.writing_at = self.transcript.next_position();
+        self.transcript.push(Line::new(kind, String::new()));
     }
 
     /// Completion suggestions for the current input. During an arrow walk, the list stays that
@@ -3706,6 +3716,10 @@ fn menu_key(app: &mut App, key: KeyEvent) {
     let chosen = match menu::map_key(key) {
         menu::Key::Move(delta) => {
             menu.move_by(delta);
+            return;
+        }
+        menu::Key::Page(delta) => {
+            menu.page(delta);
             return;
         }
         // Esc and ← go back to the menu above, if there is one; Ctrl+C closes everything.
@@ -7185,6 +7199,18 @@ mod tests {
         assert!(kinds.contains(&LineKind::ToolRunning));
         assert!(kinds.contains(&LineKind::Delegation));
         assert!(kinds.contains(&LineKind::Summary));
+    }
+
+    #[test]
+    fn a_report_shown_while_the_model_writes_is_not_written_over() {
+        let mut app = App::new();
+        app.absorb(AgentEvent::TextDelta("first wo".into()));
+        app.transcript.push(Line::new(LineKind::CardTitle, "/cost".to_owned()));
+        app.transcript.push(Line::new(LineKind::Card, "as this turn started".to_owned()));
+        app.absorb(AgentEvent::TextDelta("rds\nsecond".into()));
+        app.absorb(AgentEvent::Text("first words\nsecond".into()));
+        let text: Vec<&str> = app.transcript.lines().iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(text, ["first words", "/cost", "as this turn started", "second"]);
     }
 
     #[test]

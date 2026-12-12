@@ -1155,6 +1155,7 @@ pub async fn run(
     );
     if let (Some(approvals), Some(questions)) = (approvals, questions) {
         let mut host = PoHost {
+            reports: Vec::new(),
             no_model: resolved.is_empty(),
             friction_notes,
             discovered: Arc::default(),
@@ -1796,6 +1797,8 @@ fn render(event: AgentEvent, palette: &Palette, state: &mut RenderState) {
 struct PoHost {
     local: LocalManager,
     extras: Extras,
+    /// What the session said when the turn started, for the commands typed during it.
+    reports: Vec<(&'static str, commands::Reply)>,
     autosave: Autosave,
     labs: LabsFactory,
     /// No model answered when the session opened: the setup screen opens by itself.
@@ -2182,7 +2185,10 @@ impl po_tui::Host for PoHost {
     }
 
     async fn command_now(&mut self, line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>) -> Option<po_tui::CommandOutput> {
-        commands::now(line, mode).await.map(output)
+        if let Some(reply) = commands::now(line, mode).await {
+            return Some(output(reply));
+        }
+        commands::during_turn(line, &self.extras, &self.reports).await.map(output)
     }
 
     fn startup_command(&mut self) -> Option<String> {
@@ -2302,6 +2308,7 @@ impl po_tui::Host for PoHost {
 
     async fn turn_menus(&mut self, agent: &mut Agent) -> Vec<(String, po_tui::menu::Menu)> {
         let _ = crate::setup::register_if_ready(agent, &mut self.local).await;
+        self.reports = commands::reports(agent, &mut self.local, &mut self.extras).await;
         crate::menus::turn_menus(agent, &mut self.local, &self.extras).await
     }
 

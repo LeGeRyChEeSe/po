@@ -66,6 +66,43 @@ pub fn add(workspace: &Path, deny: bool, rule: &str) -> Result<PathBuf, String> 
     Ok(file)
 }
 
+/// A rule as Po reads it: `tool` or `tool:pattern`. `tool(pattern)`, written as other agents do,
+/// is put in that form - kept as typed, it never matched anything. `None`: not a rule.
+pub fn normal(rule: &str) -> Option<String> {
+    let rule = rule.trim();
+    let (tool, pattern) = match (rule.split_once(':'), rule.strip_suffix(')').and_then(|r| r.split_once('('))) {
+        (Some((tool, pattern)), _) if !tool.contains('(') => (tool.trim(), Some(pattern.trim())),
+        (_, Some((tool, pattern))) => (tool.trim(), Some(pattern.trim())),
+        _ => (rule, None),
+    };
+    let valid = !tool.is_empty() && tool.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    match pattern {
+        _ if !valid => None,
+        Some("") => None,
+        Some(pattern) => Some(format!("{tool}:{pattern}")),
+        None => Some(tool.to_owned()),
+    }
+}
+
+/// Takes a rule out of the files that hold it, allowed or refused: those files.
+pub fn remove(workspace: &Path, rule: &str) -> Result<Vec<PathBuf>, String> {
+    let typed = rule.trim();
+    let normal = normal(typed);
+    let mut changed = Vec::new();
+    for file in files(workspace) {
+        let mut rules = read(&file);
+        let before = rules.allow.len() + rules.deny.len();
+        let keep = |r: &String| r != typed && Some(r) != normal.as_ref();
+        rules.allow.retain(keep);
+        rules.deny.retain(keep);
+        if rules.allow.len() + rules.deny.len() < before {
+            std::fs::write(&file, serde_json::to_string_pretty(&rules).map_err(|e| e.to_string())? + "\n").map_err(|e| e.to_string())?;
+            changed.push(file);
+        }
+    }
+    Ok(changed)
+}
+
 /// What a rule is matched against: the call's command, path, pattern or query.
 fn subject(input: &serde_json::Value) -> String {
     ["command", "path", "pattern", "query", "url"]
@@ -135,6 +172,13 @@ mod tests {
         assert_eq!(decide(dir.path(), "bash", &json!({"command": "cargo test --release"})), Some(Permission::Deny));
         assert_eq!(decide(dir.path(), "bash", &json!({"command": "rm x"})), None);
         assert_eq!(decide(dir.path(), "web_search", &json!({"query": "rust"})), Some(Permission::Allow));
+        assert_eq!(remove(dir.path(), "bash(cargo test*)").unwrap().len(), 1);
+        assert_eq!(decide(dir.path(), "bash", &json!({"command": "cargo test -p po"})), None);
+        assert!(remove(dir.path(), "bash:nothing").unwrap().is_empty());
+        assert_eq!(normal(" bash(ls -l) ").as_deref(), Some("bash:ls -l"));
+        assert_eq!(normal("bash:echo (a:b)").as_deref(), Some("bash:echo (a:b)"));
+        assert_eq!(normal("edit").as_deref(), Some("edit"));
+        assert_eq!((normal("rm -rf"), normal("bash:"), normal("")), (None, None, None));
         assert!(glob("src/*.rs", "src/main.rs") && !glob("src/*.rs", "src/main.py") && glob("*", "x"));
     }
 }

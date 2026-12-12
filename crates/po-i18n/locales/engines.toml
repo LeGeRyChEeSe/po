@@ -9,7 +9,7 @@ fr = "{cmd} ouvre le menu : démarrer un modèle, changer de dossier, indiquer u
 en = "{cmd} opens the menu: start a model, change folder, set an executable, add a models folder."
 
 [engines.usage]
-fr = "Usage : {cmd} [strata|llama] [demarrer <n>|arreter|dossier <chemin>|executable <chemin>|modeles <chemin>|retirer <n>|auto|conseils|installer|detecter]"
+fr = "Usage : {cmd} [strata|llama] [start <n>|stop|folder <chemin>|executable <chemin>|models <chemin>|remove <n>|auto|advice|install|detect]"
 en = "Usage: {cmd} [strata|llama] [start <n>|stop|folder <path>|executable <path>|models <path>|remove <n>|auto|advice|install|detect]"
 
 [engines.unknown_action]
@@ -457,8 +457,8 @@ fr = "Recharger le modèle"
 en = "Load the model again"
 
 [engines.menu.install]
-fr = "Où l'obtenir"
-en = "Where to get it"
+fr = "L'obtenir…"
+en = "Get it…"
 
 [engines.menu.folder]
 fr = "Chercher dans un autre dossier…"
@@ -1279,3 +1279,15 @@ en = "Message kept: {model} is not loaded."
 [setup.share.replaced]
 fr = "Le modèle de cette session ({model}) a été remplacé sur le moteur par {other}, chargé par une autre session."
 en = "This session's model ({model}) was replaced on the engine by {other}, loaded by another session."
+
+[engines.menu.by_hand]
+fr = "Où le télécharger soi-même"
+en = "Where to download it yourself"
+
+[engines.menu.install_now]
+fr = "⬇ Installer {engine} {release} maintenant"
+en = "⬇ Install {engine} {release} now"
+
+[engines.menu.install_hint]
+fr = "téléchargé dans le dossier de Po, rien d'autre n'est touché"
+en = "downloaded into Po's folder, nothing else is touched"

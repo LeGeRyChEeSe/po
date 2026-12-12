@@ -746,7 +746,7 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
             }
         }
         // llama.cpp on Windows: Po installs the version it checked (or `latest`) in its own folder.
-        Some("installer" | "install" | "obtenir" | "get") if kind == Kind::Llama && cfg!(windows) => {
+        Some("installer" | "install") if kind == Kind::Llama && installs(kind) => {
             let which = crate::engine_installs::Which::parse(words.get(2).copied());
             let outcome = crate::engine_installs::install_llama(which, &|stage, done, total| {
                 let stage = match stage {
@@ -778,7 +778,7 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
         }
         // Strata: Po installs the version it recommends in its own folder, in the background; the
         // user's own Strata, if any, is left as it is.
-        Some("installer" | "install" | "obtenir" | "get") if kind == Kind::Strata && cfg!(any(windows, target_os = "linux")) => {
+        Some("installer" | "install") if kind == Kind::Strata && installs(kind) => {
             match crate::engine_installs::start_strata_install(words.get(2).map(|w| (*w).to_owned())) {
                 Ok(()) => {
                     reply.accent(t!("installs.strata.started"));
@@ -787,7 +787,7 @@ async fn run(agent: &mut Agent, local: &mut LocalManager, engines: &mut Engines,
                 Err(error) => reply.warn(error),
             }
         }
-        Some("installer" | "install" | "obtenir" | "get") => {
+        Some("installer" | "install" | "obtenir" | "get" | "ou" | "où" | "where") => {
             if let Some(report) = engines.report.as_ref() {
                 install_lines(kind, report, reply);
             }
@@ -1707,6 +1707,19 @@ async fn build_menu(cmd: &str, words: &[&str], agent: &Agent, local: &mut LocalM
             detect(local, engines).await;
             Some(engine_menu(cmd, kind, agent, local, engines, Some(t!("engines.detected"))))
         }
+        // Where it comes from, and its installation by Po: downloaded once this is chosen only.
+        [engine, get] if matches!(*get, "obtenir" | "get") => {
+            let kind = Kind::parse(engine)?;
+            let word = kind.word();
+            let mut items = vec![Item::show(t!("engines.menu.by_hand"), format!("{cmd} {word} where"))];
+            if installs(kind) {
+                let name = if kind == Kind::Llama { "llama-cpp" } else { "strata" };
+                let release = crate::engines_survey::certified_release(name).map(|c| c.release).unwrap_or_default();
+                let label = t!("engines.menu.install_now", engine = kind.name(), release = release);
+                items.push(Item::run(label, format!("{cmd} {word} install")).detail(t!("engines.menu.install_hint")).then(format!("{cmd} {word}")));
+            }
+            Some(Menu::new(t!("engines.menu.install"), items).back(format!("{cmd} {word}")))
+        }
         [engine, action] if Kind::parse(engine).is_some() && matches!(*action, "demarrer" | "démarrer" | "start") => {
             let kind = Kind::parse(engine)?;
             ensure(local, engines).await;
@@ -1821,6 +1834,14 @@ fn main_menu(cmd: &str, agent: &Agent, local: &LocalManager, engines: &Engines, 
     Menu::new(t!("engines.title"), items).note(note)
 }
 
+/// Whether Po installs this engine by itself on this system.
+fn installs(kind: Kind) -> bool {
+    match kind {
+        Kind::Llama => cfg!(windows),
+        Kind::Strata => cfg!(any(windows, target_os = "linux")),
+    }
+}
+
 fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engines: &Engines, note: Option<&str>) -> Menu {
     let Some(report) = engines.report.as_ref() else { return Menu::new(kind.name(), Vec::new()) };
     let word = kind.word();
@@ -1857,7 +1878,7 @@ fn engine_menu(cmd: &str, kind: Kind, agent: &Agent, local: &LocalManager, engin
     }
     items.push(Item::show(t!("engines.menu.advice"), format!("{cmd} {word} advice")).detail(t!("engines.menu.advice_hint")));
     if !found {
-        items.push(Item::show(t!("engines.menu.install"), format!("{cmd} {word} install")));
+        items.push(Item::run(t!("engines.menu.install"), format!("{cmd} {word} get")));
     }
     items.push(Item::fill(t!("engines.menu.folder"), format!("{cmd} {word} folder ")).detail(t!("engines.menu.folder_hint")));
     let searched = report.prefs.engine(kind.key()).search_dirs();
@@ -2126,7 +2147,7 @@ mod tests {
         assert!(commands[0].starts_with("/moteurs mod") && commands[0].ends_with(" qwen3.8-flash-next-iq3_xxs"), "a model opens its own menu: {commands:?}");
         assert!(menu.items[0].current, "the model being served is marked");
         assert!(commands.iter().any(|c| c.ends_with(" arreter") || c.ends_with(" stop")), "{commands:?}");
-        assert!(!commands.iter().any(|c| c.contains(" installer") || c.contains(" install")), "found: nothing to install");
+        assert!(!commands.iter().any(|c| c.contains(" get") || c.contains(" install")), "found: nothing to install");
         assert!(commands.iter().any(|c| c.contains("decharger") || c.contains("unload")), "freeing the card stays possible");
     }
 
@@ -2137,7 +2158,8 @@ mod tests {
         let engines = Engines { report: Some(report_with(None, None, vec![])), ..Default::default() };
         let menu = engine_menu("/engines", Kind::Llama, &agent, &local, &engines, None);
         let commands = runs(&menu);
-        assert!(commands.iter().any(|c| c.ends_with(" installer") || c.ends_with(" install")), "{commands:?}");
+        assert!(commands.iter().any(|c| c.ends_with(" get")), "{commands:?}");
+        assert!(!commands.iter().any(|c| c.ends_with(" install")), "nothing is downloaded from here: {commands:?}");
         assert!(commands.iter().any(|c| c.contains(" executable ")), "the exact path can be given");
         assert!(menu.items.iter().any(|i| matches!(&i.action, po_tui::menu::Action::Fill(c) if c.ends_with(' '))), "free text ends in a space");
         assert!(!commands.iter().any(|c| c.ends_with(" auto")), "nothing to reset: no choice was made");

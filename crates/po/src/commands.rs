@@ -40,7 +40,7 @@ pub fn halves(text: &str) -> (&str, &str) {
     text.split_once(SEP).unwrap_or((text, ""))
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Reply {
     pub lines: Vec<(Tone, String)>,
     pub quit: bool,
@@ -94,6 +94,14 @@ pub struct Extras {
     pub skills: Vec<Skill>,
     /// Instruction files read at startup (AGENTS.md, CLAUDE.md, PO.md).
     pub instructions: Vec<PathBuf>,
+}
+
+/// A saved moment (RFC 3339, UTC) as the clock of this PC shows it.
+pub fn local_time(saved: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(saved) {
+        Ok(at) => at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
+        Err(_) => saved.get(..16).unwrap_or(saved).replace('T', " "),
+    }
 }
 
 /// The help in the current language (same line format in both languages: `help()` and
@@ -277,7 +285,6 @@ pub const FRENCH_NAMES: &[&str] = &[
 ];
 
 pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>) -> Option<Reply> {
-    use po_i18n::t;
     let mut reply = Reply::default();
     let mut parts = line.split_whitespace();
     let command = parts.next().unwrap_or("");
@@ -295,19 +302,171 @@ pub async fn now(line: &str, mode: Option<&po_agent::work_mode::WorkModeHandle>)
         }
         "/raccourci" | "/shortcut" => shortcut(argument, &rest.join(" "), &mut reply),
         "/auto" | "/auto-bypass" | "/autobypass" | "/plan" | "/builder" | "/build" | "/bypass" => {
-            let mode_handle = mode?;
-            let mode = po_agent::work_mode::WorkMode::parse(&command[1..]).unwrap_or(po_agent::work_mode::WorkMode::Build);
-            mode_handle.set(mode);
-            reply.accent(t!("cmd.workmode.set", mode = mode.label()));
-            // `default`: every new session starts in it too.
-            if matches!(argument, Some("default" | "défaut" | "defaut" | "toujours" | "always")) {
-                let _ = po_i18n::prefs::set_str("work_mode", mode.label());
-                reply.dim(t!("cmd.workmode.default", mode = mode.label()));
-            }
+            work_mode(mode?, command, argument, &mut reply);
         }
         _ => return None,
     }
     Some(reply)
+}
+
+/// `/plan`, `/builder`…: the session's mode; with `default`, every new session starts in it too.
+fn work_mode(handle: &po_agent::work_mode::WorkModeHandle, command: &str, argument: Option<&str>, reply: &mut Reply) {
+    use po_i18n::t;
+    let mode = po_agent::work_mode::WorkMode::parse(&command[1..]).unwrap_or(po_agent::work_mode::WorkMode::Build);
+    handle.set(mode);
+    reply.accent(t!("cmd.workmode.set", mode = mode.label()));
+    if matches!(argument, Some("default" | "défaut" | "defaut" | "toujours" | "always")) {
+        match po_i18n::prefs::set_str("work_mode", mode.label()) {
+            Ok(()) => reply.dim(t!("cmd.workmode.default", mode = mode.label())),
+            Err(err) => reply.warn(err.to_string()),
+        }
+    }
+}
+
+/// The reports of the session itself, taken when a turn starts: what the commands that read it
+/// answer while the model works, the session being busy then. None of them asks a server.
+pub async fn reports(agent: &mut Agent, local: &mut LocalManager, extras: &mut Extras) -> Vec<(&'static str, Reply)> {
+    let mut out = Vec::new();
+    for name in ["/context", "/cost", "/goals", "/tools"] {
+        out.push((name, execute(agent, local, extras, name).await));
+    }
+    out
+}
+
+/// During a turn: what only reads (or changes a file of rules, of memories) runs at once, without
+/// the session, which is busy. `reports`: what the session said when the turn started. `None`:
+/// the command waits for the turn's next safe point.
+pub async fn during_turn(line: &str, extras: &Extras, reports: &[(&'static str, Reply)]) -> Option<Reply> {
+    use po_i18n::t;
+    let mut reply = Reply::default();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let argument = words.get(1).copied();
+    let rest = words.get(2..).unwrap_or(&[]);
+    let report = match *words.first()? {
+        "/contexte" | "/context" => Some("/context"),
+        "/cout" | "/cost" | "/coût" => Some("/cost"),
+        "/objectifs" | "/goals" | "/buts" => Some("/goals"),
+        "/outils" | "/tools" => Some("/tools"),
+        _ => None,
+    };
+    if let Some(name) = report {
+        let mut said = reports.iter().find(|(n, _)| *n == name)?.1.clone();
+        said.dim(t!("cmd.turn.as_it_started"));
+        return Some(said);
+    }
+    match words[0] {
+        "/studio" => studio(&mut reply).await,
+        "/permissions" | "/autorisations" => permissions(extras, argument, &rest.join(" "), &mut reply),
+        "/memoire" | "/mémoire" | "/memory" => memory(extras, argument, rest.first().copied(), &mut reply),
+        "/instructions" => instructions(extras, &mut reply),
+        "/bench" | "/bancs" => bench(&mut reply),
+        "/optimize" | "/optimiser" if matches!(argument, None | Some("list" | "liste" | "show" | "voir" | "stop" | "arreter" | "arrêter")) => {
+            optimize(argument, rest, &mut reply).await;
+        }
+        "/diagnose" | "/diagnostic" if crate::diagnose::last().is_none() => reply.dim(t!("diagnose.none")),
+        _ => return None,
+    }
+    Some(reply)
+}
+
+/// `/instructions`: the files of instructions read at the start.
+fn instructions(extras: &Extras, reply: &mut Reply) {
+    use po_i18n::t;
+    if extras.instructions.is_empty() {
+        reply.plain(t!("cmd.instructions.none"));
+    }
+    for file in &extras.instructions {
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        reply.item(name, file.parent().map(|p| p.display().to_string()).unwrap_or_default());
+    }
+    reply.dim(t!("cmd.instructions.note"));
+}
+
+fn bench(reply: &mut Reply) {
+    for line in crate::bench::listing() {
+        reply.dim(line);
+    }
+    reply.dim(po_i18n::t!("bench.usage"));
+}
+
+/// `/optimize`: where it stands, a run started or stopped, its best applied. No session needed.
+async fn optimize(argument: Option<&str>, rest: &[&str], reply: &mut Reply) {
+    match argument {
+        None => match crate::optimize::state() {
+            Some(s) => {
+                for line in crate::optimize::describe(&s) {
+                    reply.dim(line);
+                }
+            }
+            None => reply.dim(po_i18n::t!("optimize.usage")),
+        },
+        // `/optimize apply`: the run just ended; `/optimize apply <model>`: the one kept for it.
+        // Reading what was kept probes the cards and the engine: off the session's thread.
+        Some("apply" | "appliquer") => {
+            let model = rest.first().map(|m| (*m).to_owned());
+            let result = tokio::task::spawn_blocking(move || match model {
+                Some(m) => crate::optimize::apply_saved(&m),
+                None => crate::optimize::apply(),
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            match result {
+                Ok(text) => reply.accent(text),
+                Err(e) => reply.warn(e),
+            }
+        }
+        Some("list" | "liste") => {
+            for line in tokio::task::spawn_blocking(crate::optimize::listing).await.unwrap_or_default() {
+                reply.dim(line);
+            }
+        }
+        // The kept best measured again on the engine build used now (in the background,
+        // followed with `/optimize`), or back to the build it was optimized with.
+        Some("check" | "verifier" | "vérifier") => match rest.first().map(|m| (*m).to_owned()) {
+            Some(model) => match tokio::task::spawn_blocking(move || crate::optimize::start_check(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(()) => reply.dim(po_i18n::t!("optimize.check_started")),
+                Err(e) => reply.warn(e),
+            },
+            None => reply.warn(po_i18n::t!("optimize.usage")),
+        },
+        Some("back" | "retour") => match rest.first().map(|m| (*m).to_owned()) {
+            Some(model) => match tokio::task::spawn_blocking(move || crate::optimize::engine_back(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(text) => reply.accent(text),
+                Err(e) => reply.warn(e),
+            },
+            None => reply.warn(po_i18n::t!("optimize.usage")),
+        },
+        Some("show" | "voir") if rest.is_empty() => reply.warn(po_i18n::t!("optimize.usage")),
+        Some("show" | "voir") => match show_saved(rest.first().copied()).await {
+            Some(s) => {
+                for line in crate::optimize::describe(&s) {
+                    reply.dim(line);
+                }
+            }
+            None => reply.warn(po_i18n::t!("optimize.never", model = rest.first().copied().unwrap_or(""))),
+        },
+        Some("stop" | "arreter" | "arrêter") => {
+            if crate::optimize::state_or_newer().is_some_and(|s| s.running) {
+                crate::optimize::cancel();
+                reply.dim(po_i18n::t!("optimize.stopping"));
+            } else {
+                reply.dim(po_i18n::t!("optimize.nothing_runs"));
+            }
+        }
+        Some(model) => {
+            let context = rest.iter().find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024));
+            let full = rest.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
+            let vision = rest.iter().any(|w| matches!(*w, "vision" | "images"));
+            match crate::optimize::start_named(model, context, full, vision) {
+                Ok(models) => {
+                    for model in models {
+                        reply.accent(po_i18n::t!("optimize.starting", model = model));
+                    }
+                }
+                Err(e) => reply.warn(e),
+            }
+        }
+    }
 }
 
 /// `/replay`: the task a pack's model is doing, done again by other models (see
@@ -402,9 +561,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             }
         },
         "/auto" | "/auto-bypass" | "/autobypass" | "/plan" | "/builder" | "/build" | "/bypass" => {
-            let mode = po_agent::work_mode::WorkMode::parse(&command[1..]).unwrap_or(po_agent::work_mode::WorkMode::Build);
-            agent.work_mode().set(mode);
-            reply.accent(t!("cmd.workmode.set", mode = mode.label()));
+            work_mode(&agent.work_mode(), command, argument, &mut reply);
         }
         "/reflexion" | "/réflexion" | "/effort" => effort(agent, argument, rest.first().copied(), &mut reply),
         "/temperature" | "/température" => temperature(agent, argument, &mut reply),
@@ -467,14 +624,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         "/criteres" | "/critères" | "/criteria" => criteria(agent, argument, &rest, &mut reply),
         "/serveur" | "/server" => server(agent, argument, &mut reply).await,
         "/instructions" => {
-            if extras.instructions.is_empty() {
-                reply.plain(t!("cmd.instructions.none"));
-            }
-            for file in &extras.instructions {
-                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                reply.item(name, file.parent().map(|p| p.display().to_string()).unwrap_or_default());
-            }
-            reply.dim(t!("cmd.instructions.note"));
+            instructions(extras, &mut reply);
         }
         "/compacter" | "/compact" => {
             reply.dim(t!("cmd.compact.running"));
@@ -508,85 +658,10 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
         }
         "/mcp" => mcp(agent, extras, argument, &rest, &mut reply).await,
         "/studio" => studio(&mut reply).await,
-        "/bench" | "/bancs" => {
-            for line in crate::bench::listing() {
-                reply.dim(line);
-            }
-            reply.dim(po_i18n::t!("bench.usage"));
-        }
+        "/bench" | "/bancs" => bench(&mut reply),
         // `/optimize` where it stands, `/optimize <model> [64k] [full]` starts it (in the
         // background), `/optimize apply` keeps the best, `/optimize stop`.
-        "/optimize" | "/optimiser" => match argument {
-            None => match crate::optimize::state() {
-                Some(s) => {
-                    for line in crate::optimize::describe(&s) {
-                        reply.dim(line);
-                    }
-                }
-                None => reply.dim(po_i18n::t!("optimize.usage")),
-            },
-            // `/optimize apply`: the run just ended; `/optimize apply <model>`: the one kept for it.
-            // Reading what was kept probes the cards and the engine: off the session's thread.
-            Some("apply" | "appliquer") => {
-                let model = rest.first().map(|m| (*m).to_owned());
-                let result = tokio::task::spawn_blocking(move || match model {
-                    Some(m) => crate::optimize::apply_saved(&m),
-                    None => crate::optimize::apply(),
-                })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
-                match result {
-                    Ok(text) => reply.accent(text),
-                    Err(e) => reply.warn(e),
-                }
-            }
-            Some("list" | "liste") => {
-                for line in tokio::task::spawn_blocking(crate::optimize::listing).await.unwrap_or_default() {
-                    reply.dim(line);
-                }
-            }
-            // The kept best measured again on the engine build used now (in the background,
-            // followed with `/optimize`), or back to the build it was optimized with.
-            Some("check" | "verifier" | "vérifier") => match rest.first().map(|m| (*m).to_owned()) {
-                Some(model) => match tokio::task::spawn_blocking(move || crate::optimize::start_check(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
-                    Ok(()) => reply.dim(po_i18n::t!("optimize.check_started")),
-                    Err(e) => reply.warn(e),
-                },
-                None => reply.warn(po_i18n::t!("optimize.usage")),
-            },
-            Some("back" | "retour") => match rest.first().map(|m| (*m).to_owned()) {
-                Some(model) => match tokio::task::spawn_blocking(move || crate::optimize::engine_back(&model)).await.unwrap_or_else(|e| Err(e.to_string())) {
-                    Ok(text) => reply.accent(text),
-                    Err(e) => reply.warn(e),
-                },
-                None => reply.warn(po_i18n::t!("optimize.usage")),
-            },
-            Some("show" | "voir") => match show_saved(rest.first().copied()).await {
-                Some(s) => {
-                    for line in crate::optimize::describe(&s) {
-                        reply.dim(line);
-                    }
-                }
-                None => reply.warn(po_i18n::t!("optimize.never", model = rest.first().copied().unwrap_or(""))),
-            },
-            Some("stop" | "arreter" | "arrêter") => {
-                crate::optimize::cancel();
-                reply.dim(po_i18n::t!("optimize.stopping"));
-            }
-            Some(model) => {
-                let context = rest.iter().find_map(|w| w.strip_suffix('k').and_then(|k| k.parse::<u32>().ok()).map(|k| k * 1024));
-                let full = rest.iter().any(|w| matches!(*w, "full" | "complet" | "complete"));
-                let vision = rest.iter().any(|w| matches!(*w, "vision" | "images"));
-                match crate::optimize::start_named(model, context, full, vision) {
-                    Ok(models) => {
-                        for model in models {
-                            reply.accent(po_i18n::t!("optimize.starting", model = model));
-                        }
-                    }
-                    Err(e) => reply.warn(e),
-                }
-            }
-        },
+        "/optimize" | "/optimiser" => optimize(argument, &rest, &mut reply).await,
         // `/diagnose`: the last problem met (a start, an install), the PC and the engine's log given
         // to the session's model - local, unless `/diagnose cloud` says otherwise: asked by the user,
         // never sent by itself.
@@ -720,13 +795,19 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 // seconds when the model is loaded again.
                 crate::unload::run(agent, local, &mut reply).await;
             }
-            Some(id) if id.starts_with(po_agent::pack::PICK_PREFIX) => crate::packs_cmd::select(agent, id, &mut reply).await,
+            Some(id) if id.starts_with(po_agent::pack::PICK_PREFIX) => {
+                local.default_settled = po_local::prefs::LocalPrefs::load().default_model;
+                local.auto = true;
+                crate::packs_cmd::select(agent, id, &mut reply).await;
+            }
             Some("auto") | None => {
                 crate::setup::cancel();
                 po_tui::control::mirror().loading(None);
                 po_tui::set_progress(None);
                 agent.set_pack(None);
                 agent.router_mut().pin(None);
+                local.default_settled = po_local::prefs::LocalPrefs::load().default_model;
+                local.auto = true;
                 reply.dim(t!("cmd.model.auto"));
             }
             // Brings back into memory the model unloaded (or the one named): one tap on the phone.
@@ -790,6 +871,8 @@ fn router_id(agent: &Agent, id: &str) -> Option<String> {
 
 async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, reply: &mut Reply) {
     use po_i18n::t;
+    local.auto = false;
+    local.default_settled = po_local::prefs::LocalPrefs::load().default_model;
     // A start of the default model under way in the background gives way to the choice: asked to
     // stop, and waited for - it watches the same flag as the start below.
     if crate::setup::is_running() {
@@ -1159,7 +1242,7 @@ async fn statusline(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply
             describe(reply);
             reply.section(t!("cmd.statusline.available"));
             for (id, what) in statusline::BUILTINS {
-                reply.item(*id, *what);
+                reply.item(*id, statusline_what(id).unwrap_or(what));
             }
             reply.dim(t!("cmd.statusline.usage"));
         }
@@ -1197,6 +1280,26 @@ async fn statusline(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply
             }
         }
     }
+}
+
+/// What a built-in value of the status line shows, in the interface's language (the list given to
+/// the model stays in English).
+fn statusline_what(id: &str) -> Option<&'static str> {
+    use po_i18n::t;
+    Some(match id {
+        "time" => t!("cmd.statusline.what.time"),
+        "project" => t!("cmd.statusline.what.project"),
+        "branch" => t!("cmd.statusline.what.branch"),
+        "diff" => t!("cmd.statusline.what.diff"),
+        "context" => t!("cmd.statusline.what.context"),
+        "prefill" => t!("cmd.statusline.what.prefill"),
+        "generation" => t!("cmd.statusline.what.generation"),
+        "tokens" => t!("cmd.statusline.what.tokens"),
+        "cost" => t!("cmd.statusline.what.cost"),
+        "model" => t!("cmd.statusline.what.model"),
+        "local_share" => t!("cmd.statusline.what.local_share"),
+        _ => return None,
+    })
 }
 
 /// `/theme [name]`: the colors of the terminal interface (the phone has its own).
@@ -1479,7 +1582,7 @@ async fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, 
     let Some(wanted) = wanted else {
         reply.section(t!("cmd.resume.title"));
         for (i, saved) in sessions.iter().enumerate().take(20) {
-            let date = saved.saved_at.get(..16).unwrap_or(&saved.saved_at).replace('T', " ");
+            let date = local_time(&saved.saved_at);
             let cached = crate::kv::current().is_some_and(|s| s.holds(&saved.id));
             reply.item(
                 format!("{} · {}", i + 1, saved.title),
@@ -2242,8 +2345,20 @@ fn permissions(extras: &Extras, argument: Option<&str>, rule: &str, reply: &mut 
         _ => None,
     };
     if let Some(deny) = deny {
-        match po_tools::rules::add(&extras.workspace, deny, rule) {
-            Ok(file) => reply.accent(t!("cmd.permissions.added", rule = rule.trim(), file = file.display())),
+        let Some(rule) = po_tools::rules::normal(rule) else {
+            reply.warn(t!("cmd.permissions.invalid"));
+            return;
+        };
+        match po_tools::rules::add(&extras.workspace, deny, &rule) {
+            Ok(file) => reply.accent(t!("cmd.permissions.added", rule = rule, file = file.display())),
+            Err(err) => reply.warn(err),
+        }
+        return;
+    }
+    if matches!(argument, Some("retirer" | "supprimer" | "remove")) {
+        match po_tools::rules::remove(&extras.workspace, rule) {
+            Ok(files) if files.is_empty() => reply.warn(t!("cmd.permissions.no_rule", rule = rule.trim())),
+            Ok(files) => files.iter().for_each(|file| reply.accent(t!("cmd.permissions.removed", rule = rule.trim(), file = file.display()))),
             Err(err) => reply.warn(err),
         }
         return;
@@ -2273,7 +2388,12 @@ fn permissions(extras: &Extras, argument: Option<&str>, rule: &str, reply: &mut 
 /// back as they were, and the conversation as it stood before.
 fn rewind(agent: &mut Agent, argument: Option<&str>, reply: &mut Reply) {
     use po_i18n::t;
-    let n = argument.and_then(|a| a.parse::<usize>().ok()).unwrap_or(1);
+    // A word that is not a number undoes nothing: taken for 1, it undid a turn nobody asked to.
+    let n = match argument.map(str::parse::<usize>) {
+        None => 1,
+        Some(Ok(n)) if n > 0 => n,
+        Some(_) => return reply.warn(t!("cmd.rewind.usage")),
+    };
     let Some(done) = po_tools::checkpoint::rewind(n) else {
         reply.warn(t!("cmd.rewind.nothing"));
         return;

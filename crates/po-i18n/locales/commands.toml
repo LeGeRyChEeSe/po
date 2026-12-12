@@ -49,8 +49,8 @@ Modèles
   /engines [strata|llama]  serveurs de modèles locaux : trouvés, modèles, conseils, démarrer, dossiers
   /local [n|stop|status]  modèles GGUF de la machine, démarrage, arrêt
   /local unload <n>       décharge un modèle sans arrêter le serveur
-  /local dossier <chemin> ajoute un dossier de modèles GGUF (retenu pour les sessions suivantes)
-  /local serveur <chemin> choisit le binaire llama-server
+  /local dir <chemin>     ajoute un dossier de modèles GGUF (retenu pour les sessions suivantes)
+  /local server <chemin>  choisit le binaire llama-server
   /server [unload|load]   état du serveur local (Strata : VRAM, débit, MTP)
 Sous-agents
   /agents                 sous-agents, modèle de chacun, parallélisme
@@ -75,7 +75,7 @@ Outils
   /skills [reload]        compétences disponibles (.po/skills, .claude/skills)
   /memory [forget <name>]   ce que Po retient de lui-même, pour ce projet et partout
   /rewind [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
-  /permissions [allow|deny <rule>]  règles durables : toujours autorisé, toujours refusé
+  /permissions [allow|deny|remove <rule>]  règles durables : toujours autorisé, toujours refusé
 Dictée vocale (whisper.cpp, désactivée par défaut)
   /voice                  état de la dictée
   /voice on|off           active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
@@ -168,7 +168,7 @@ Tools
   /skills [reload]        available skills (.po/skills, .claude/skills)
   /memory [forget <name>]   what Po remembers by itself, for this project and everywhere
   /rewind [n]             undoes the last turn (or the last n): files and conversation
-  /permissions [allow|deny <rule>]  lasting rules: always allowed, always refused
+  /permissions [allow|deny|remove <rule>]  lasting rules: always allowed, always refused
 Voice dictation (whisper.cpp, off by default)
   /voice                  dictation status
   /voice on|off           turn dictation on or off (\"dictate\" button under the input, F3)
@@ -951,7 +951,7 @@ fr = "usage : /local unload <numéro>"
 en = "usage: /local unload <number>"
 
 [cmd.local.usage]
-fr = "usage : /local [numéro | stop | etat | decharge <n>]"
+fr = "usage : /local [numéro | stop | status | unload <n>]"
 en = "usage: /local [number | stop | status | unload <n>]"
 
 # /voix
@@ -1948,8 +1948,8 @@ fr = "Règle ajoutée : {rule} ({file})"
 en = "Rule added: {rule} ({file})"
 
 [cmd.permissions.hint]
-fr = "Une règle : outil, ou outil:motif (* pour n'importe quoi), ex. bash:cargo test*. Un refus l'emporte toujours. /permissions allow <règle> ou deny <règle>."
-en = "A rule: tool, or tool:pattern (* for anything), e.g. bash:cargo test*. A refusal always wins. /permissions allow <rule> or deny <rule>."
+fr = "Une règle : outil, ou outil:motif (* pour n'importe quoi), ex. bash:cargo test*. Un refus l'emporte toujours. /permissions allow, deny ou remove <règle>."
+en = "A rule: tool, or tool:pattern (* for anything), e.g. bash:cargo test*. A refusal always wins. /permissions allow, deny or remove <rule>."
 
 [cmd.rewind.to_usage]
 fr = "/rewind to <n> keep|undo : revenir au n-ième message (0 = le premier), en gardant ou en annulant les changements de fichiers"
@@ -1978,3 +1978,75 @@ en = "Conversation back to this message, file changes undone."
 [cmd.rewind.back_kept]
 fr = "Conversation revenue à ce message, ce qui a été fait reste en place."
 en = "Conversation back to this message; what was done stays."
+
+[cmd.rewind.usage]
+fr = "/rewind [n] : n est le nombre de tours à annuler (1 sans rien). Rien n'a été annulé."
+en = "/rewind [n]: n is the number of turns to undo (1 when left out). Nothing was undone."
+
+[cmd.permissions.invalid]
+fr = "Ce n'est pas une règle : outil, ou outil:motif (ex. bash:cargo test*). Rien n'est ajouté."
+en = "Not a rule: tool, or tool:pattern (e.g. bash:cargo test*). Nothing was added."
+
+[cmd.permissions.removed]
+fr = "Règle retirée : {rule} ({file})"
+en = "Rule removed: {rule} ({file})"
+
+[cmd.permissions.no_rule]
+fr = "Aucune règle « {rule} » - /permissions pour la liste"
+en = "No rule \"{rule}\" - /permissions for the list"
+
+[cmd.turn.as_it_started]
+fr = "au début de ce tour"
+en = "as this turn started"
+
+[cmd.voice.unknown_language]
+fr = "« {language} » n'est pas une langue connue de whisper : fr, en, de, es… ou auto"
+en = "\"{language}\" is not a language whisper knows: fr, en, de, es… or auto"
+
+[profile.save_usage]
+fr = "donnez un nom : /model settings save <nom>"
+en = "give a name: /model settings save <name>"
+
+[cmd.statusline.what.time]
+fr = "heure, HH:MM"
+en = "current time, HH:MM"
+
+[cmd.statusline.what.project]
+fr = "dossier où Po a été lancé"
+en = "folder Po was started in"
+
+[cmd.statusline.what.branch]
+fr = "branche git"
+en = "current git branch"
+
+[cmd.statusline.what.diff]
+fr = "lignes ajoutées (vert) et retirées (rouge) depuis le dernier commit"
+en = "lines added (green) and removed (red) since the last commit"
+
+[cmd.statusline.what.context]
+fr = "contexte occupé par la conversation, sur la fenêtre du modèle"
+en = "context used by the conversation, out of the model's window"
+
+[cmd.statusline.what.prefill]
+fr = "vitesse de lecture du dernier appel, tokens/s"
+en = "prompt reading speed of the last call, tokens/s"
+
+[cmd.statusline.what.generation]
+fr = "vitesse d'écriture, tokens/s"
+en = "generation speed, tokens/s"
+
+[cmd.statusline.what.tokens]
+fr = "tokens de la session"
+en = "tokens used by the session"
+
+[cmd.statusline.what.cost]
+fr = "dépense de la session sur les modèles cloud"
+en = "money spent on cloud models in this session"
+
+[cmd.statusline.what.model]
+fr = "modèle de la session"
+en = "model of the session"
+
+[cmd.statusline.what.local_share]
+fr = "part du travail faite par les modèles locaux"
+en = "share of the work done by local models"

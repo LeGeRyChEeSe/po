@@ -658,6 +658,12 @@ fn status_screen(cmd: &str, token: Option<&str>) -> Menu {
 }
 
 fn account_screen(cmd: &str, token: Option<&str>) -> Menu {
+    let back = format!("{cmd} menu");
+    // Nobody connected: nothing to check nor to leave.
+    if token.is_none() {
+        let items = vec![Item::run(t!("rc.account.connect"), cmd.to_owned()), back_item(cmd, "menu")];
+        return Menu::new(t!("rc.main.account"), items).note(t!("rc.account.none")).live().back(back);
+    }
     let login = token.and_then(login_name);
     let note = match &login {
         Some(login) => t!("rc.account.as", login = login),
@@ -668,7 +674,7 @@ fn account_screen(cmd: &str, token: Option<&str>) -> Menu {
         Item::run(t!("menu.rc.logout"), format!("{cmd} logout")).detail(t!("rc.account.logout_hint")),
         back_item(cmd, "menu"),
     ];
-    Menu::new(t!("rc.main.account"), items).note(note).live().back(format!("{cmd} menu")).at(2)
+    Menu::new(t!("rc.main.account"), items).note(note).live().back(back).at(2)
 }
 
 fn devices_screen(cmd: &str) -> Menu {

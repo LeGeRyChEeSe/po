@@ -34,6 +34,12 @@ pub struct Settings {
     pub microphone: Option<String>,
 }
 
+/// Whether whisper knows this spoken language (`auto`: it finds it by itself).
+pub fn knows_language(code: &str) -> bool {
+    const CODES: &str = "auto en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue";
+    CODES.split(' ').any(|c| c == code)
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self { enabled: false, gpu: None, model: "small".into(), language: "fr".into(), microphone: None }

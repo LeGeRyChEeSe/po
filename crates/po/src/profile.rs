@@ -247,10 +247,13 @@ pub fn command(agent: &mut Agent, words: &[&str], reply: &mut Reply) {
                 }
                 return;
             }
-            let text = "";
             let mut profile = prefs.model(&model);
-            if !profile.set(single, text) {
-                reply.warn(t!("engines.profile.refused", key = single, value = text));
+            if !profile.set(single, "") {
+                if matches!(*single, "sauver" | "save" | "sauvegarder") {
+                    reply.warn(t!("profile.save_usage"));
+                } else {
+                    reply.warn(t!("profile.not_found", name = single));
+                }
                 return;
             }
             *prefs.model_mut(&model) = profile;

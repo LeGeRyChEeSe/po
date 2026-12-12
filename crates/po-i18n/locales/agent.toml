@@ -122,7 +122,7 @@ en = "the model replied {n} times in a row without calling a tool or ending its 
 
 [agent.notice.output_cut_again]
 fr = "réponse encore coupée après deux reprises - demander la suite, ou /effort low"
-en = "response still cut after two resumes - ask for the rest, or /reflexion low"
+en = "response still cut after two resumes - ask for the rest, or /effort low"
 
 [agent.notice.stopped_without_answer]
 fr = "Je m'arrête sans avoir pu terminer ma réponse. Dites « continue » pour que je reprenne, ou reformulez votre demande."

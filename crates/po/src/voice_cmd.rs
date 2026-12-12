@@ -64,6 +64,7 @@ pub async fn command(argument: Option<&str>, rest: &[&str], reply: &mut Reply) {
             _ => reply.warn(t!("cmd.voice.usage_engine")),
         },
         Some("langue" | "language") => match rest.first() {
+            Some(language) if !voice::knows_language(language) => reply.warn(t!("cmd.voice.unknown_language", language = language)),
             Some(language) => {
                 settings.language = language.to_string();
                 save(&settings, reply);
@@ -88,7 +89,7 @@ pub async fn command(argument: Option<&str>, rest: &[&str], reply: &mut Reply) {
                 reply.plain(format!("{mic}{mark}"));
             }
         }
-        Some("micro") => {
+        Some("micro" | "mic") => {
             let name = rest.join(" ");
             settings.microphone = (!name.is_empty() && name != "auto").then_some(name);
             save(&settings, reply);

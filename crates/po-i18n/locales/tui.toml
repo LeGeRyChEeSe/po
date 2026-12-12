@@ -274,7 +274,7 @@ en = "remote control unavailable (the local server could not start)"
 
 [tui.toast.voice_off]
 fr = "dictée désactivée - /voice on (et /voice install la première fois)"
-en = "dictation is off - /voix on (and /voix installer the first time)"
+en = "dictation is off - /voice on (and /voice install the first time)"
 
 [tui.toast.voice_nothing]
 fr = "dictée : rien d'entendu"
@@ -450,15 +450,15 @@ en = "ffmpeg not found in PATH (it records the microphone)"
 
 [tui.voice.no_whisper]
 fr = "whisper.cpp ({flavor}) n'est pas installé - /voice install"
-en = "whisper.cpp ({flavor}) is not installed - /voix installer"
+en = "whisper.cpp ({flavor}) is not installed - /voice install"
 
 [tui.voice.no_whisper_short]
 fr = "whisper.cpp n'est pas installé - /voice install"
-en = "whisper.cpp is not installed - /voix installer"
+en = "whisper.cpp is not installed - /voice install"
 
 [tui.voice.no_model]
 fr = "modèle {model} absent - /voice install"
-en = "model {model} is missing - /voix installer"
+en = "model {model} is missing - /voice install"
 
 [tui.voice.no_microphone]
 fr = "aucun micro trouvé par ffmpeg"
@@ -490,7 +490,7 @@ en = "expand or collapse reasoning and tools"
 
 [tui.shortcut.settings]
 fr = "réglages, même pendant un tour (aussi /settings)"
-en = "settings, even during a turn (also /parametres)"
+en = "settings, even during a turn (also /settings)"
 
 [tui.shortcut.palette]
 fr = "palette : chercher une commande ou un réglage"
@@ -1485,3 +1485,7 @@ en = "Sent to Po Labs."
 [tui.labs.undone_apart]
 fr = "Changement annulé."
 en = "Change undone."
+
+[tui.menu.note_more]
+fr = "… PgPréc/PgSuiv : le reste du texte"
+en = "… PgUp/PgDn: the rest of the text"

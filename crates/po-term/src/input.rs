@@ -1057,7 +1057,7 @@ mod tests {
     fn an_undeclared_control_is_ignored() {
         let mut editor = LineEditor::new();
         type_text(&mut editor, "x");
-        assert_eq!(editor.apply(Key::Ctrl('z'), &SHORTCUTS), Step::Ignored);
+        assert_eq!(editor.apply(Key::Ctrl('y'), &SHORTCUTS), Step::Ignored);
         assert_eq!(editor.buffer(), "x");
     }
 

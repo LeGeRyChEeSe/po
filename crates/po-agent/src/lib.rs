@@ -3818,6 +3818,8 @@ impl Agent {
         let mut said = false;
         // What it wrote since then: a `done` whose `answer` repeats it is not shown twice.
         let mut said_text = String::new();
+        // Said once a turn: in a small window, every step shortens again.
+        let mut shrunk_said = false;
         // A silent `done` was already sent back once this turn.
         let mut silent_done_seen = false;
         // The turn must never end in silence: `answered` turns true only when the model hands
@@ -3862,6 +3864,7 @@ impl Agent {
                 if self
                     .session
                     .shrink_to(target_window.saturating_sub(RESERVE_TOKENS + beyond_history))
+                    && !std::mem::replace(&mut shrunk_said, true)
                 {
                     sink(AgentEvent::Notice(po_i18n::t!("agent.notice.messages_shrunk").to_owned()));
                 }
@@ -3953,6 +3956,7 @@ impl Agent {
                 if self
                     .session
                     .shrink_to(model.context_window.saturating_sub(RESERVE_TOKENS + beyond_history))
+                    && !std::mem::replace(&mut shrunk_said, true)
                 {
                     sink(AgentEvent::Notice(po_i18n::t!("agent.notice.messages_shrunk").to_owned()));
                 }

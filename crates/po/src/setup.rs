@@ -896,6 +896,12 @@ pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> b
     let prefs = LocalPrefs::load();
     let Some(ref default_name) = prefs.default_model else { return false; };
     if agent.router().get(default_name).is_some() {
+        // Once: a choice made since (`/model auto`, another model) stands.
+        if local.default_settled.as_ref() == Some(default_name) {
+            return false;
+        }
+        local.default_settled = Some(default_name.clone());
+        local.auto = false;
         if agent.router().pinned() != Some(default_name.as_str()) {
             agent.router_mut().pin(Some(default_name.clone()));
             return true;
@@ -905,13 +911,13 @@ pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> b
     let strata_port = local.engines.strata_server.as_ref().filter(|s| s.config.model_name == *default_name).map(|s| s.port);
     if let Some(port) = strata_port {
         crate::engines_ui::register_strata(agent, &mut local.engines, default_name, port).await;
-        agent.router_mut().pin(Some(default_name.clone()));
+        settle(agent, local, default_name);
         return true;
     }
     let live_port = local.engines.report.as_ref().and_then(|r| r.strata_live.iter().find(|l| l.model == *default_name && l.loaded).map(|l| l.port));
     if let Some(port) = live_port {
         crate::engines_ui::register_strata(agent, &mut local.engines, default_name, port).await;
-        agent.router_mut().pin(Some(default_name.clone()));
+        settle(agent, local, default_name);
         return true;
     }
     if let Some(supervisor) = &local.supervisor
@@ -937,10 +943,21 @@ pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> b
         });
         agent.attach(default_name.clone(), std::sync::Arc::new(po_provider::OpenAiProvider::local("llama.cpp", base_url).with_effort_in_template_kwargs(true)));
         agent.settings.model_defaults.insert(default_name.clone(), crate::engines_ops::session_defaults(&profile));
-        agent.router_mut().pin(Some(default_name.clone()));
+        settle(agent, local, default_name);
         return true;
     }
     false
+}
+
+/// The default model just put in the session's router: the session's model, unless the user gave
+/// the choice back to the router.
+fn settle(agent: &mut Agent, local: &mut LocalManager, name: &str) {
+    let chosen_auto = local.auto && local.default_settled.as_deref() == Some(name);
+    local.default_settled = Some(name.to_owned());
+    if !chosen_auto {
+        local.auto = false;
+        agent.router_mut().pin(Some(name.to_owned()));
+    }
 }
 
 #[cfg(test)]

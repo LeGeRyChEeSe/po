@@ -105,6 +105,7 @@ async fn menu_in(line: &str, agent: &mut Agent, local: &mut LocalManager, extras
                 for value in [0.0f32, 0.2, 0.4, 0.6, 0.7, 0.8, 1.0] {
                     items.push(Item::run(format!("{value}"), format!("{cmd} {value}")).current(now.is_some_and(|n| (n - value).abs() < 1e-3)));
                 }
+                mark_other(&mut items, now, |v| v.to_string(), cmd);
                 items.push(Item::fill(t!("menu.other_value"), format!("{cmd} ")));
                 Menu::new(t!("menu.temperature"), items).note(t!("menu.temperature_note"))
             })
@@ -141,7 +142,11 @@ async fn menu_in(line: &str, agent: &mut Agent, local: &mut LocalManager, extras
         }),
         "/modele" | "/model" | "/modèle" => {
             // Unloading is a command, not a choice in the list: it goes through as typed.
-            let unload = matches!(arg, Some("decharger" | "décharger" | "unload" | "stop" | "annuler" | "cancel"));
+            // Loading again and naming the model too.
+            let command = matches!(
+                arg,
+                Some("decharger" | "décharger" | "unload" | "stop" | "annuler" | "cancel" | "charger" | "load" | "recharger" | "reload" | "nom" | "name" | "renommer" | "rename")
+            );
             // The models installed and not running too (a Strata config, its variants, a
             // llama.cpp file): chosen here, they start - switching models is one choice.
             if local.engines.report.is_none() {
@@ -155,7 +160,7 @@ async fn menu_in(line: &str, agent: &mut Agent, local: &mut LocalManager, extras
                 .filter(|name| agent.router().get(name).is_none())
                 .collect();
             let packs = po_agent::pack::Packs::load();
-            let known = unload
+            let known = command
                 || arg.is_some_and(|a| a == "auto" || agent.router().get(a).is_some() || installed.iter().any(|n| n == a) || packs.get(a).is_some() && a.starts_with(po_agent::pack::PICK_PREFIX));
             choose(arg, known, || {
                 let in_pack = agent.pack().map(|p| p.id.clone());
@@ -180,11 +185,7 @@ async fn menu_in(line: &str, agent: &mut Agent, local: &mut LocalManager, extras
                     items.push(Item::run(name, format!("{cmd} {name}")).detail(t!("menu.model.to_start")));
                 }
                 items.push(Item::run(t!("menu.model.settings"), format!("{cmd} settings")).detail(t!("menu.model.settings_detail")));
-                let mut menu = Menu::new(t!("menu.model"), items);
-                if let Some(typed) = arg {
-                    menu = menu.note(t!("menu.unknown", value = typed));
-                }
-                menu
+                Menu::new(t!("menu.model"), items)
             })
         }
         "/local" => local_menu(cmd, arg, rest, local, fresh),
@@ -242,7 +243,7 @@ async fn menu_in(line: &str, agent: &mut Agent, local: &mut LocalManager, extras
 /// during it, they still offer their menu (the agent is busy then). In both languages.
 const DURING_A_TURN: &[&str] = &[
     "/thinking", "/effort", "/effort budget", "/temperature", "/verbosity", "/rigor", "/theme", "/mode", "/model",
-    "/delegation", "/language", "/lang", "/labs", "/labs timer", "/criteria", "/criteria remove", "/shortcut",
+    "/pack", "/delegation", "/language", "/lang", "/labs", "/labs timer", "/criteria", "/criteria remove", "/shortcut",
     "/shortcut labs", "/shortcut pause", "/cache", "/cache limit", "/cache days", "/statusline", "/server", "/skills",
     "/agents show", "/agents model", "/agents parallel", "/agents remove", "/agents create", "/mcp", "/mcp enable",
     "/mcp keep", "/mcp remove", "/voice", "/voice engine", "/voice model", "/voice language", "/profile",
@@ -279,16 +280,31 @@ pub async fn turn_menus(agent: &mut Agent, local: &mut LocalManager, extras: &Ex
     out
 }
 
+/// The menu, saying first that what was typed is not one of its choices.
+fn refused(menu: Menu, typed: Option<&str>) -> Menu {
+    let Some(typed) = typed else { return menu };
+    let said = t!("menu.unknown", value = typed);
+    let note = match &menu.note {
+        Some(note) => format!("{said}\n{note}"),
+        None => said,
+    };
+    menu.note(note)
+}
+
+/// The value in force when the list does not hold it: added after the others, marked.
+fn mark_other<N: std::fmt::Display + Copy>(items: &mut Vec<Item>, now: Option<N>, label: impl Fn(N) -> String, command: &str) {
+    if let Some(now) = now.filter(|_| !items.iter().any(|i| i.current)) {
+        items.push(Item::run(label(now), format!("{command} {now}")).current(true));
+    }
+}
+
 /// A menu when the argument is missing or unknown, saying so in the latter case.
 fn choose(arg: Option<&str>, known: bool, menu: impl FnOnce() -> Menu) -> Option<Menu> {
     if known {
         return None;
     }
     let built = menu();
-    Some(match arg {
-        Some(typed) if built.note.is_none() => built.note(t!("menu.unknown", value = typed)),
-        _ => built,
-    })
+    Some(refused(built, arg))
 }
 
 fn labs(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
@@ -373,7 +389,7 @@ fn resume(cmd: &str, arg: Option<&str>, agent: &Agent, extras: &Extras) -> Optio
         .iter()
         .enumerate()
         .map(|(i, saved)| {
-            let date = saved.saved_at.get(..16).unwrap_or(&saved.saved_at).replace('T', " ");
+            let date = crate::commands::local_time(&saved.saved_at);
             Item::run(&saved.title, format!("{cmd} {}", i + 1)).detail(format!("{date} · {}", t!("cmd.resume.exchanges", n = saved.exchange_count())))
         })
         .collect();
@@ -393,7 +409,8 @@ fn shortcut(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                     Item::run(what, format!("{cmd} {name}")).detail(shortcut(name).label())
                 })
                 .collect(),
-        )),
+        ))
+        .map(|m| refused(m, arg)),
         Some(action) if rest.is_empty() => Some(
             Menu::new(
                 t!("menu.shortcut"),
@@ -420,6 +437,7 @@ fn effort(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Option<
             for n in [1024u32, 2048, 4096, 8192, 16384] {
                 items.push(Item::run(t!("menu.tokens", n = n), format!("{cmd} budget {n}")).current(now == Some(n)));
             }
+            mark_other(&mut items, now, |n| t!("menu.tokens", n = n), &format!("{cmd} budget"));
             items.push(Item::fill(t!("menu.other_value"), format!("{cmd} budget ")));
             Some(Menu::new(t!("menu.effort.budget"), items))
         }
@@ -461,6 +479,7 @@ fn cache(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                 .iter()
                 .map(|n| Item::run(if quota { t!("menu.gb", n = n) } else { t!("menu.days", n = n) }, format!("{cmd} {which} {n}")).current(now == Some(*n)))
                 .collect();
+            mark_other(&mut items, now, |n| if quota { t!("menu.gb", n = n) } else { t!("menu.days", n = n) }, &format!("{cmd} {which}"));
             items.push(Item::fill(t!("menu.other_value"), format!("{cmd} {which} ")));
             Some(Menu::new(if quota { t!("menu.cache.limit") } else { t!("menu.cache.days") }, items))
         }
@@ -495,7 +514,7 @@ fn criteria(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Optio
             }
             let mut items = Vec::new();
             remove_items(&mut items);
-            Some(Menu::new(t!("menu.criteria"), items))
+            Some(refused(Menu::new(t!("menu.criteria"), items), rest.first().copied()))
         }
         _ => None,
     }
@@ -513,6 +532,10 @@ fn local_menu(cmd: &str, arg: Option<&str>, rest: &[&str], local: &mut LocalMana
     let active = local.active_model_id.clone();
     let models: Vec<(usize, String, bool)> = local.catalog.iter().enumerate().map(|(i, e)| (i + 1, e.label(), e.plan.viable)).collect();
     if unload {
+        // Nothing to unload: the command says so, rather than an empty list.
+        if models.is_empty() {
+            return None;
+        }
         let items = models
             .into_iter()
             .map(|(n, label, _)| {
@@ -559,6 +582,7 @@ fn agents(cmd: &str, arg: Option<&str>, rest: &[&str], agent: &Agent) -> Option<
         Some(sub @ ("retirer" | "supprimer" | "remove")) if rest.is_empty() => pick(sub, t!("menu.agents.remove"), true),
         Some(sub @ ("modele" | "modèle" | "model")) => match rest {
             [] => pick(sub, t!("menu.agents.model"), false),
+            [name] if !profiles.iter().any(|p| p.name == *name) => pick(sub, t!("menu.agents.model"), false).map(|m| refused(m, Some(name))),
             [name] => {
                 let set = agent.subagent_settings.models.get(*name).cloned();
                 let mut items = vec![
@@ -668,22 +692,25 @@ async fn voice(cmd: &str, arg: Option<&str>, rest: &[&str]) -> Option<Menu> {
                 Item::run(t!("menu.voice.gpu_auto"), format!("{cmd} {sub} gpu")).current(settings.gpu.is_some()).detail(settings.gpu.map(|g| format!("GPU {g}")).unwrap_or_default()),
                 Item::fill(t!("menu.voice.gpu_n"), format!("{cmd} {sub} gpu ")),
             ],
-        )),
+        ))
+        .map(|m| refused(m, rest.first().copied())),
         Some(sub @ ("modele" | "modèle" | "model")) if !matches!(rest.first(), Some(&("small" | "base" | "turbo"))) => Some(Menu::new(
             t!("menu.voice.model"),
             [("small", t!("menu.voice.small")), ("base", t!("menu.voice.base")), ("turbo", t!("menu.voice.turbo"))]
                 .into_iter()
                 .map(|(m, what)| Item::run(m, format!("{cmd} {sub} {m}")).detail(what).current(settings.model == m))
                 .collect(),
-        )),
-        Some(sub @ ("langue" | "language")) if rest.is_empty() => Some(Menu::new(
+        ))
+        .map(|m| refused(m, rest.first().copied())),
+        Some(sub @ ("langue" | "language")) if !rest.first().is_some_and(|l| po_tui::voice::knows_language(l)) => Some(Menu::new(
             t!("menu.voice.language"),
             [("fr", "Français"), ("en", "English"), ("auto", t!("menu.voice.lang_auto"))]
                 .into_iter()
                 .map(|(code, name)| Item::run(name, format!("{cmd} {sub} {code}")).current(settings.language == code))
                 .collect(),
-        )),
-        Some("micro") if rest.is_empty() => {
+        ))
+        .map(|m| refused(m, rest.first().copied())),
+        Some("micro" | "mic") if rest.is_empty() => {
             let mics = po_tui::voice::microphones().await;
             let mut items = vec![Item::run(t!("cmd.voice.automatic"), format!("{cmd} micro auto")).current(settings.microphone.is_none())];
             for mic in mics {

@@ -87,12 +87,14 @@ pub struct Menu {
     pub busy: bool,
     /// The command line that opened it, set by the interface: what a live menu is built from.
     pub source: String,
+    /// First line shown of a note too tall for the screen (PgUp and PgDn walk it).
+    pub note_from: usize,
 }
 
 impl Menu {
     pub fn new(title: impl Into<String>, items: Vec<Item>) -> Self {
         let selected = items.iter().position(|i| i.current).unwrap_or(0);
-        Self { title: title.into(), note: None, items, selected, back: None, live: false, busy: false, source: String::new() }
+        Self { title: title.into(), note: None, items, selected, back: None, live: false, busy: false, source: String::new(), note_from: 0 }
     }
 
     pub fn note(mut self, note: impl Into<String>) -> Self {
@@ -137,6 +139,7 @@ impl Menu {
             new.selected = label
                 .and_then(|l| new.items.iter().position(|i| i.label == l))
                 .unwrap_or(self.selected.min(new.items.len().saturating_sub(1)));
+            new.note_from = self.note_from;
         }
         *self = new;
     }
@@ -149,6 +152,15 @@ impl Menu {
         self.items.get(self.selected)
     }
 
+    /// PgUp and PgDn: five items in a long list; in a short one, the note above it.
+    pub fn page(&mut self, delta: i32) {
+        if self.items.len() > 5 {
+            return self.move_by(delta);
+        }
+        let last = self.note.as_deref().map_or(0, |n| n.lines().count().saturating_sub(1)) as i64;
+        self.note_from = (self.note_from as i64 + i64::from(delta)).clamp(0, last) as usize;
+    }
+
     pub fn move_by(&mut self, delta: i32) {
         let last = self.items.len().saturating_sub(1) as i64;
         self.selected = (self.selected as i64 + i64::from(delta)).clamp(0, last) as usize;
@@ -159,6 +171,7 @@ impl Menu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Move(i32),
+    Page(i32),
     Choose,
     /// A digit: that item, at once.
     Pick(usize),
@@ -176,8 +189,8 @@ pub fn map_key(key: KeyEvent) -> Key {
         (KeyCode::Char('c'), true) => Key::Close,
         (KeyCode::Up, _) | (KeyCode::Char('k'), false) => Key::Move(-1),
         (KeyCode::Down, _) | (KeyCode::Char('j'), false) => Key::Move(1),
-        (KeyCode::PageUp, _) => Key::Move(-5),
-        (KeyCode::PageDown, _) => Key::Move(5),
+        (KeyCode::PageUp, _) => Key::Page(-5),
+        (KeyCode::PageDown, _) => Key::Page(5),
         (KeyCode::Enter | KeyCode::Right | KeyCode::Char(' '), _) => Key::Choose,
         (KeyCode::Char(c @ '1'..='9'), false) => Key::Pick(c as usize - '1' as usize),
         (KeyCode::Esc | KeyCode::Left | KeyCode::Char('q'), _) => Key::Close,

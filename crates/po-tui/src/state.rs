@@ -330,6 +330,13 @@ impl Transcript {
         &self.lines
     }
 
+    /// Rewrites the text of the line at an absolute position, if it is still there.
+    pub fn set_text_at(&mut self, position: usize, text: String) {
+        if let Some(line) = position.checked_sub(self.dropped).and_then(|i| self.lines.get_mut(i)) {
+            line.text = sanitize(&text);
+        }
+    }
+
     /// Replaces the text of the last line. Used to rewrite the current line while an answer
     /// arrives in fragments.
     pub fn replace_last(&mut self, text: String) {
