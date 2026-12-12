@@ -36,6 +36,12 @@ pub enum ContentBlock {
         name: String,
         input: serde_json::Value,
     },
+    /// What was really exchanged where the history keeps a tidier message: the call that ended the
+    /// turn, a note answered. Sent in place of the message to a local server only, which goes on
+    /// from its cache when the text is the one it knows; shown nowhere, counted nowhere.
+    Exchange {
+        messages: Vec<Message>,
+    },
     /// Result handed back to the model. `tool_use_id` must repeat the `id` of the matching `ToolUse`.
     ToolResult {
         tool_use_id: String,

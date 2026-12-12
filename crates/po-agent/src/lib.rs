@@ -1966,6 +1966,30 @@ pub struct Agent {
     /// When this conversation was last saved to disk (see `park_in_background` and the saves
     /// between the steps of a long turn).
     last_parked: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Held while something else than the conversation uses the server's slot (a title, a Po Labs
+    /// question, a save): the conversation's next request waits until its cache is back.
+    aside: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// A request beside the conversation, on the slot that holds it: the conversation's cache is
+/// saved before and loaded back after (see [`Agent::beside`]).
+struct Beside {
+    parking: Option<(Arc<dyn Parking>, String)>,
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Beside {
+    async fn run<T>(self, request: impl std::future::Future<Output = T>) -> T {
+        let parked = match &self.parking {
+            Some((parking, key)) => parking.park(key).await,
+            None => false,
+        };
+        let answer = request.await;
+        if let Some((parking, key)) = self.parking.filter(|_| parked) {
+            parking.unpark(&key).await;
+        }
+        answer
+    }
 }
 
 /// What `/state` reports about Po's perception of the session.
@@ -2046,6 +2070,7 @@ impl Agent {
             last_reply_cut: false,
             friction_recorder: None,
             last_parked: Arc::new(std::sync::Mutex::new(None)),
+            aside: Arc::default(),
             orchestrator: None,
             profiles: subagents::builtins(),
             subagent_settings: SubagentSettings::default(),
@@ -2076,9 +2101,10 @@ impl Agent {
     /// Request that has the model write a session title, ready to go without borrowing the
     /// agent: the interface launches it in the background after the first exchange.
     ///
-    /// It reuses the system prompt, tools and history identically, then adds the request: on a
-    /// single-slot server it starts from the conversation's cache and does not wipe it - a
-    /// separate prompt would force the next turn to reread everything.
+    /// It reuses the system prompt, tools and history identically, then adds the request, so it
+    /// starts from the conversation's cache. Not every engine can go back to where the
+    /// conversation was afterwards (Strata's Qwen4 cannot: the next message read 97k tokens
+    /// again), so a long one is saved before and loaded back after.
     pub fn title_job(&self) -> Option<impl std::future::Future<Output = Option<String>> + Send + 'static> {
         let model = self.session_model()?;
         let provider = self.providers.get(&model.id).cloned()?;
@@ -2092,8 +2118,9 @@ impl Agent {
             &self.settings,
             Completion::new(model.clone(), self.session.system.clone(), messages).with_tools(self.main_tools(&model)),
         );
+        let beside = self.beside(&model)?;
         Some(async move {
-            let response = provider.complete(&request).await.ok()?;
+            let response = beside.run(provider.complete(&request)).await.ok()?;
             clean_title(&response.message.visible_text())
         })
     }
@@ -2107,9 +2134,10 @@ impl Agent {
     ) -> Option<impl std::future::Future<Output = Result<String, String>> + Send + 'static> {
         let model = self.session_model()?;
         let provider = self.providers.get(&model.id).cloned()?;
+        let beside = self.beside(&model)?;
         let request = apply_settings(&self.settings, Completion::new(model, system.to_owned(), vec![Message::user(prompt)]));
         Some(async move {
-            provider.complete(&request).await.map(|r| r.message.visible_text()).map_err(|e| e.to_string())
+            beside.run(provider.complete(&request)).await.map(|r| r.message.visible_text()).map_err(|e| e.to_string())
         })
     }
 
@@ -2345,6 +2373,26 @@ impl Agent {
         self.parking.as_ref().map(|(_, p)| p.clone())
     }
 
+    /// Takes the slot for a request beside the conversation, from now on: the conversation's own
+    /// next request waits for it. `None` when one is already running.
+    fn beside(&self, model: &ModelSpec) -> Option<Beside> {
+        let turn = self.aside.clone().try_lock_owned().ok()?;
+        let parking = self
+            .parking
+            .as_ref()
+            .filter(|(endpoint, _)| {
+                *endpoint == endpoint_key(model) && self.session.estimated_prompt_tokens() >= PARK_MIN_TOKENS
+            })
+            .zip(self.session_key.clone())
+            .map(|((_, parking), key)| (parking.clone(), key));
+        Some(Beside { parking, _turn: turn })
+    }
+
+    /// Waits until the conversation has the server's slot back (see [`Self::beside`]).
+    pub async fn slot_back(&self) {
+        let _ = self.aside.lock().await;
+    }
+
     /// Parks this conversation if it is worth it; returns the key to unpark with. `jobs`
     /// subagents are about to run on `endpoint`: fewer than its slots leave the slot that holds
     /// the conversation alone (the server gives each request a free slot), as many take them all.
@@ -2372,7 +2420,9 @@ impl Agent {
         }
         let parking = parking.clone();
         let last = self.last_parked.clone();
+        let aside = self.aside.clone();
         tokio::spawn(async move {
+            let _turn = aside.lock().await;
             if parking.park(&key).await {
                 *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
             }
@@ -2388,7 +2438,9 @@ impl Agent {
             return false;
         };
         let parking = parking.clone();
+        let aside = self.aside.clone();
         tokio::spawn(async move {
+            let _turn = aside.lock().await;
             parking.unpark(&key).await;
         });
         true
@@ -3934,6 +3986,7 @@ impl Agent {
             };
             // Empty, it is not a repeat: a call the server dropped (a wrong name) - asked again.
             let restated = answering_note && !response.message.has_tool_use() && !response.message.visible_text().trim().is_empty();
+            let as_written = response.message.clone();
             if restated {
                 response.message.content.retain(|b| !matches!(b, ContentBlock::Text { .. }));
             }
@@ -4008,6 +4061,10 @@ impl Agent {
             }
             if done_alone {
                 let (mut message, mut answer) = without_done(&response.message);
+                let ended = {
+                    let id = as_written.tool_uses().next().map(|(id, _, _)| id.to_owned()).unwrap_or_default();
+                    Message::tool_results(result_blocks(&[ToolOutcome::ok(&id, "Turn ended.")]))
+                };
                 // Seen on Strata (2026-11-29): the reply written, then `done` carrying it again.
                 let written = format!("{said_text}\n{final_text}");
                 if answer.as_deref().is_some_and(|a| written.contains(a)) {
@@ -4022,19 +4079,19 @@ impl Agent {
                     final_text.push_str(&answer);
                 }
                 if message.content.iter().any(|b| matches!(b, ContentBlock::Text { text } if !text.trim().is_empty())) {
+                    message.content.push(ContentBlock::Exchange { messages: vec![as_written, ended] });
                     self.session.push(message);
                 } else if self.session.messages.last().is_some_and(is_end_note) {
                     // A bare `done` answering the note: the turn ends on the words before it.
-                    self.session.messages.pop();
+                    self.drop_note(vec![as_written, ended]);
                 } else {
                     // Nothing to show for it: kept with its result, so the history stays whole.
-                    self.session.push(response.message.clone());
-                    let id = response.message.tool_uses().next().map(|(id, _, _)| id.to_owned()).unwrap_or_default();
-                    self.session.push(Message::tool_results(result_blocks(&[ToolOutcome::ok(&id, "Turn ended.")])));
+                    self.session.push(as_written);
+                    self.session.push(ended);
                 }
             } else if restated {
                 // The turn ends on the reply before the note: neither the note nor the repeat stays.
-                self.session.messages.pop();
+                self.drop_note(vec![as_written]);
             } else {
                 self.session.push(response.message.clone());
             }
@@ -6014,11 +6071,31 @@ impl Agent {
         }
     }
 
+    /// Takes the note that ends the history out of it: the turn ends on the reply before it, which
+    /// keeps the exact exchange (the note, then `answer`) for a local server's cache.
+    fn drop_note(&mut self, answer: Vec<Message>) {
+        let Some(note) = self.session.messages.pop() else { return };
+        if let Some(reply) = self.session.messages.last_mut().filter(|m| m.role == po_core::Role::Assistant) {
+            // Several notes in a row: the reply already carries what came before.
+            let before = reply.content.iter().position(|b| matches!(b, ContentBlock::Exchange { .. })).map(|at| reply.content.remove(at));
+            let mut messages = match before {
+                Some(ContentBlock::Exchange { messages }) => messages,
+                _ => vec![reply.clone()],
+            };
+            messages.push(note);
+            messages.extend(answer);
+            reply.content.push(ContentBlock::Exchange { messages });
+        }
+    }
+
     async fn call(
         &mut self,
         model: &ModelSpec,
         sink: &mut (impl FnMut(AgentEvent) + Send),
     ) -> Result<po_core::CompletionResponse, AgentError> {
+        if model.origin.is_local() {
+            self.slot_back().await;
+        }
         let provider = self
             .providers
             .get(&model.id)
@@ -8427,6 +8504,26 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 3);
     }
 
+    #[tokio::test]
+    async fn a_title_gives_the_slot_back_before_the_next_message() {
+        let (mut h, _keep) = harness(BudgetMode::Offline);
+        let (local, seen) = ScriptedProvider::new("local", vec![text_reply("read"), text_reply("Reading notes"), text_reply("ok")]);
+        h.agent.attach("qwen-local", local);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        h.agent.set_parking("http://x", Arc::new(RecordingParking { seen: Arc::clone(&seen), log: Arc::clone(&log) }));
+        h.agent.session_key = Some("s1".into());
+        h.agent.turn(&"x".repeat(20_000), &mut |_| {}).await.unwrap();
+
+        // The message comes before the title has even started: it waits for it.
+        let title = h.agent.title_job().unwrap();
+        assert!(h.agent.title_job().is_none(), "one at a time");
+        let title = tokio::spawn(title);
+        h.agent.turn("next", &mut |_| {}).await.unwrap();
+        assert_eq!(title.await.unwrap().as_deref(), Some("Reading notes"));
+        assert_eq!(*log.lock().unwrap(), ["park s1 after 1", "unpark s1 after 2"]);
+        assert!(seen.lock().unwrap()[2].messages.last().unwrap().visible_text().contains("next"));
+    }
+
     /// On a server of two slots: one subagent takes the free slot and leaves the conversation's,
     /// two take both.
     async fn parking_log_on_two_slots(tasks: usize) -> Vec<String> {
@@ -9201,6 +9298,45 @@ mod tests {
         assert_eq!(last.role, Role::Assistant);
         assert!(!last.has_tool_use(), "no call left without a result for the next turn");
         assert_eq!(last.visible_text(), "Tout est prêt.");
+    }
+
+    /// A local engine goes on from its cache only when the conversation comes back as it was: each
+    /// request of a session starts with the whole one before it, whatever the history shows.
+    #[tokio::test]
+    async fn the_exact_exchange_is_kept_beside_the_tidy_history() {
+        let (mut h, _keep) = harness(BudgetMode::MaxQuality);
+        // (as they come: the scripted provider answers the notes by itself)
+        let cloud = Deaf(Mutex::new(vec![
+                // `done` with the answer in it; words then a bare `done`; words said twice.
+                tool_call_reply("d1", DONE, json!({"answer": "Prêt."})),
+                text_reply("Voilà."),
+                tool_call_reply("d2", DONE, json!({})),
+                text_reply("Fini."),
+                text_reply("Fini, encore."),
+            ]));
+        h.agent.attach("opus", Arc::new(cloud));
+        for message in ["un", "deux", "trois"] {
+            h.agent.turn(message, &mut |_| {}).await.unwrap();
+        }
+        let exact = |message: &Message| -> Vec<Message> {
+            message
+                .content
+                .iter()
+                .find_map(|b| match b {
+                    ContentBlock::Exchange { messages } => Some(messages.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| vec![message.clone()])
+        };
+        let shown: Vec<_> = h.agent.session.messages.iter().map(|m| m.visible_text()).collect();
+        assert_eq!(shown.len(), 6, "{shown:?}");
+        assert_eq!([&shown[1], &shown[3], &shown[5]], ["Prêt.", "Voilà.", "Fini."]);
+
+        let sent: Vec<Message> = h.agent.session.messages.iter().flat_map(exact).collect();
+        let calls: Vec<_> = sent.iter().flat_map(|m| m.tool_uses().map(|(id, _, _)| id.to_owned())).collect();
+        assert_eq!(calls, ["d1", "d2"], "every `done` goes back as it was called");
+        assert_eq!(sent.iter().filter(|m| is_end_note(m)).count(), 2, "and the notes it answered");
+        assert_eq!(sent.last().unwrap().visible_text(), "Fini, encore.");
     }
 
     #[tokio::test]

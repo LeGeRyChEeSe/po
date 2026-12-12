@@ -27,7 +27,9 @@ po-remote = { path = "crates/po-remote" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: a tool call goes back to the model as it wrote it; sorted arguments are another
+# text, and a local server reads the whole conversation again.
+serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "io-util", "sync", "fs", "signal"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

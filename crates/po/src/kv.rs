@@ -174,6 +174,7 @@ pub async fn park_on_exit(agent: &po_agent::Agent) {
     if agent.session.estimated_prompt_tokens() < kvstore::MIN_TOKENS {
         return;
     }
+    agent.slot_back().await;
     if let (Some(parking), Some(key)) = (agent.parking(), &agent.session_key) {
         parking.park(key).await;
     }

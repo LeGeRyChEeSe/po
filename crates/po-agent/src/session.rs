@@ -156,7 +156,21 @@ impl Session {
     /// Size of the request about to be sent: the estimate, corrected by [`Self::prompt_overhead`].
     /// `tools` is what that request will declare.
     pub fn request_tokens(&self, model_id: &str, tools: u32) -> u32 {
-        self.counted_tokens(tools) + self.prompt_overhead(model_id)
+        self.counted_tokens(tools) + self.prompt_overhead(model_id) + self.last_reasoning()
+    }
+
+    /// Unsigned reasoning of the last reply. A local server gets it back with the conversation
+    /// and no measure covers it yet: earlier reasoning is already in [`Self::prompt_overhead`].
+    fn last_reasoning(&self) -> u32 {
+        let Some(reply) = self.messages.iter().rev().find(|m| m.role == po_core::Role::Assistant) else { return 0 };
+        reply
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Thinking { text, signature: None } => estimate_tokens(text),
+                _ => 0,
+            })
+            .sum()
     }
 
     /// Po's own count of the request about to be sent, *without* the server's correction: what
@@ -239,6 +253,11 @@ impl Session {
         // and the text a call carries (a file to write) count too: they are what weighs most in
         // an agentic turn, and clipping text alone left four files read in full untouched
         // (observed: "no model available" right after "large messages reduced").
+        // The exact exchanges would bring back what is cut here; the server reads it all again
+        // after this anyway.
+        for message in &mut self.messages {
+            message.content.retain(|block| !matches!(block, ContentBlock::Exchange { .. }));
+        }
         for max_chars in [8_000usize, 2_000] {
             for message in &mut self.messages {
                 for block in &mut message.content {
@@ -333,7 +352,7 @@ fn message_tokens(message: &Message) -> u32 {
         .map(|block| match block {
             ContentBlock::ToolUse { input, name, .. } => estimate_tokens(&input.to_string()) + estimate_tokens(name),
             ContentBlock::Image { .. } => 1500,
-            ContentBlock::Thinking { signature: None, .. } => 0,
+            ContentBlock::Thinking { signature: None, .. } | ContentBlock::Exchange { .. } => 0,
             other => estimate_tokens(other.as_text()),
         })
         .sum()
@@ -789,7 +808,8 @@ mod tests {
             role: Role::Assistant,
             content: vec![ContentBlock::Thinking { text: "x".repeat(40_000), signature: None }],
         });
-        assert!(session.estimated_prompt_tokens() < 100, "never sent back over the OpenAI format");
+        assert!(session.estimated_prompt_tokens() < 100, "what the server measured covers it, when it is sent back");
+        assert!(session.request_tokens("m", 0) > 9000, "the last reply's is not measured yet");
         session.messages[0].content =
             vec![ContentBlock::Thinking { text: "x".repeat(40_000), signature: Some("sig".into()) }];
         assert!(session.estimated_prompt_tokens() > 9000, "a signed one is sent back");

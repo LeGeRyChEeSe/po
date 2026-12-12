@@ -93,7 +93,7 @@ impl OpenAiProvider {
     }
 
     fn body_for(&self, request: &Completion) -> Value {
-        let mut body = to_wire(request);
+        let mut body = wire_body(request, self.local);
         // The session setting wins over the provider's, but is only sent to a local server.
         // With a thinking budget, the budget carries low/medium/high: the level itself would change
         // the prompt template, and the server would reread the whole conversation (measured on
@@ -309,13 +309,23 @@ impl Provider for OpenAiProvider {
 
 /// Builds the request body. A pure function: this is what we test, not the network.
 pub fn to_wire(request: &Completion) -> Value {
+    wire_body(request, false)
+}
+
+/// The request body, with the model's past reasoning when `reasoning` (a local server).
+///
+/// A local model's state covers what it wrote, reasoning included, and engines like Strata's
+/// Qwen4 can only go on from that exact text: left out, the whole conversation was read again at
+/// every step (measured 2026-12-12: 63 s at 121k tokens). The server's template still decides
+/// what it shows the model. A remote API never gets it: some reject the field.
+fn wire_body(request: &Completion, reasoning: bool) -> Value {
     let mut messages = Vec::new();
 
     if !request.system.is_empty() {
         messages.push(json!({"role": "system", "content": request.system}));
     }
     for message in &request.messages {
-        push_wire_messages(&mut messages, message);
+        push_wire_messages(&mut messages, message, reasoning);
     }
 
     let mut body = json!({
@@ -362,7 +372,18 @@ fn tool_to_wire(tool: &ToolSpec) -> Value {
     })
 }
 
-fn push_wire_messages(out: &mut Vec<Value>, message: &Message) {
+fn push_wire_messages(out: &mut Vec<Value>, message: &Message, reasoning: bool) {
+    if reasoning
+        && let Some(exchanged) = message.content.iter().find_map(|block| match block {
+            ContentBlock::Exchange { messages } => Some(messages),
+            _ => None,
+        })
+    {
+        for message in exchanged {
+            push_wire_messages(out, message, reasoning);
+        }
+        return;
+    }
     // Tool results are not user messages in this format: each one becomes a `tool` role
     // message. Grouping them would lose the correspondence with the calls, and the model
     // would answer off target.
@@ -446,6 +467,19 @@ fn push_wire_messages(out: &mut Vec<Value>, message: &Message) {
     wire["content"] = if text.is_empty() { Value::Null } else { json!(text) };
     if !tool_calls.is_empty() {
         wire["tool_calls"] = json!(tool_calls);
+    }
+    if reasoning && matches!(message.role, Role::Assistant) {
+        let thought: String = message
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Thinking { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !thought.is_empty() {
+            wire["reasoning_content"] = json!(thought);
+        }
     }
     out.push(wire);
 }
@@ -947,6 +981,58 @@ mod tests {
         request.reasoning_effort = Some("none".into());
         request.thinking_tokens = None;
         assert_eq!(local.body_for(&request)["reasoning_effort"], "none", "switching thinking off still goes");
+    }
+
+    #[test]
+    fn past_reasoning_goes_back_to_a_local_server_only() {
+        let request = request_for(vec![
+            Message::user("read it"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::Thinking { text: "The file first.".into(), signature: None },
+                    ContentBlock::ToolUse { id: "c1".into(), name: "read".into(), input: json!({"path": "a"}) },
+                ],
+            },
+        ]);
+        let local = OpenAiProvider::local("strata", "http://127.0.0.1:1/v1").body_for(&request);
+        assert_eq!(local["messages"][2]["reasoning_content"], "The file first.");
+        let remote = OpenAiProvider::new("openai", "https://api.example.com/v1", None).body_for(&request);
+        assert!(remote["messages"][2].get("reasoning_content").is_none());
+    }
+
+    #[test]
+    fn the_exact_exchange_goes_to_a_local_server_only() {
+        let call = Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::ToolUse { id: "d".into(), name: "done".into(), input: json!({"answer": "Ready."}) }],
+        };
+        let mut tidy = Message::assistant("Ready.");
+        tidy.content.push(ContentBlock::Exchange {
+            messages: vec![call, Message::tool_results(vec![ContentBlock::tool_result("d", "Turn ended.")])],
+        });
+        let request = request_for(vec![Message::user("x"), tidy, Message::user("y")]);
+        let roles = |body: &Value| -> Vec<String> {
+            body["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap().to_owned()).collect()
+        };
+        let local = OpenAiProvider::local("strata", "http://127.0.0.1:1/v1").body_for(&request);
+        assert_eq!(roles(&local), ["system", "user", "assistant", "tool", "user"]);
+        assert_eq!(local["messages"][2]["tool_calls"][0]["function"]["name"], "done");
+        let remote = OpenAiProvider::new("openai", "https://api.example.com/v1", None).body_for(&request);
+        assert_eq!(roles(&remote), ["system", "user", "assistant", "user"]);
+        assert_eq!(remote["messages"][2]["content"], "Ready.");
+    }
+
+    #[test]
+    fn a_call_goes_back_with_its_arguments_in_the_order_the_model_wrote_them() {
+        let written = r#"{"path":"a.txt","offset":400,"limit":200}"#;
+        let body = json!({"choices": [{"message": {"tool_calls": [
+            {"id": "c1", "function": {"name": "read", "arguments": written}}]}, "finish_reason": "tool_calls"}]});
+        let reply = from_wire("strata", &body.to_string()).unwrap();
+        // Through the session file too: a resumed conversation is the same text.
+        let kept: Message = serde_json::from_str(&serde_json::to_string(&reply.message).unwrap()).unwrap();
+        let wire = to_wire(&request_for(vec![Message::user("x"), kept]));
+        assert_eq!(wire["messages"][2]["tool_calls"][0]["function"]["arguments"], written);
     }
 
     #[test]

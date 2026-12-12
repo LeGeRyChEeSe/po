@@ -144,6 +144,8 @@ fn message_to_wire(message: &Message) -> Option<Value> {
 
 fn block_to_wire(block: &ContentBlock) -> Option<Value> {
     Some(match block {
+        // A local server's matter (see `ContentBlock::Exchange`): the tidy message goes out.
+        ContentBlock::Exchange { .. } => return None,
         ContentBlock::Text { text } if text.is_empty() => return None,
         ContentBlock::Text { text } => json!({"type": "text", "text": text}),
         ContentBlock::Thinking { text, signature } => {
