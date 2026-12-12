@@ -861,6 +861,28 @@ pub async fn run(
     // and a resumed session keeps its own instead of being saved again as a copy.
     let mut session_id: Option<String> = Some(po_agent::store::generate_id());
     let workspace_path = std::env::current_dir().map_err(|e| e.to_string())?;
+    // Open in another Po: taken over from the phone's side, never opened twice.
+    let mut resume = resume;
+    if !headless {
+        let wanted = match &resume {
+            Resume::No => None,
+            Resume::Last => store.latest_for(&workspace_path).map(|s| s.id),
+            Resume::Id(id) => Some(id.clone()),
+        };
+        if let Some(id) = wanted {
+            match crate::handover::take(&id).await {
+                Ok(left) => {
+                    left.take_up();
+                    // The one taken, saved last or not.
+                    resume = Resume::Id(id);
+                }
+                Err(why) => {
+                    println!("{}  {why}{}", palette.warn, palette.reset);
+                    resume = Resume::No;
+                }
+            }
+        }
+    }
     match &resume {
         Resume::No => {}
         Resume::Last => match store.latest_for(&workspace_path) {
@@ -1177,12 +1199,15 @@ pub async fn run(
                 po_tui::labs::hand_over(&id);
                 relaunch(&id);
             }
+            // Saved before anything is asked: left on the question below, this Po no longer has the
+            // session, and the phone may already go on with it - saved after the answer, the old
+            // conversation would replace what was done since.
+            let a = &mut host.autosave;
+            persist(&a.store, &agent, &a.workspace, a.mode, &palette, &mut a.id);
             // A session driven from the phone, or a terminal one closed from it, has no one at the
             // keyboard to answer the question.
             let _ = crate::background::handle_session_exit(&mut host.local, &mut agent, !headless).await;
             crate::kv::park_on_exit(&agent).await;
-            let a = &mut host.autosave;
-            persist(&a.store, &agent, &a.workspace, a.mode, &palette, &mut a.id);
             let ledger = &agent.session.ledger;
             if ledger.total_tokens() > 0 {
                 println!("{}", po_i18n::t!("chat.session.ledger", ledger = ledger));
@@ -1296,9 +1321,10 @@ pub async fn run(
         }
     }
 
+    // Before the question, as in full screen: the phone may go on with the session meanwhile.
+    persist(&store, &agent, &workspace_path, mode, &palette, &mut session_id);
     let _ = crate::background::handle_session_exit(&mut local, &mut agent, !non_interactive).await;
     crate::kv::park_on_exit(&agent).await;
-    persist(&store, &agent, &workspace_path, mode, &palette, &mut session_id);
 
     let ledger = &agent.session.ledger;
     if ledger.total_tokens() > 0 {
@@ -2381,9 +2407,9 @@ mod tests {
                 continue;
             };
             let letter = letter.to_ascii_lowercase();
-            // Ctrl+C and Ctrl+D belong to line editing, not to control; Ctrl+O (expand) and
-            // Ctrl+K (palette) only make sense on a laid-out screen.
-            if matches!(letter, 'c' | 'd' | 'o' | 'k') {
+            // Those of line editing, which both have (the arrows with Ctrl among them), are not
+            // control; Ctrl+O (expand) and Ctrl+K (palette) only make sense on a laid-out screen.
+            if !letter.is_ascii_alphabetic() || matches!(letter, 'c' | 'd' | 'u' | 'w' | 'z' | 'o' | 'k') {
                 continue;
             }
             assert!(SHORTCUTS.contains(&letter), "Ctrl+{letter} exists in the TUI but not in line mode");

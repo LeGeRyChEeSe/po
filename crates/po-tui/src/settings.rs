@@ -197,7 +197,7 @@ pub enum Target {
 /// Ctrl+K palette: a fuzzy search over commands and settings.
 #[derive(Debug, Clone, Default)]
 pub struct Finder {
-    pub query: String,
+    pub query: crate::Input,
     pub items: Vec<Item>,
     pub selected: usize,
 }
@@ -223,12 +223,12 @@ impl Finder {
         for (name, detail) in commands {
             items.push(Item { label: name.clone(), detail: detail.clone(), target: Target::Command(name.clone()) });
         }
-        Self { query: String::new(), items, selected: 0 }
+        Self { query: crate::Input::default(), items, selected: 0 }
     }
 
     /// Entries matching the search, best first.
     pub fn matches(&self) -> Vec<&Item> {
-        let query = fold(&self.query);
+        let query = fold(self.query.text());
         let mut scored: Vec<(u8, usize, &Item)> = self
             .items
             .iter()
@@ -252,14 +252,13 @@ impl Finder {
         scored.into_iter().map(|(_, _, item)| item).collect()
     }
 
-    pub fn type_char(&mut self, c: char) {
-        self.query.push(c);
-        self.selected = 0;
-    }
-
-    pub fn backspace(&mut self) {
-        self.query.pop();
-        self.selected = 0;
+    /// A key typed in the search: the list starts again from its best match when the text changed.
+    pub fn edit(&mut self, key: &crossterm::event::KeyEvent) {
+        let before = self.query.text().to_owned();
+        self.query.edit_key(key);
+        if self.query.text() != before {
+            self.selected = 0;
+        }
     }
 
     pub fn move_by(&mut self, delta: i32) {
@@ -347,13 +346,13 @@ mod tests {
         let commands = vec![("/cache".to_owned(), "server cache".to_owned()), ("/reflexion".to_owned(), "level".to_owned())];
         let mut f = Finder::new(&commands, &panel().tabs);
         for c in "reflex".chars() {
-            f.type_char(c);
+            f.edit(&crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c)));
         }
         let found: Vec<_> = f.matches().iter().map(|i| i.label.clone()).collect();
         assert_eq!(found[0], "Session › Réflexion", "{found:?}");
         assert!(found.contains(&"/reflexion".to_owned()));
         assert_eq!(f.chosen(), Some(Target::Setting { tab: 0, row: 0 }));
-        f.query = "zzz".into();
+        f.query = crate::Input::with_text("zzz");
         assert!(f.matches().is_empty());
     }
 }

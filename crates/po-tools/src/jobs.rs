@@ -316,6 +316,17 @@ pub fn mine() -> Vec<(Job, State)> {
     list().into_iter().filter(|(job, _)| job.owner == me).collect()
 }
 
+/// The running jobs of a Po that left its session to this one: their end is told here.
+pub fn take_over(from: u32) {
+    let Some(dir) = dir() else { return };
+    for (mut job, state) in list() {
+        if job.owner == Some(from) && state.running() {
+            job.owner = Some(std::process::id());
+            let _ = save(&dir, &job);
+        }
+    }
+}
+
 /// How many run now.
 pub fn running() -> usize {
     list().iter().filter(|(_, s)| s.running()).count()
@@ -515,7 +526,7 @@ impl crate::Tool for JobsTool {
 
 #[cfg(windows)]
 mod win {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FILETIME, GetLastError, HANDLE};
     use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, OpenJobObjectW, TerminateJobObject};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -569,18 +580,88 @@ mod win {
         ok.then(|| filetime(created))
     }
 
+    /// When a process started, read from the system's own list: needs no right over it.
+    #[cfg(target_pointer_width = "64")]
+    fn listed_creation(pid: u32) -> Option<u64> {
+        use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
+        // SYSTEM_PROCESS_INFORMATION, 64-bit: the next entry's offset, the creation time, the pid.
+        const CREATE_TIME: usize = 0x20;
+        const PROCESS_ID: usize = 0x50;
+        let mut buffer: Vec<u64> = vec![0; 128 * 1024];
+        let bytes = loop {
+            let size = buffer.len() * 8;
+            let mut needed = 0u32;
+            // SAFETY: the buffer is writable over `size` bytes, aligned on 8.
+            let status = unsafe { NtQuerySystemInformation(SystemProcessInformation, buffer.as_mut_ptr().cast(), size as u32, &mut needed) };
+            if status >= 0 {
+                break size;
+            }
+            if size >= 64 * 1024 * 1024 {
+                return None;
+            }
+            buffer.resize(buffer.len() * 2, 0);
+        };
+        let word = |at: usize| (at + 8 <= bytes).then(|| buffer[at / 8]);
+        let mut entry = 0;
+        loop {
+            if word(entry + PROCESS_ID)? == u64::from(pid) {
+                return word(entry + CREATE_TIME);
+            }
+            match word(entry)? as u32 as usize {
+                0 => return None,
+                next => entry += next,
+            }
+        }
+    }
+
+    #[cfg(not(target_pointer_width = "64"))]
+    fn listed_creation(_pid: u32) -> Option<u64> {
+        None
+    }
+
     pub fn alive(pid: u32, created: u64) -> bool {
         // SAFETY: the handle is checked, read, and closed once.
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if process.is_null() {
-                return false;
+                // Refused is not gone: a Po started as administrator, or over SSH (always elevated
+                // for an administrator's account), does not let itself be opened by one that is
+                // not - the service took each of those sessions for dead and hid it from the phone.
+                return GetLastError() == ERROR_ACCESS_DENIED && (created == 0 || listed_creation(pid) == Some(created));
             }
             let mut code = 0u32;
             let running = GetExitCodeProcess(process, &mut code) != 0 && code == STILL_ACTIVE;
             let same = created == 0 || creation_time(process as _) == Some(created);
             CloseHandle(process);
             running && same
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_system_list_tells_the_same_creation_time_as_the_process() {
+            use std::os::windows::io::AsRawHandle;
+            let mut child = std::process::Command::new("cmd").args(["/c", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+            assert_eq!(listed_creation(child.id()), creation_time(child.as_raw_handle()));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+
+        /// The kernel's own process can be opened by nobody: it runs all the same.
+        #[test]
+        fn a_process_that_refuses_to_be_opened_is_not_a_dead_one() {
+            let refused = unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, 4);
+                if handle.is_null() { GetLastError() == ERROR_ACCESS_DENIED } else { CloseHandle(handle); false }
+            };
+            if refused {
+                assert!(alive(4, 0));
+                assert!(!alive(4, 1), "another start than the one recorded: another process");
+            }
+            assert!(!alive(0xFFFF_FFF0, 0));
         }
     }
 }

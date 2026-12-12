@@ -50,6 +50,7 @@ mod friction;
 mod github;
 mod guardian;
 mod guardian_brain;
+mod handover;
 mod headless;
 mod instructions;
 mod kv;

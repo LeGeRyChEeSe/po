@@ -443,7 +443,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             }
             _ => cache(agent, argument, &mut reply).await,
         },
-        "/reprendre" | "/resume" => resume(agent, extras, argument, &rest.join(" "), &mut reply),
+        "/reprendre" | "/resume" => resume(agent, extras, argument, &rest.join(" "), &mut reply).await,
         "/nouveau" | "/clear" | "/new" => {
             let messages = agent.session.messages.len();
             start_new_session(agent, &po_agent::SessionStore::default_location(), &extras.workspace);
@@ -1463,7 +1463,7 @@ async fn cache(agent: &Agent, argument: Option<&str>, reply: &mut Reply) {
 
 /// `/resume`: the sessions of this project, most recent first; `/resume <n|words of the title>`
 /// switches to one - Po restarts on it, the current one being saved first.
-fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: &str, reply: &mut Reply) {
+async fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: &str, reply: &mut Reply) {
     use po_i18n::t;
     let store = po_agent::SessionStore::default_location();
     let sessions: Vec<_> = store
@@ -1498,9 +1498,17 @@ fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: 
         .ok()
         .and_then(|n| sessions.get(n.wrapping_sub(1)))
         .or_else(|| sessions.iter().find(|s| s.title.to_lowercase().contains(&wanted)))
-        // Listed from the summaries: only the chosen session is read in full.
-        .and_then(|summary| store.open(summary).ok());
-    match chosen {
+        .map(|summary| summary.id.clone());
+    // Open on the phone's side, it is taken over from there, its turn included.
+    let mut left = crate::handover::Left::default();
+    if let Some(id) = &chosen {
+        match crate::handover::take(id).await {
+            Ok(taken) => left = taken,
+            Err(why) => return reply.warn(why),
+        }
+    }
+    // Listed from the summaries: only the chosen session is read in full, as it was last saved.
+    match chosen.and_then(|id| store.load(&id).ok()) {
         Some(saved) => {
             // The session left behind is saved the way every save is made: under its own key (no
             // duplicate under a new id), with its title and goals. An empty one is not saved
@@ -1544,6 +1552,7 @@ fn resume(agent: &mut Agent, extras: &mut Extras, argument: Option<&str>, rest: 
             // Immediately synchronize the mirror so mobile clients receive Event::Reset with all messages!
             po_tui::control::mirror().sync(agent.session_key.as_deref(), &agent.session.messages, &agent.session.archive);
 
+            left.take_up();
             reply.accent(t!("cmd.resume.switching", title = saved.title));
         }
         None => reply.warn(t!("cmd.resume.not_found", query = wanted)),

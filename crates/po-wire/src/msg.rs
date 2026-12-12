@@ -1457,6 +1457,10 @@ pub struct Subscribe {
     pub since: u64,
 }
 
+/// Why a feed ends when the session goes on in another Po of the PC (the service follows it there;
+/// a phone never sees it).
+pub const HANDED_OVER: &str = "handed over";
+
 /// Frames of a feed stream, from the PC.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "feed", rename_all = "snake_case")]

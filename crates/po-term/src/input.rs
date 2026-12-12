@@ -46,6 +46,8 @@ pub struct LineEditor {
     browsing: Option<usize>,
     /// The line being edited, set aside while browsing the history.
     stashed: String,
+    /// Earlier states of the line, for Ctrl+Z.
+    undo: Vec<(String, usize)>,
     /// Escape sequences being reassembled.
     ///
     /// This state lives in the editor, not in the read loop: a shortcut returns control between
@@ -83,6 +85,12 @@ pub enum Key {
     End,
     Up,
     Down,
+    /// Ctrl+Left and Ctrl+Right (Alt too).
+    WordLeft,
+    WordRight,
+    /// Ctrl+Backspace and Ctrl+Delete.
+    EraseWord,
+    DeleteWord,
     /// Shift+Tab (`ESC [ Z`).
     BackTab,
 }
@@ -130,6 +138,28 @@ impl LineEditor {
 
     /// Absorbs a key. `shortcuts` lists the letters reserved by the caller.
     pub fn apply(&mut self, key: Key, shortcuts: &[char]) -> Step {
+        if key == Key::Ctrl('z') {
+            let Some((buffer, cursor)) = self.undo.pop() else { return Step::Ignored };
+            (self.buffer, self.cursor) = (buffer, cursor);
+            return Step::Redraw;
+        }
+        let before = (self.buffer.clone(), self.cursor);
+        let step = self.act(key, shortcuts);
+        match step {
+            Step::Done(_) if self.buffer.is_empty() => self.undo.clear(),
+            // A word at a time: the letters of one word are undone together.
+            _ if self.buffer != before.0 && !matches!(key, Key::Char(c) if !c.is_whitespace() && before.0[..before.1].ends_with(|p: char| !p.is_whitespace())) => {
+                self.undo.push(before);
+                if self.undo.len() > 200 {
+                    self.undo.remove(0);
+                }
+            }
+            _ => {}
+        }
+        step
+    }
+
+    fn act(&mut self, key: Key, shortcuts: &[char]) -> Step {
         match key {
             Key::Enter => {
                 let line = std::mem::take(&mut self.buffer);
@@ -172,8 +202,24 @@ impl LineEditor {
                 self.buffer.truncate(self.cursor);
                 Step::Redraw
             }
-            Key::Ctrl('w') => {
-                let start = self.previous_word();
+            Key::WordLeft => {
+                let start = self.word_start();
+                self.move_to(start)
+            }
+            Key::WordRight => {
+                let next = self.next_word();
+                self.move_to(next)
+            }
+            Key::DeleteWord => {
+                let next = self.next_word();
+                if next == self.cursor {
+                    return Step::Ignored;
+                }
+                self.buffer.replace_range(self.cursor..next, "");
+                Step::Redraw
+            }
+            Key::Ctrl('w') | Key::EraseWord => {
+                let start = if key == Key::EraseWord { self.word_start() } else { self.previous_word() };
                 if start == self.cursor {
                     return Step::Ignored;
                 }
@@ -257,6 +303,22 @@ impl LineEditor {
         }
     }
 
+    /// Where Ctrl+Left goes: the start of the word before the cursor, a sign (`/`, `.`) standing
+    /// apart from the words around it.
+    fn word_start(&self) -> usize {
+        let head = self.buffer[..self.cursor].trim_end();
+        let Some(kind) = head.chars().next_back().map(word_char) else { return 0 };
+        head.trim_end_matches(|c: char| !c.is_whitespace() && word_char(c) == kind).len()
+    }
+
+    /// Where Ctrl+Right goes: the start of the next word.
+    fn next_word(&self) -> usize {
+        let tail = &self.buffer[self.cursor..];
+        let kind = tail.chars().next().map(word_char);
+        let rest = tail.trim_start_matches(|c: char| !c.is_whitespace() && Some(word_char(c)) == kind);
+        self.buffer.len() - rest.trim_start().len()
+    }
+
     /// Walks the history. `direction` is -1 to go back, 1 to go forward.
     fn browse(&mut self, direction: i32) -> Step {
         if self.history.is_empty() {
@@ -285,6 +347,11 @@ impl LineEditor {
         self.cursor = self.buffer.len();
         Step::Redraw
     }
+}
+
+/// A character of a word, its apostrophe included.
+pub fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '\'' | '’')
 }
 
 /// Reads a line by arming raw mode, or falls back to `read_line` outside an interactive
@@ -650,6 +717,12 @@ fn decode_sequence(body: &str) -> Option<Key> {
         "H" | "1~" | "7~" => Key::Home,
         "F" | "4~" | "8~" => Key::End,
         "3~" => Key::Delete,
+        // With Ctrl (5) or Alt (3) held: by word.
+        "1;5D" | "1;3D" | "5D" => Key::WordLeft,
+        "1;5C" | "1;3C" | "5C" => Key::WordRight,
+        "1;5H" => Key::Home,
+        "1;5F" => Key::End,
+        "3;5~" | "3;3~" => Key::DeleteWord,
         "Z" => Key::BackTab,
         // The rest - cursor position, function keys, wheel - makes no sense here. We discard it
         // silently: better a key with no effect than a stray character.
@@ -659,7 +732,14 @@ fn decode_sequence(body: &str) -> Option<Key> {
 
 fn translate(raw: RawEvent) -> Option<Key> {
     if let Some(named) = raw.named {
-        return (named != Key::Escape).then_some(named);
+        return match named {
+            Key::Escape => None,
+            Key::Left if raw.ctrl => Some(Key::WordLeft),
+            Key::Right if raw.ctrl => Some(Key::WordRight),
+            Key::Backspace if raw.ctrl => Some(Key::EraseWord),
+            Key::Delete if raw.ctrl => Some(Key::DeleteWord),
+            named => Some(named),
+        };
     }
     let c = raw.character?;
     Some(match c {
@@ -667,6 +747,8 @@ fn translate(raw: RawEvent) -> Option<Key> {
         // return, `Ctrl+H` the erase. A terminal that interprets nothing sends them in this
         // form, and the user did press Enter.
         '\r' | '\n' => Key::Enter,
+        // The Windows console gives Ctrl+Backspace as 0x7F, Ctrl held.
+        '\u{7f}' if raw.ctrl => Key::EraseWord,
         '\u{7f}' | '\u{8}' => Key::Backspace,
         // 0x01..0x1A: the Ctrl combinations, as a terminal sends them.
         '\u{1}'..='\u{1a}' => Key::Ctrl((b'a' + c as u8 - 1) as char),
@@ -886,6 +968,37 @@ mod tests {
         decoder.feed(esc());
         assert_eq!(decoder.feed(raw('[')), None);
         assert_eq!(decoder.feed(raw('D')), Some(Key::Left));
+    }
+
+    #[test]
+    fn ctrl_arrows_go_by_word_however_the_terminal_sends_them() {
+        assert_eq!(decode_sequence("[1;5D"), Some(Key::WordLeft));
+        assert_eq!(decode_sequence("[1;5C"), Some(Key::WordRight));
+        assert_eq!(translate(RawEvent::named(Key::Left, true, false)), Some(Key::WordLeft));
+        let mut editor = LineEditor::new();
+        type_text(&mut editor, "ouvre l'été src/main.rs");
+        let mut stops = Vec::new();
+        while editor.apply(Key::WordLeft, &SHORTCUTS) == Step::Redraw {
+            stops.push(editor.buffer()[..editor.cursor()].chars().count());
+        }
+        assert_eq!(stops, [21, 20, 16, 15, 12, 6, 0]);
+        editor.apply(Key::WordRight, &SHORTCUTS);
+        editor.apply(Key::DeleteWord, &SHORTCUTS);
+        assert_eq!(editor.buffer(), "ouvre src/main.rs");
+        editor.apply(Key::EraseWord, &SHORTCUTS);
+        assert_eq!(editor.buffer(), "src/main.rs");
+    }
+
+    #[test]
+    fn ctrl_z_takes_back_the_last_change() {
+        let mut editor = LineEditor::new();
+        type_text(&mut editor, "un deux");
+        editor.apply(Key::Ctrl('u'), &SHORTCUTS);
+        assert_eq!(editor.buffer(), "");
+        editor.apply(Key::Ctrl('z'), &SHORTCUTS);
+        assert_eq!((editor.buffer(), editor.cursor()), ("un deux", 7));
+        editor.apply(Key::Ctrl('z'), &SHORTCUTS);
+        assert_eq!(editor.buffer(), "un ");
     }
 
     #[test]

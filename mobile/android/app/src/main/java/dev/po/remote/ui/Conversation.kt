@@ -403,7 +403,13 @@ fun ConversationScreen(state: AppState, screen: Screen.Conversation, snackbar: S
                     Suggestions(state)
                     Composer(state, readOnly)
                 } else {
-                    Text(stringResource(R.string.session_ended), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Ended on the PC (the terminal closed): it goes on from here, where it stopped.
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.session_ended), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { state.resumeSaved(screen.pc, screen.key) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.resume_here))
+                        }
+                    }
                 }
             }
         },

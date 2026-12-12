@@ -69,7 +69,7 @@ pub struct Pending {
     pub request: QuestionRequest,
     pub selected: usize,
     /// `Some`: the user is writing their own answer.
-    pub typing: Option<String>,
+    pub typing: Option<crate::Input>,
 }
 
 impl Pending {
@@ -94,17 +94,12 @@ impl Pending {
         let options = self.request.question.options.len();
         if let Some(text) = self.typing.as_mut() {
             match key.code {
-                KeyCode::Enter if !text.trim().is_empty() => return Some(Answer::Text(text.trim().to_owned())),
+                KeyCode::Enter if !text.is_empty() => return Some(Answer::Text(text.text().trim().to_owned())),
                 KeyCode::Esc => self.typing = None,
-                KeyCode::Backspace => {
-                    if text.pop().is_none() {
-                        self.typing = None;
-                    }
+                KeyCode::Backspace if text.text().is_empty() => self.typing = None,
+                _ => {
+                    text.edit_key(&key);
                 }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT) => {
-                    text.push(c)
-                }
-                _ => {}
             }
             return None;
         }
@@ -118,12 +113,12 @@ impl Pending {
                 }
                 if index == options {
                     self.selected = options;
-                    self.typing = Some(String::new());
+                    self.typing = Some(crate::Input::default());
                 }
             }
             KeyCode::Enter => {
                 if self.is_other() {
-                    self.typing = Some(String::new());
+                    self.typing = Some(crate::Input::default());
                 } else {
                     return Some(Answer::Choice(self.selected));
                 }
@@ -132,7 +127,7 @@ impl Pending {
             // Typing a letter directly starts a free answer.
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.selected = options;
-                self.typing = Some(c.to_string());
+                self.typing = Some(crate::Input::with_text(c));
             }
             _ => {}
         }
@@ -191,7 +186,7 @@ mod tests {
     fn typing_a_letter_starts_a_free_answer_and_escape_leaves_it() {
         let (mut p, _r) = pending();
         p.key(key(KeyCode::Char('x')));
-        assert_eq!(p.typing.as_deref(), Some("x"));
+        assert_eq!(p.typing.as_ref().map(|t| t.text()), Some("x"));
         p.key(key(KeyCode::Esc));
         assert!(p.typing.is_none());
         assert_eq!(p.key(key(KeyCode::Esc)), Some(Answer::Declined));

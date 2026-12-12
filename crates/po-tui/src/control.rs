@@ -234,7 +234,12 @@ async fn serve_data(
             }
             body.truncate(length);
             let action = match route {
-                "/close" => Some(Action::Close),
+                "/close" => {
+                    if serde_json::from_slice::<Value>(&body).is_ok_and(|v| v["handover"] == true) {
+                        HANDED_OVER.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Some(Action::Close)
+                }
                 "/menu" => serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["line"].as_str().map(|l| Action::Menu(l.to_owned()))),
                 _ => serde_json::from_slice::<po_wire::Input>(&body).ok().map(|input| match input {
                     po_wire::Input::Prompt { text } => Action::Prompt(text),
@@ -298,6 +303,11 @@ async fn follow(mut stream: TcpStream, mirror: &'static Mirror, epoch: Option<St
                     line.push('\n');
                     stream.write_all(line.as_bytes()).await?;
                     if closed {
+                        break;
+                    }
+                    if handed_over() {
+                        let gone = po_wire::Feed::Gone { reason: po_wire::HANDED_OVER.into() };
+                        stream.write_all(format!("{}\n", serde_json::to_string(&gone).unwrap_or_default()).as_bytes()).await?;
                         break;
                     }
                 }
@@ -475,6 +485,13 @@ static CLOSED_REMOTELY: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 pub fn close_as_quit() -> Action {
     CLOSED_REMOTELY.store(true, std::sync::atomic::Ordering::Relaxed);
     Action::Command("/quit".to_owned())
+}
+
+/// The session goes on in another Po, which asked for it: its followers are sent there.
+static HANDED_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn handed_over() -> bool {
+    HANDED_OVER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn closed_remotely() -> bool {
@@ -1115,6 +1132,7 @@ impl Mirror {
             "question": conversation.question.is_some(),
             "exchanges": conversation.items.iter().filter(|i| matches!(i, po_wire::Item::User { .. })).count(),
             "endpoints": state.endpoints,
+            "handed_over": handed_over(),
         })
     }
 

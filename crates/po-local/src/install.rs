@@ -88,6 +88,27 @@ fn folder_size(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// A version's size, measured once and kept beside its receipt: a ComfyUI holds more than a
+/// hundred thousand files. Measured again in the background after a day.
+fn known_size(path: &Path) -> u64 {
+    const A_DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+    let kept = path.join(".po-size");
+    let measure = |path: &Path| {
+        let bytes = folder_size(path);
+        let _ = std::fs::write(path.join(".po-size"), bytes.to_string());
+        bytes
+    };
+    let Some(bytes) = std::fs::read_to_string(&kept).ok().and_then(|t| t.trim().parse::<u64>().ok()) else { return measure(path) };
+    let old = kept.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > A_DAY);
+    if old {
+        // Dated now: one measure at a time, whoever asks meanwhile.
+        let _ = std::fs::write(&kept, bytes.to_string());
+        let path = path.to_owned();
+        std::thread::spawn(move || measure(&path));
+    }
+    bytes
+}
+
 /// The versions installed, the one used first.
 pub fn installs(engine: &str) -> Vec<Install> {
     let state = state(engine);
@@ -98,7 +119,7 @@ pub fn installs(engine: &str) -> Vec<Install> {
         .filter_map(|e| {
             let receipt = std::fs::read_to_string(e.path().join("receipt.json")).ok().and_then(|t| serde_json::from_str(&t).ok())?;
             let folder = e.file_name().to_string_lossy().into_owned();
-            Some(Install { active: state.active.as_deref() == Some(folder.as_str()), bytes: folder_size(&e.path()), path: e.path(), folder, receipt })
+            Some(Install { active: state.active.as_deref() == Some(folder.as_str()), bytes: known_size(&e.path()), path: e.path(), folder, receipt })
         })
         .collect();
     out.sort_by(|a, b| b.active.cmp(&a.active).then(b.folder.cmp(&a.folder)));

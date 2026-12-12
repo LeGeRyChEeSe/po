@@ -532,6 +532,10 @@ en = "This session is no longer open."
 fr = "La session s'est terminée."
 en = "The session ended."
 
+[headless.handed_over]
+fr = "la session continue dans le terminal du PC"
+en = "the session goes on in the PC's terminal"
+
 [headless.no_restart]
 fr = "Une session sans terminal ne se relance pas : fermez-la et rouvrez-la."
 en = "A session without a terminal does not restart: close it and open it again."

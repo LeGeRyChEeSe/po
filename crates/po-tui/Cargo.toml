@@ -16,6 +16,7 @@ tokio = { workspace = true, features = ["net"] }
 async-trait.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
+unicode-segmentation.workspace = true
 futures-util.workspace = true
 po-core.workspace = true
 po-term.workspace = true

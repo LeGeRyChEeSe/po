@@ -305,7 +305,7 @@ impl Backend {
                 let area = frame.area();
                 // The input grows with its content, never taking more than a third of the screen.
                 let inner = area.width.saturating_sub(2).max(1) as usize;
-                let wanted = input_layout(app.input.text(), app.input.cursor(), inner).0 as u16;
+                let wanted = crate::input::rows(app.input.text(), inner).len() as u16;
                 let input_height = wanted.clamp(1, (area.height / 3).max(1)) + 2;
                 // Messages waiting for the next safe point stay in sight, right above the input.
                 let waiting = (app.queued.len().min(3) as u16).min(area.height / 4);
@@ -752,16 +752,20 @@ impl Backend {
     }
 }
 
-/// Screen rows the input occupies in `width` columns, its cursor mark included, and the rows up
-/// to the cursor's. Counted by the wrapping that draws it - by words: counted by characters, a
-/// word sent to the next row was not, the frame stayed a row short and hid the row being typed
-/// until enough words caught up (reported, reproduced: 34 times in 150 words).
-fn input_layout(text: &str, cursor: usize, width: usize) -> (usize, usize) {
-    let rows = |s: &str| Paragraph::new(ratatui::text::Text::raw(s)).wrap(Wrap { trim: false }).line_count(width.max(1) as u16).max(1);
-    let (before, after) = split_at_char(text, cursor);
-    // The word under the cursor wraps whole: its end decides the cursor's row too.
-    let word_end = after.find(|c: char| c.is_whitespace()).unwrap_or(after.len());
-    (rows(&format!("{before}▏{after}")), rows(&format!("{before}▏{}", &after[..word_end])))
+/// `text` as spans with the cursor drawn over the character at `cursor` (counted in characters
+/// from its start), or on a blank after the last one. Nothing is added within the text.
+fn with_cursor(text: &str, cursor: Option<usize>, style: Style) -> Vec<Span<'static>> {
+    let Some(cursor) = cursor else { return vec![Span::styled(text.to_owned(), style)] };
+    use unicode_segmentation::UnicodeSegmentation;
+    let on = style.add_modifier(Modifier::REVERSED);
+    let before = crate::input::slice(text, 0, cursor);
+    let rest = &text[before.len()..];
+    let under = rest.graphemes(true).next().unwrap_or("");
+    let mut spans = vec![Span::styled(before.to_owned(), style)];
+    spans.push(Span::styled(if under.is_empty() { " " } else { under }.to_owned(), on));
+    spans.push(Span::styled(rest[under.len()..].to_owned(), style));
+    spans.retain(|s| !s.content.is_empty());
+    spans
 }
 
 /// Colors, reduced to what the terminal can display.
@@ -2209,22 +2213,7 @@ fn input_widget<'a>(
     // happens behind some multiplexers.
     let text = app.input.text();
     let cursor = app.input.cursor();
-    let (before, after) = split_at_char(text, cursor);
-    let mut lines: Vec<TuiLine> = Vec::new();
-    let mut current: Vec<Span> = Vec::new();
-    for (index, piece) in before.split('\n').enumerate() {
-        if index > 0 {
-            lines.push(TuiLine::from(std::mem::take(&mut current)));
-        }
-        current.push(Span::raw(piece.to_owned()));
-    }
-    current.push(Span::styled("▏", colors.style(Color::Cyan, false)));
-    for (index, piece) in after.split('\n').enumerate() {
-        if index > 0 {
-            lines.push(TuiLine::from(std::mem::take(&mut current)));
-        }
-        current.push(Span::raw(piece.to_owned()));
-    }
+    app.input.set_width(width);
     if text.is_empty() {
         // Empty input: what can be done, in place of the text. Disappears as soon as typing starts.
         let hint: String = if app.labs_rewriting.is_some() {
@@ -2247,14 +2236,23 @@ fn input_widget<'a>(
         } else {
             po_i18n::t!("view.input.hint_short").to_owned()
         };
-        current.push(Span::styled(hint, colors.style(Color::DarkGray, true)));
+        // The cursor waits over its first letter.
+        let line = TuiLine::from(with_cursor(&hint, Some(0), colors.style(Color::DarkGray, true)));
+        return Paragraph::new(line).block(block);
     }
-    lines.push(TuiLine::from(current));
 
     // When the input exceeds the visible height, we scroll to keep the cursor in view.
-    let rows_to_cursor = input_layout(text, cursor, width).1;
-    let scroll = rows_to_cursor.saturating_sub(visible) as u16;
-    Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((scroll, 0))
+    let rows = crate::input::rows(text, width);
+    let on = crate::input::row_of(&rows, cursor);
+    let first = (on + 1).saturating_sub(visible);
+    let lines: Vec<TuiLine> = rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(visible)
+        .map(|(i, row)| TuiLine::from(with_cursor(crate::input::slice(text, row.start, row.end), (i == on).then(|| cursor - row.start), Style::default())))
+        .collect();
+    Paragraph::new(lines).block(block)
 }
 
 /// Question and proposed answers, wrapped to `width` columns.
@@ -2282,8 +2280,7 @@ fn question_lines(pending: &crate::question::Pending, width: usize, colors: &Pal
         let mut row = vec![Span::styled(head, accent), Span::styled(label, label_style)];
         if selected && i + 1 == pending.choices() && let Some(text) = &pending.typing {
             row.push(Span::raw(" : "));
-            row.push(Span::raw(text.clone()));
-            row.push(Span::styled("▏", accent));
+            row.extend(with_cursor(text.text(), Some(text.cursor()), Style::default()));
         }
         for wrapped in crate::render::wrap_spans(row, width) {
             lines.push(TuiLine::from(wrapped));
@@ -2439,12 +2436,13 @@ fn finder_widget<'a>(
 ) -> Paragraph<'a> {
     let dim = colors.style(Color::DarkGray, true);
     let accent = colors.style(Color::Cyan, false);
-    let mut lines = vec![TuiLine::from(vec![
-        Span::styled(" › ", accent),
-        Span::raw(finder.query.clone()),
-        Span::styled("▏", accent),
-        if finder.query.is_empty() { Span::styled(po_i18n::t!("view.finder.placeholder"), dim) } else { Span::raw("") },
-    ])];
+    let mut search = vec![Span::styled(" › ", accent)];
+    if finder.query.text().is_empty() {
+        search.extend(with_cursor(po_i18n::t!("view.finder.placeholder"), Some(0), dim));
+    } else {
+        search.extend(with_cursor(finder.query.text(), Some(finder.query.cursor()), Style::default()));
+    }
+    let mut lines = vec![TuiLine::from(search)];
     let matches = finder.matches();
     if matches.is_empty() {
         lines.push(TuiLine::from(Span::styled(format!("   {}", po_i18n::t!("view.finder.none")), dim)));
@@ -2462,11 +2460,6 @@ fn finder_widget<'a>(
         ]));
     }
     Paragraph::new(lines).block(frame_block(format!(" {} ", po_i18n::t!("view.finder.title")), rounded, colors))
-}
-
-fn split_at_char(text: &str, index: usize) -> (&str, &str) {
-    let offset = text.char_indices().nth(index).map(|(offset, _)| offset).unwrap_or(text.len());
-    text.split_at(offset)
 }
 
 fn help_widget<'a>(rounded: bool, colors: &Palette) -> Paragraph<'a> {
@@ -2845,28 +2838,30 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
 mod tests {
     use super::*;
 
-    /// The input's frame is as tall as its text drawn - wrapped by words - and the row being
-    /// typed is the cursor's: never a row short, whatever the words' lengths.
+    /// Moving the cursor changes the look of one cell and moves no character (reported: a gap
+    /// opened to its right at every step).
     #[test]
-    fn the_input_frame_holds_every_row_of_its_words_and_the_cursor_row() {
-        let width = 40usize;
-        let mut text = String::new();
-        for i in 0..60 {
-            text.push_str(["supercalifragilistique ", "développement ", "de ", "configuration "][i % 4]);
-            let end = text.chars().count();
-            let (rows, cursor_rows) = input_layout(&text, end, width);
-            // Drawn as the input draws it: where its last row is.
-            let area = Rect { x: 0, y: 0, width: width as u16, height: 80 };
+    fn moving_the_cursor_moves_no_character() {
+        let colors = Palette::new(ColorDepth::Ansi256);
+        let mut app = App::new();
+        app.input.insert_str("ouvre « l'été » puis src/main.rs et 日本語 à la fin\nseconde ligne");
+        let draw = |app: &App| {
+            let area = Rect { x: 0, y: 0, width: 24, height: 10 };
             let mut buf = Buffer::empty(area);
-            Paragraph::new(format!("{text}▏")).wrap(Wrap { trim: false }).render(area, &mut buf);
-            let drawn = (0..area.height).rev().find(|&y| (0..area.width).any(|x| buf[(x, y)].symbol() != " ")).unwrap() as usize + 1;
-            assert_eq!(rows, drawn, "{} words", i + 1);
-            assert_eq!(cursor_rows, drawn, "the cursor is on the last row");
+            input_widget(app, true, &colors, 22, 8).render(area, &mut buf);
+            let cells = || (0..area.height).flat_map(|y| (0..area.width).map(move |x| (x, y)));
+            let text: String = cells().map(|p| buf[p].symbol().to_owned()).collect();
+            let on: Vec<(u16, u16)> = cells().filter(|&p| buf[p].modifier.contains(Modifier::REVERSED)).collect();
+            (text, on)
+        };
+        let (still, _) = draw(&app);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..app.input.text().chars().count() {
+            let (text, on) = draw(&app);
+            assert_eq!(text, still, "cursor at {}", app.input.cursor());
+            assert!(!on.is_empty() && seen.insert(on[0]), "a cursor, in a place of its own");
+            app.input.move_left();
         }
-        // A cursor inside a word that wraps goes with it.
-        let text = format!("{}configuration", "x ".repeat(16));
-        let (_, cursor_rows) = input_layout(&text, 34, 40);
-        assert_eq!(cursor_rows, 2, "the word under the cursor moved to the second row");
     }
 
     /// Po Labs in the title row: where it stands, the requests waiting while it does something
@@ -2986,14 +2981,6 @@ mod tests {
         assert_eq!(palette.style(Color::Yellow, false).fg, None);
         let colored = Palette::new(ColorDepth::TrueColor);
         assert_eq!(colored.style(Color::Yellow, false).fg, Some(Color::Yellow));
-    }
-
-    #[test]
-    fn input_splits_at_the_cursor_without_breaking_utf8() {
-        assert_eq!(split_at_char("café", 2), ("ca", "fé"));
-        assert_eq!(split_at_char("café", 4), ("café", ""));
-        assert_eq!(split_at_char("café", 99), ("café", ""));
-        assert_eq!(split_at_char("", 0), ("", ""));
     }
 }
 

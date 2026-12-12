@@ -295,9 +295,15 @@ pub async fn info() -> StudioInfo {
                 .await
                 .is_ok_and(|r| r.status().is_success())
         },
-        tokio::task::spawn_blocking(move || (models(&config2), gallery(&config2, 60)))
+        tokio::task::spawn_blocking(move || walk(&config2))
     );
-    let (models, gallery) = walked.unwrap_or_default();
+    StudioInfo { comfy_running: running, ..walked.unwrap_or_default() }
+}
+
+/// What lies on disk: every model's header read, Po's ComfyUI versions measured. Minutes on a cold
+/// hard drive - never on the thread that draws (`/studio` froze the terminal, 2026-12-12).
+fn walk(config: &VideoConfig) -> StudioInfo {
+    let (models, gallery) = (models(config), gallery(config, 60));
     let present: Vec<String> = models.iter().flat_map(|g| g.files.iter().cloned()).collect();
     let nodes = std::fs::read_dir(Path::new(&config.comfy_dir).join("custom_nodes"))
         .map(|e| e.flatten().filter(|d| d.path().is_dir() && !d.file_name().to_string_lossy().starts_with("__")).map(|d| d.file_name().to_string_lossy().into_owned()).collect())
@@ -306,11 +312,11 @@ pub async fn info() -> StudioInfo {
         set_up: true,
         comfy_dir: config.comfy_dir.clone(),
         comfy_ready: Path::new(&config.python).is_file(),
-        comfy_running: running,
+        comfy_running: false,
         gpu: config.gpu.clone(),
         output_dir: config.output_dir.clone(),
         workflows_dir: config.workflows_dir.clone(),
-        workflows: workflows(&config, &present),
+        workflows: workflows(config, &present),
         models,
         gallery,
         nodes,

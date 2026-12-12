@@ -520,6 +520,38 @@ en = "stop the local server"
 fr = "historique des saisies"
 en = "input history"
 
+[tui.shortcut.by_word]
+fr = "déplacer le curseur de mot en mot (aussi Alt+← →)"
+en = "move the cursor word by word (also Alt+← →)"
+
+[tui.shortcut.key_erase_word]
+fr = "Ctrl+Retour"
+en = "Ctrl+Bksp"
+
+[tui.shortcut.erase_word]
+fr = "effacer le mot avant le curseur (Ctrl+Suppr : le mot après)"
+en = "erase the word before the cursor (Ctrl+Del: the one after)"
+
+[tui.shortcut.key_line_ends]
+fr = "Début Fin"
+en = "Home End"
+
+[tui.shortcut.line_ends]
+fr = "début ou fin de la ligne (avec Ctrl : de tout le texte)"
+en = "start or end of the line (with Ctrl: of the whole text)"
+
+[tui.shortcut.kill]
+fr = "effacer jusqu'au début de la ligne, ou jusqu'à l'espace"
+en = "erase back to the start of the line, or to the space"
+
+[tui.shortcut.undo]
+fr = "annuler la dernière modification de la saisie"
+en = "undo the last change to the input"
+
+[tui.shortcut.new_line]
+fr = "aller à la ligne sans envoyer (aussi Ctrl+J)"
+en = "new line without sending (also Ctrl+J)"
+
 [tui.shortcut.scroll]
 fr = "faire défiler (aussi la molette, le doigt)"
 en = "scroll (also the wheel, your finger)"

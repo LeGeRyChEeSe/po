@@ -1246,6 +1246,26 @@ en = "/resume <number> or /resume <words of the title> - the current conversatio
 fr = "reprise de « {title} »…"
 en = "resuming \"{title}\"…"
 
+[cmd.resume.other_terminal]
+fr = "« {title} » est ouverte dans un autre terminal (processus {pid}) : continuez-la là-bas, ou quittez-la d'abord avec /quit"
+en = "\"{title}\" is open in another terminal (process {pid}): go on there, or leave it first with /quit"
+
+[cmd.resume.waiting_step]
+fr = "ouverte depuis le téléphone : j'attends la fin de l'étape en cours pour continuer ici ({secs} s)"
+en = "open from the phone: waiting for the current step to end, to go on here ({secs} s)"
+
+[cmd.resume.taking_over]
+fr = "la session passe du téléphone à ce terminal…"
+en = "the session moves from the phone to this terminal…"
+
+[cmd.resume.still_working]
+fr = "« {title} » travaille encore et n'a pas pu être mise en pause : elle continue là où elle est, réessayez dans un moment"
+en = "\"{title}\" is still at work and could not be paused: it goes on where it is, try again in a moment"
+
+[cmd.resume.still_closing]
+fr = "« {title} » est encore en cours d'enregistrement : réessayez dans un moment"
+en = "\"{title}\" is still being saved: try again in a moment"
+
 [cmd.resume.not_found]
 fr = "aucune conversation ne correspond à « {query} »"
 en = "no conversation matches \"{query}\""

@@ -258,6 +258,10 @@ pub async fn run(
             last_activity = Instant::now();
             if next.starts_with('/') {
                 let (quit, _) = command(agent, host, &next).await;
+                if po_tui::take_go_on_after() {
+                    waiting.paused = false;
+                    waiting.queue.push_front(GO_ON.to_owned());
+                }
                 publish(agent, &waiting, false);
                 if quit {
                     break;
@@ -351,6 +355,10 @@ pub async fn run(
                         if let Some(text) = po_tui::take_send_after() {
                             waiting.queue.push_back(text);
                         }
+                        if po_tui::take_go_on_after() {
+                            waiting.paused = false;
+                            waiting.queue.push_front(GO_ON.to_owned());
+                        }
                         reply
                     }
                     Action::Input(po_wire::Input::Resume) if agent.is_paused() => {
@@ -391,7 +399,11 @@ pub async fn run(
             }
         }
     }
-    mirror.push(po_wire::Event::Closed);
+    if control::handed_over() {
+        mirror.push(po_wire::Event::Notice { text: po_i18n::t!("headless.handed_over").to_owned() });
+    } else {
+        mirror.push(po_wire::Event::Closed);
+    }
     // Followers get the end before the server goes.
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())

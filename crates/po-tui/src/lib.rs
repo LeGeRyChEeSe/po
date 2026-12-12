@@ -10,6 +10,7 @@
 
 pub mod approval;
 pub mod catalog;
+pub mod input;
 pub mod labs;
 pub mod mascot;
 pub mod menu;
@@ -42,7 +43,8 @@ pub mod voice;
 pub mod control;
 
 pub use approval::{ApprovalRequest, ChannelApprover};
-pub use state::{Input, Line, LineKind, Status, Transcript};
+pub use input::Input;
+pub use state::{Line, LineKind, Status, Transcript};
 
 /// What the loop expects from the caller between two turns.
 pub enum Outcome {
@@ -1504,6 +1506,12 @@ pub fn shortcuts() -> Vec<(&'static str, &'static str)> {
         ("Ctrl+P", po_i18n::t!("tui.shortcut.pin")),
         ("Ctrl+R", po_i18n::t!("tui.shortcut.stop_server")),
         ("↑ ↓", po_i18n::t!("tui.shortcut.history")),
+        ("Ctrl+← →", po_i18n::t!("tui.shortcut.by_word")),
+        (po_i18n::t!("tui.shortcut.key_erase_word"), po_i18n::t!("tui.shortcut.erase_word")),
+        (po_i18n::t!("tui.shortcut.key_line_ends"), po_i18n::t!("tui.shortcut.line_ends")),
+        ("Ctrl+U Ctrl+W", po_i18n::t!("tui.shortcut.kill")),
+        ("Ctrl+Z", po_i18n::t!("tui.shortcut.undo")),
+        ("Alt+Enter", po_i18n::t!("tui.shortcut.new_line")),
         ("PgUp PgDn", po_i18n::t!("tui.shortcut.scroll")),
         ("Ctrl+C", po_i18n::t!("tui.shortcut.interrupt")),
         ("F1", po_i18n::t!("tui.shortcut.help")),
@@ -1661,62 +1669,26 @@ pub fn map_key(key: KeyEvent, input: &mut Input, awaiting_approval: bool, busy: 
         (KeyCode::Esc, _) => KeyAction::Escape,
         (KeyCode::Tab, _) => KeyAction::Complete,
         (KeyCode::BackTab, _) => KeyAction::CycleWorkMode,
-        // Line editing, the same gestures as in line mode and in a shell.
-        (KeyCode::Char('a'), true) => {
-            input.move_home();
-            KeyAction::None
-        }
-        (KeyCode::Char('e'), true) => {
-            input.move_end();
-            KeyAction::None
-        }
-        (KeyCode::Char('u'), true) => {
-            input.kill_to_start();
-            KeyAction::None
-        }
-        (KeyCode::Char('w'), true) | (KeyCode::Backspace, true) => {
-            input.delete_word_back();
-            KeyAction::None
-        }
-        (KeyCode::Backspace, _) => {
-            input.backspace();
-            KeyAction::None
-        }
-        (KeyCode::Delete, _) => {
-            input.delete();
-            KeyAction::None
-        }
-        (KeyCode::Left, _) => {
-            input.move_left();
-            KeyAction::None
-        }
-        (KeyCode::Right, _) => {
-            input.move_right();
-            KeyAction::None
-        }
-        (KeyCode::Home, _) => {
-            input.move_home();
-            KeyAction::None
-        }
-        (KeyCode::End, _) => {
-            input.move_end();
-            KeyAction::None
-        }
+        // A text of several rows is walked first; past its edges, the history.
         (KeyCode::Up, _) => {
-            input.history_previous();
+            if !input.move_row(false) {
+                input.history_previous();
+            }
             KeyAction::None
         }
         // Past the end of the history, as in Claude Code: the jobs running in the background.
         (KeyCode::Down, _) if input.is_empty() && !input.browsing_history() => KeyAction::Jobs,
         (KeyCode::Down, _) => {
-            input.history_next();
+            if !input.move_row(true) {
+                input.history_next();
+            }
             KeyAction::None
         }
-        (KeyCode::Char(c), false) => {
-            input.insert(c);
+        // Line editing, the same gestures as in line mode, in a shell and in a text field.
+        _ => {
+            input.edit_key(&key);
             KeyAction::None
         }
-        _ => KeyAction::None,
     }
 }
 
@@ -5002,7 +4974,6 @@ fn finder_key(app: &mut App, key: KeyEvent, tabs: &mut dyn FnMut() -> Vec<settin
         KeyCode::Char('k' | 'c') if ctrl => app.finder = None,
         KeyCode::Up => finder.move_by(-1),
         KeyCode::Down | KeyCode::Tab => finder.move_by(1),
-        KeyCode::Backspace => finder.backspace(),
         KeyCode::Enter => {
             let chosen = finder.chosen();
             app.finder = None;
@@ -5022,8 +4993,7 @@ fn finder_key(app: &mut App, key: KeyEvent, tabs: &mut dyn FnMut() -> Vec<settin
                 None => {}
             }
         }
-        KeyCode::Char(c) if !ctrl => finder.type_char(c),
-        _ => {}
+        _ => finder.edit(&key),
     }
 }
 
@@ -5383,6 +5353,11 @@ async fn event_loop(
             }
             backend.draw(&app, terminal)?;
             continue;
+        }
+        // A session taken over from another Po: its turn goes on here, or what waited there is sent.
+        app.pending_resume |= take_go_on_after();
+        if app.pending_submit.is_none() {
+            app.pending_submit = take_send_after();
         }
         if std::mem::take(&mut app.pending_resume) && agent.is_paused() {
             app.user_pause = false;
@@ -6778,6 +6753,19 @@ pub fn send_after_command(text: String) {
     *SEND_AFTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
 }
 
+static GO_ON_AFTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The paused turn of the session just opened goes on by itself: it was running where the
+/// session was taken from.
+pub fn go_on_after_command() {
+    GO_ON_AFTER.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether it does, once.
+pub fn take_go_on_after() -> bool {
+    GO_ON_AFTER.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The message a command asked to send, once.
 pub fn take_send_after() -> Option<String> {
     SEND_AFTER.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -6954,13 +6942,15 @@ mod tests {
             let Some(letter) = key.strip_prefix("Ctrl+").and_then(|s| s.chars().next()) else {
                 continue;
             };
+            if !letter.is_ascii_alphabetic() {
+                continue; // The moves by word: tested with the input.
+            }
             let letter = letter.to_ascii_lowercase();
             if letter == 'c' {
                 continue; // Ctrl+C depends on the state: interrupt or quit.
             }
-            assert_ne!(
-                map_key(ctrl(letter), &mut input, false, false),
-                KeyAction::None,
+            assert!(
+                map_key(ctrl(letter), &mut input, false, false) != KeyAction::None || input.edit_key(&ctrl(letter)),
                 "Ctrl+{letter} is advertised but does nothing"
             );
         }

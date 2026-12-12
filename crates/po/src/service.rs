@@ -743,11 +743,14 @@ fn folder_name(path: &str) -> String {
 pub struct Service {
     name: std::sync::Mutex<String>,
     http: reqwest::Client,
+    /// The saved session each open one had when last asked, by process: one that goes on in
+    /// another Po (taken over at the keyboard) is found there under the key the phone knows.
+    held: Arc<std::sync::Mutex<std::collections::HashMap<u32, String>>>,
 }
 
 impl Service {
     pub fn new(name: String) -> Self {
-        Self { name: std::sync::Mutex::new(name), http: reqwest::Client::builder().no_proxy().build().unwrap_or_default() }
+        Self { name: std::sync::Mutex::new(name), http: reqwest::Client::builder().no_proxy().build().unwrap_or_default(), held: Arc::default() }
     }
 
     fn set_name(&self, name: String) {
@@ -772,6 +775,9 @@ impl Service {
                 }
             };
             let info = response.json::<Value>().await.ok()?;
+            if let Some(id) = info["session"].as_str() {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(live.pid, id.to_owned());
+            }
             Some((live, info))
         });
         futures_util::future::join_all(asks).await.into_iter().flatten().collect()
@@ -784,7 +790,11 @@ impl Service {
             return live_sessions().into_iter().find(|l| l.pid == pid).map(|l| Live { url: format!("{}/labs", l.url), ..l });
         }
         let pid: u32 = key.strip_prefix("live:")?.parse().ok()?;
-        live_sessions().into_iter().find(|l| l.pid == pid)
+        if let Some(live) = live_sessions().into_iter().find(|l| l.pid == pid) {
+            return Some(live);
+        }
+        let id = self.held.lock().unwrap_or_else(|e| e.into_inner()).get(&pid).cloned()?;
+        crate::handover::holder(&self.http, &id).await.map(|(live, _)| live)
     }
 
     /// Po Labs on this PC: as the session holding it publishes it, else from its notebook.
@@ -1328,6 +1338,14 @@ impl Backend for Service {
                 Err(message) => Reply::Error { message },
             },
             Request::Resume { saved } => {
+                // Named as the phone followed it: a terminal session that has ended since.
+                let saved = match saved.strip_prefix("live:").and_then(|p| p.parse::<u32>().ok()) {
+                    Some(pid) => match self.held.lock().unwrap_or_else(|e| e.into_inner()).get(&pid).cloned() {
+                        Some(id) => id,
+                        None => return Reply::Error { message: t!("service.session_gone").to_owned() },
+                    },
+                    None => saved,
+                };
                 if let Some((live, _)) = self.live().await.into_iter().find(|(_, info)| info["session"].as_str() == Some(saved.as_str())) {
                     return Reply::Session { key: format!("live:{}", live.pid) };
                 }
@@ -1773,43 +1791,101 @@ impl Backend for Service {
             let _ = tx.send(Feed::Gone { reason: t!("service.session_gone").to_owned() }).await;
             return rx;
         };
-        let url = format!("{}/events?epoch={}&since={}", live.url, subscribe.epoch.unwrap_or_default(), subscribe.since);
+        let mut url = format!("{}/events?epoch={}&since={}", live.url, subscribe.epoch.unwrap_or_default(), subscribe.since);
         let http = self.http.clone();
+        let held = self.held.clone();
         tokio::spawn(async move {
-            use futures_util::StreamExt;
-            let response = match http.get(url).send().await {
-                Ok(r) => r,
-                Err(e) => {
-                    let _ = tx.send(Feed::Gone { reason: e.to_string() }).await;
-                    return;
-                }
-            };
-            let mut stream = response.bytes_stream();
-            let mut pending = Vec::new();
+            let mut live = live;
+            // Known from the start: the session may be taken over before any list asked for it.
+            if let Ok(response) = http.get(format!("{}/info", live.url)).timeout(Duration::from_millis(1500)).send().await
+                && let Ok(info) = response.json::<Value>().await
+                && let Some(id) = info["session"].as_str()
+            {
+                held.lock().unwrap_or_else(|e| e.into_inner()).insert(live.pid, id.to_owned());
+            }
             loop {
-                tokio::select! {
-                    chunk = stream.next() => {
-                        let Some(Ok(chunk)) = chunk else { break };
-                        pending.extend_from_slice(&chunk);
-                        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                            let line: Vec<u8> = pending.drain(..=end).collect();
-                            if let Ok(feed) = serde_json::from_slice::<Feed>(&line)
-                                && tx.send(feed).await.is_err()
-                            {
-                                return;
-                            }
-                        }
+                match relay(&http, &url, &tx).await {
+                    Relayed::Left => return,
+                    Relayed::Ended(reason) => {
+                        let _ = tx.send(Feed::Gone { reason }).await;
+                        return;
                     }
-                    // The phone stopped following: the session's stream is let go too.
-                    _ = tx.closed() => return,
+                    // Taken over at the keyboard: followed there, as if nothing had happened.
+                    Relayed::HandedOver => {
+                        let id = held.lock().unwrap_or_else(|e| e.into_inner()).get(&live.pid).cloned();
+                        let Some(next) = next_holder(&http, id.as_deref(), &tx).await else {
+                            let _ = tx.send(Feed::Gone { reason: t!("service.session_ended").to_owned() }).await;
+                            return;
+                        };
+                        url = format!("{}/events?epoch=&since=0", next.url);
+                        live = next;
+                    }
                 }
             }
-            let _ = tx.send(Feed::Gone { reason: t!("service.session_ended").to_owned() }).await;
         });
         rx
     }
 }
 
+
+/// How a session's feed ended.
+enum Relayed {
+    /// The phone stopped following.
+    Left,
+    Ended(String),
+    HandedOver,
+}
+
+/// Passes a session's events on to the phone, until one of the two ends.
+async fn relay(http: &reqwest::Client, url: &str, tx: &mpsc::Sender<Feed>) -> Relayed {
+    use futures_util::StreamExt;
+    let response = match http.get(url).send().await {
+        Ok(r) => r,
+        Err(e) => return Relayed::Ended(e.to_string()),
+    };
+    let mut stream = response.bytes_stream();
+    let mut pending = Vec::new();
+    loop {
+        tokio::select! {
+            chunk = stream.next() => {
+                let Some(Ok(chunk)) = chunk else { break };
+                pending.extend_from_slice(&chunk);
+                while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=end).collect();
+                    match serde_json::from_slice::<Feed>(&line) {
+                        Ok(Feed::Gone { reason }) if reason == po_wire::HANDED_OVER => return Relayed::HandedOver,
+                        Ok(feed) => {
+                            if tx.send(feed).await.is_err() {
+                                return Relayed::Left;
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            // The phone stopped following: the session's stream is let go too.
+            _ = tx.closed() => return Relayed::Left,
+        }
+    }
+    Relayed::Ended(t!("service.session_ended").to_owned())
+}
+
+/// The Po that takes the session `id` over, once it has it: the other one saves and leaves first,
+/// and a Po that just starts looks for its engines. `None` when none comes.
+async fn next_holder(http: &reqwest::Client, id: Option<&str>, tx: &mpsc::Sender<Feed>) -> Option<Live> {
+    let id = id?;
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(180) && !tx.is_closed() {
+        // The one leaving answers no more: its server is gone, or says it handed over.
+        if let Some((live, info)) = crate::handover::holder(http, id).await
+            && !info["handed_over"].as_bool().unwrap_or(false)
+        {
+            return Some(live);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    None
+}
 
 /// The longest a cockpit waits for a change: its gauges (processor, cards) are due by then.
 const COCKPIT_GAUGES: Duration = Duration::from_secs(3);
@@ -1828,6 +1904,43 @@ fn cockpit_stamp(sessions: &[SessionInfo], labs: &po_wire::LabsOverview, load: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the phone is given of this PC's open sessions, right now (`--ignored --nocapture`).
+    #[tokio::test]
+    #[ignore]
+    async fn the_open_sessions_of_this_pc() {
+        let service = Service::new("PC".into());
+        for live in live_sessions() {
+            let started = std::time::Instant::now();
+            let answer = service.http.get(format!("{}/info", live.url)).timeout(Duration::from_secs(10)).send().await;
+            println!("{} {} {} -> {:?} in {:?}", live.pid, live.kind, live.workspace, answer.map(|r| r.status()).map_err(|e| format!("{e:?}")), started.elapsed());
+        }
+        for s in service.sessions(None).await.into_iter().filter(|s| s.live) {
+            println!("shown: {} « {} » {} model={} busy={}", s.key, s.title, s.project, s.model, s.busy);
+        }
+    }
+
+    /// Follows the session `PO_FOLLOW` (`live:<pid>`) as a phone does and prints what comes: taken
+    /// over at a terminal meanwhile, it must go on there (`--ignored --nocapture`).
+    #[tokio::test]
+    #[ignore]
+    async fn a_session_followed_as_a_phone_does() {
+        let service = Service::new("PC".into());
+        let key = std::env::var("PO_FOLLOW").unwrap();
+        let peer = Peer { id: "test".into(), name: "test".into(), ed: [0; 32] };
+        let mut feed = service.subscribe(&peer, Subscribe { session: key.clone(), epoch: None, since: 0 }).await;
+        let started = std::time::Instant::now();
+        while let Ok(Some(feed)) = tokio::time::timeout(Duration::from_secs(25), feed.recv()).await {
+            let at = started.elapsed().as_secs_f32();
+            match feed {
+                Feed::Snapshot { conversation, .. } => println!("{at:.1} snapshot: {} rows, busy {}, closed {}", conversation.items.len(), conversation.busy, conversation.closed),
+                Feed::Event { event: po_wire::Event::Status { .. }, .. } => {}
+                Feed::Event { event, .. } => println!("{at:.1} {}", serde_json::to_string(&event).unwrap_or_default().chars().take(110).collect::<String>()),
+                Feed::Gone { reason } => println!("{at:.1} gone: {reason}"),
+            }
+        }
+        println!("found under its old key: {:?}", service.find(&key).await.map(|l| (l.pid, l.kind)));
+    }
 
     /// A cockpit's stamp holds while nothing shown changes, and moves when a session does.
     #[test]
