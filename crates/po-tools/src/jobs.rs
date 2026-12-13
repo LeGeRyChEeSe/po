@@ -102,7 +102,14 @@ fn code_path(dir: &Path, id: &str) -> PathBuf {
 }
 
 fn save(dir: &Path, job: &Job) -> std::io::Result<()> {
-    std::fs::write(record_path(dir, &job.id), serde_json::to_string_pretty(job)?)
+    // Written beside, then put in place: read while it was rewritten, a job left the list.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let beside = dir.join(format!("{}.{}-{n}.tmp", job.id, std::process::id()));
+    std::fs::write(&beside, serde_json::to_string_pretty(job)?)?;
+    std::fs::rename(&beside, record_path(dir, &job.id)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&beside);
+    })
 }
 
 /// A new id: four hex digits from the clock and the process, `j` in front so that it reads as a
@@ -722,7 +729,8 @@ false", dir.path(), "", None).unwrap();
         let (_guard, dir) = scratch();
         let own = start("echo mine", dir.path(), "", None).unwrap();
         let mut other = start("echo theirs", dir.path(), "", None).unwrap();
-        assert!(wait_for(|| list().iter().all(|(_, s)| !s.running())), "both end");
+        // Their end written down: the thread that does it would write over what follows.
+        assert!(wait_for(|| [&own, &other].iter().all(|j| get(&j.id).is_some_and(|j| j.ended.is_some()))), "both end");
         other = get(&other.id).unwrap();
         other.owner = Some(std::process::id() + 1);
         save(dir.path(), &other).unwrap();

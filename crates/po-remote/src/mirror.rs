@@ -341,6 +341,29 @@ const MAX_BYTES: u64 = 300 * 1024 * 1024;
 /// Files of the anchor that are Po's, never sent.
 const OWN: &[&str] = &[".po-remote.json", ".po-mirror.json", ".po-mirror.log"];
 
+/// Whether a name a server gives is one plain name, fit for a file here. A hostile server could
+/// answer `..\..\Startup\x.bat`: joined as it is, it would be written out of the copy.
+fn plain_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+        return false;
+    }
+    if !cfg!(windows) {
+        return true;
+    }
+    // Windows reads more into a name: separators, drives and streams, devices, and it drops the
+    // dots and spaces at the end.
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ["COM", "LPT"].iter().any(|d| stem.strip_prefix(d).is_some_and(|n| n.chars().count() == 1));
+    let forbidden = |c: char| matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control();
+    !device && !name.ends_with(['.', ' ']) && !name.contains(forbidden)
+}
+
+/// Po's own file of an anchor, whatever the case (Windows does not tell them apart).
+fn is_own(relative: &str) -> bool {
+    OWN.iter().any(|own| relative.eq_ignore_ascii_case(own))
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct Known {
     /// The server's stamp when last fetched or sent.
@@ -396,6 +419,13 @@ impl Mirror {
         }
     }
 
+    /// Whether `path` is in the copy for real: a link in the copy may lead out of it.
+    fn holds(&self, path: &Path) -> bool {
+        let Ok(root) = self.local.canonicalize() else { return false };
+        let there = path.ancestors().find(|p| p.symlink_metadata().is_ok());
+        there.and_then(|p| p.canonicalize().ok()).is_some_and(|real| real.starts_with(&root))
+    }
+
     /// The server's files under the root, relative to it.
     fn remote_files(&mut self) -> std::io::Result<(Vec<(String, Entry)>, bool)> {
         let mut found = Vec::new();
@@ -404,6 +434,9 @@ impl Mirror {
         while let Some(dir) = pending.pop() {
             let at = if dir.is_empty() { self.root.clone() } else { self.remote_path(&dir) };
             for entry in self.store.list(&at)? {
+                if !plain_name(&entry.name) {
+                    continue;
+                }
                 let relative = if dir.is_empty() { entry.name.clone() } else { format!("{dir}/{}", entry.name) };
                 if entry.dir {
                     if !SKIP.contains(&entry.name.as_str()) {
@@ -411,7 +444,7 @@ impl Mirror {
                     }
                     continue;
                 }
-                if OWN.contains(&relative.as_str()) {
+                if is_own(&relative) {
                     continue;
                 }
                 bytes += entry.size;
@@ -435,6 +468,9 @@ impl Mirror {
                 continue;
             }
             let local = self.local.join(&relative);
+            if !self.holds(&local) {
+                continue;
+            }
             let changed_here = match (&known, std::fs::metadata(&local)) {
                 (Some(k), Ok(meta)) => meta.len() != k.len || modified(&meta) != k.modified,
                 (None, Ok(_)) => true,
@@ -476,7 +512,7 @@ impl Mirror {
                     continue;
                 }
                 let relative = path.strip_prefix(&self.local).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                if OWN.contains(&relative.as_str()) || relative.ends_with(".server") {
+                if is_own(&relative) || relative.ends_with(".server") {
                     continue;
                 }
                 found.push((relative, meta));
@@ -511,7 +547,8 @@ impl Mirror {
             let known = self.manifest.files.get(&relative).map(|k| k.stamp.clone());
             if there.is_some() && there != known {
                 // Changed (or made) on the server since it was fetched: kept there, shown here.
-                if let Ok(bytes) = self.store.get(&remote) {
+                if self.holds(&self.local.join(&relative))
+                    && let Ok(bytes) = self.store.get(&remote) {
                     let _ = std::fs::write(self.local.join(format!("{relative}.server")), bytes);
                 }
                 round.conflicts.push(relative);
@@ -631,6 +668,42 @@ mod tests {
         seed.put("/www/css/site.css", b"body{color:red}").unwrap();
         assert_eq!(mirror.fetch().unwrap().fetched, 1);
         assert_eq!(std::fs::read_to_string(dir.path().join("css/site.css")).unwrap(), "body{color:red}");
+    }
+
+    /// A hostile server names files that lead out of the copy.
+    struct Hostile;
+
+    impl Store for Hostile {
+        fn list(&mut self, dir: &str) -> std::io::Result<Vec<Entry>> {
+            let entry = |name: &str, dir| Entry { name: name.into(), dir, size: 1, stamp: "v1".into() };
+            Ok(if dir == "/www" {
+                vec![entry("../out.txt", false), entry("..", true), entry("", true), entry(".PO-MIRROR.json", false), entry("ok.txt", false)]
+            } else {
+                vec![entry("deep.txt", false)]
+            })
+        }
+        fn get(&mut self, _: &str) -> std::io::Result<Vec<u8>> {
+            Ok(b"x".to_vec())
+        }
+        fn put(&mut self, _: &str, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_server_never_writes_out_of_the_copy() {
+        let base = tempfile::tempdir().unwrap();
+        let copy = base.path().join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        let round = Mirror::new(Box::new(Hostile), "www", &copy).fetch().unwrap();
+        assert_eq!(round.fetched, 1);
+        assert!(copy.join("ok.txt").exists());
+        assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 1, "nothing beside the copy");
+        #[cfg(windows)]
+        for name in [r"..\x.bat", r"a\b", "C:x", "x:stream", "NUL", "com1.txt", ".. ", "x."] {
+            assert!(!plain_name(name), "{name}");
+        }
+        assert!(plain_name("index.html") && plain_name("été 2.txt") && plain_name(".htaccess"));
     }
 
     #[test]

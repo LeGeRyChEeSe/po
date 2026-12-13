@@ -1208,6 +1208,10 @@ impl Service {
             };
             Path::new(&workspace).join(path)
         };
+        // Reaching for a share gives this PC's login to its server: only for an open project there.
+        if po_agent::is_network_path(&full.to_string_lossy()) && !crate::projects::load().iter().any(|p| full.starts_with(&p.path)) {
+            return Err(t!("service.image_refused").to_owned());
+        }
         let size = std::fs::metadata(&full).map_err(|e| format!("{}: {e}", full.display()))?.len();
         if size > po_wire::MAX_UPLOAD as u64 {
             return Err(t!("service.upload_too_big", max = po_wire::MAX_UPLOAD / (1024 * 1024)));
@@ -1802,6 +1806,7 @@ impl Backend for Service {
         let mut url = format!("{}/events?epoch={}&since={}", live.url, subscribe.epoch.unwrap_or_default(), subscribe.since);
         let http = self.http.clone();
         let held = self.held.clone();
+        let knows_live = subscribe.live;
         tokio::spawn(async move {
             let mut live = live;
             // Known from the start: the session may be taken over before any list asked for it.
@@ -1812,7 +1817,7 @@ impl Backend for Service {
                 held.lock().unwrap_or_else(|e| e.into_inner()).insert(live.pid, id.to_owned());
             }
             loop {
-                match relay(&http, &url, &tx).await {
+                match relay(&http, &url, knows_live, &tx).await {
                     Relayed::Left => return,
                     Relayed::Ended(reason) => {
                         let _ = tx.send(Feed::Gone { reason }).await;
@@ -1845,7 +1850,7 @@ enum Relayed {
 }
 
 /// Passes a session's events on to the phone, until one of the two ends.
-async fn relay(http: &reqwest::Client, url: &str, tx: &mpsc::Sender<Feed>) -> Relayed {
+async fn relay(http: &reqwest::Client, url: &str, knows_live: bool, tx: &mpsc::Sender<Feed>) -> Relayed {
     use futures_util::StreamExt;
     let response = match http.get(url).send().await {
         Ok(r) => r,
@@ -1862,6 +1867,8 @@ async fn relay(http: &reqwest::Client, url: &str, tx: &mpsc::Sender<Feed>) -> Re
                     let line: Vec<u8> = pending.drain(..=end).collect();
                     match serde_json::from_slice::<Feed>(&line) {
                         Ok(Feed::Gone { reason }) if reason == po_wire::HANDED_OVER => return Relayed::HandedOver,
+                        // An older app cannot read it: its whole output comes when the tool ends.
+                        Ok(Feed::Event { event: po_wire::Event::ToolLive { .. }, .. }) if !knows_live => {}
                         Ok(feed) => {
                             if tx.send(feed).await.is_err() {
                                 return Relayed::Left;
@@ -1936,7 +1943,7 @@ mod tests {
         let service = Service::new("PC".into());
         let key = std::env::var("PO_FOLLOW").unwrap();
         let peer = Peer { id: "test".into(), name: "test".into(), ed: [0; 32] };
-        let mut feed = service.subscribe(&peer, Subscribe { session: key.clone(), epoch: None, since: 0 }).await;
+        let mut feed = service.subscribe(&peer, Subscribe { session: key.clone(), epoch: None, since: 0, live: true }).await;
         let started = std::time::Instant::now();
         while let Ok(Some(feed)) = tokio::time::timeout(Duration::from_secs(25), feed.recv()).await {
             let at = started.elapsed().as_secs_f32();

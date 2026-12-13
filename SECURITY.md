@@ -14,6 +14,11 @@ acknowledge your report and keep you informed while we fix it.
 - **Your consent.** Commands are classified from their actual text; anything risky asks first,
   a few irreversible patterns are refused, and MCP tools always ask. The `bypass` work mode
   turns asking off — use it knowingly.
+- **Your credentials.** Reading is open on the whole machine, but SSH keys, tokens and Po's own
+  link files ask first, whatever reads them. This catches mistakes and misled models; it is not a
+  sandbox.
+- **Cloned projects.** The hooks and permissions a project declares have no effect until you approve
+  them (`/permissions trust`), and again when they change.
 - **Your terminal.** Text coming from models, tools and third-party servers is sanitised so it
   cannot inject control sequences.
 - **Remote control.** The session's MCP endpoint listens on 127.0.0.1 only, behind a random

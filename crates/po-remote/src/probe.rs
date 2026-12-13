@@ -79,7 +79,7 @@ pub async fn probe(host: &str, ssh_port: Option<u16>) -> Probe {
 mod tests {
     use super::*;
 
-    /// A machine that answers like the Raspberry Pi: an SSH banner, nothing else.
+    /// A machine that answers like a small server: an SSH banner, nothing else.
     #[tokio::test]
     async fn an_ssh_banner_makes_the_machine_an_ssh_one() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

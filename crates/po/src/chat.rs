@@ -2052,6 +2052,9 @@ impl po_tui::Host for PoHost {
         let mut notes: Vec<String> = crate::update::take_note().into_iter().collect();
         notes.append(&mut self.friction_notes);
         notes.extend(crate::rc::account_note());
+        if !po_tools::trust::pending(&self.extras.workspace).is_empty() {
+            notes.push(po_i18n::t!("cmd.permissions.waiting_note").to_owned());
+        }
         notes
     }
 
@@ -2430,7 +2433,8 @@ mod tests {
         // else - flaky SSH, Termux, pipe, `--yes`. Two different sets of shortcuts for the same
         // product is exactly the friction this project refuses.
         for (key, _) in po_tui::shortcuts() {
-            let Some(letter) = key.strip_prefix("Ctrl+").and_then(|s| s.chars().next()) else {
+            // A letter alone: "Ctrl+Bksp" is a key's name, not Ctrl+B.
+            let Some(letter) = key.strip_prefix("Ctrl+").filter(|k| !k.chars().nth(1).is_some_and(char::is_alphabetic)).and_then(|s| s.chars().next()) else {
                 continue;
             };
             let letter = letter.to_ascii_lowercase();

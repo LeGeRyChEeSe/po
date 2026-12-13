@@ -131,8 +131,12 @@ impl Tool for GlobTool {
         )
     }
 
-    fn permission(&self, _input: &Value) -> Permission {
-        Permission::Allow
+    fn permission(&self, input: &Value) -> Permission {
+        // Reading is open on the whole machine, credentials apart.
+        match input.get("path").and_then(Value::as_str) {
+            Some(path) if crate::sensitive::is_sensitive(path) => Permission::Ask,
+            _ => Permission::Allow,
+        }
     }
 
     async fn run(&self, id: &str, input: Value, ctx: &ToolContext) -> ToolOutcome {
@@ -211,8 +215,12 @@ impl Tool for GrepTool {
         )
     }
 
-    fn permission(&self, _input: &Value) -> Permission {
-        Permission::Allow
+    fn permission(&self, input: &Value) -> Permission {
+        // Reading is open on the whole machine, credentials apart.
+        match input.get("path").and_then(Value::as_str) {
+            Some(path) if crate::sensitive::is_sensitive(path) || crate::sensitive::is_home(path) => Permission::Ask,
+            _ => Permission::Allow,
+        }
     }
 
     async fn run(&self, id: &str, input: Value, ctx: &ToolContext) -> ToolOutcome {

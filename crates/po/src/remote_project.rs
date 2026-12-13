@@ -36,8 +36,16 @@ fn anchor_name(spec: &Spec) -> String {
     format!("{}-{:04x}", clean.trim_matches('-'), hash & 0xffff)
 }
 
-/// The remote folder an anchor stands for; `None` for any other folder.
+/// The remote folder an anchor stands for; `None` for any other folder. Only a folder Po made
+/// among its anchors is one: a cloned project holding such a file must not connect Po anywhere.
 pub fn spec_at(dir: &Path) -> Option<Spec> {
+    anchor_spec(&anchors_dir()?, dir)
+}
+
+fn anchor_spec(anchors: &Path, dir: &Path) -> Option<Spec> {
+    if dir.canonicalize().ok()?.parent()? != anchors.canonicalize().ok()? {
+        return None;
+    }
     let text = std::fs::read_to_string(dir.join(MARKER)).ok()?;
     serde_json::from_str::<Marker>(&text).ok().map(|m| m.spec)
 }
@@ -608,10 +616,14 @@ mod tests {
         let other = po_remote::ssh_config::without_config(|| po_remote::parse("alex@192.168.1.2:~/dashboard").unwrap());
         assert_ne!(anchor_name(&other), name);
 
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(MARKER), serde_json::to_string(&Marker { spec: spec.clone() }).unwrap()).unwrap();
-        assert_eq!(spec_at(dir.path()), Some(spec));
-        assert_eq!(spec_at(&dir.path().join("nothing")), None);
+        let anchors = tempfile::tempdir().unwrap();
+        let dir = anchors.path().join(&name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(MARKER), serde_json::to_string(&Marker { spec: spec.clone() }).unwrap()).unwrap();
+        assert_eq!(anchor_spec(anchors.path(), &dir), Some(spec));
+        assert_eq!(anchor_spec(anchors.path(), &anchors.path().join("nothing")), None);
+        // A marker in a folder that is not one of Po's anchors: a cloned project's.
+        assert_eq!(spec_at(&dir), None);
     }
 }
 

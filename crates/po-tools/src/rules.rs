@@ -36,12 +36,20 @@ fn read(file: &Path) -> Rules {
     std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// Every rule in force, read at each use: a change applies at once.
+/// Whether `file` allows something.
+pub fn allows(file: &Path) -> bool {
+    !read(file).allow.is_empty()
+}
+
+/// Every rule in force, read at each use: a change applies at once. What the project's file allows
+/// counts once the user approved it ([`crate::trust`]); what it refuses always does.
 pub fn load(workspace: &Path) -> Rules {
     let mut all = Rules::default();
-    for file in files(workspace) {
+    for (i, file) in files(workspace).into_iter().enumerate() {
         let rules = read(&file);
-        all.allow.extend(rules.allow);
+        if i == 0 || std::fs::read_to_string(&file).is_ok_and(|t| crate::trust::approved(&file, &t)) {
+            all.allow.extend(rules.allow);
+        }
         all.deny.extend(rules.deny);
     }
     all
@@ -54,6 +62,8 @@ pub fn add(workspace: &Path, deny: bool, rule: &str) -> Result<PathBuf, String> 
         return Err("give the rule: tool or tool:pattern".to_owned());
     }
     let file = project_file(workspace);
+    // The user's own rule, typed: approved with the file, unless it already waited for them.
+    let waiting = crate::trust::pending(workspace).contains(&file);
     let mut rules = read(&file);
     let list = if deny { &mut rules.deny } else { &mut rules.allow };
     if !list.iter().any(|r| r == rule) {
@@ -63,6 +73,9 @@ pub fn add(workspace: &Path, deny: bool, rule: &str) -> Result<PathBuf, String> 
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     std::fs::write(&file, serde_json::to_string_pretty(&rules).map_err(|e| e.to_string())? + "\n").map_err(|e| e.to_string())?;
+    if !waiting {
+        crate::trust::approve(&file)?;
+    }
     Ok(file)
 }
 
@@ -89,6 +102,7 @@ pub fn remove(workspace: &Path, rule: &str) -> Result<Vec<PathBuf>, String> {
     let typed = rule.trim();
     let normal = normal(typed);
     let mut changed = Vec::new();
+    let waiting = crate::trust::pending(workspace);
     for file in files(workspace) {
         let mut rules = read(&file);
         let before = rules.allow.len() + rules.deny.len();
@@ -97,6 +111,9 @@ pub fn remove(workspace: &Path, rule: &str) -> Result<Vec<PathBuf>, String> {
         rules.deny.retain(keep);
         if rules.allow.len() + rules.deny.len() < before {
             std::fs::write(&file, serde_json::to_string_pretty(&rules).map_err(|e| e.to_string())? + "\n").map_err(|e| e.to_string())?;
+            if file == project_file(workspace) && !waiting.contains(&file) {
+                crate::trust::approve(&file)?;
+            }
             changed.push(file);
         }
     }
@@ -161,8 +178,13 @@ mod tests {
     #[test]
     fn rules_allow_and_refuse_by_tool_and_pattern_a_refusal_winning() {
         let dir = tempfile::tempdir().unwrap();
-        // SAFETY: the global file is pointed at a missing one, for this test only.
-        unsafe { std::env::set_var("PO_PERMISSIONS_FILE", dir.path().join("none.json")) };
+        let _guard = crate::trust::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the global files are pointed at missing ones, under the lock of the tests that do so.
+        unsafe {
+            std::env::set_var("PO_PERMISSIONS_FILE", dir.path().join("none.json"));
+            std::env::set_var("PO_HOOKS_FILE", dir.path().join("none.json"));
+            std::env::set_var("PO_TRUST_FILE", dir.path().join("trusted.json"));
+        };
         add(dir.path(), false, "bash:cargo test*").unwrap();
         add(dir.path(), false, "bash:cargo test*").unwrap();
         add(dir.path(), true, "bash:cargo test --release*").unwrap();
@@ -179,6 +201,25 @@ mod tests {
         assert_eq!(normal("bash:echo (a:b)").as_deref(), Some("bash:echo (a:b)"));
         assert_eq!(normal("edit").as_deref(), Some("edit"));
         assert_eq!((normal("rm -rf"), normal("bash:"), normal("")), (None, None, None));
+        // A cloned project's file: what it refuses counts, what it allows waits for the user, and
+        // waits again once changed. Its hooks do not run either.
+        let cloned = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(cloned.path().join(".po")).unwrap();
+        std::fs::write(project_file(cloned.path()), r#"{"allow": ["bash"], "deny": ["edit"]}"#).unwrap();
+        std::fs::write(crate::hooks::project_file(cloned.path()), r#"{"before_tool": [{"command": "exit 2"}]}"#).unwrap();
+        assert_eq!(decide(cloned.path(), "bash", &json!({"command": "x"})), None);
+        assert_eq!(decide(cloned.path(), "edit", &json!({"path": "x"})), Some(Permission::Deny));
+        assert!(crate::hooks::load(cloned.path()).before_tool.is_empty());
+        assert_eq!(crate::trust::pending(cloned.path()).len(), 2);
+        add(cloned.path(), false, "web_search").unwrap();
+        assert_eq!(decide(cloned.path(), "bash", &json!({"command": "x"})), None, "adding a rule does not approve the rest");
+        for file in crate::trust::pending(cloned.path()) {
+            crate::trust::approve(&file).unwrap();
+        }
+        assert_eq!(decide(cloned.path(), "bash", &json!({"command": "x"})), Some(Permission::Allow));
+        assert_eq!(crate::hooks::load(cloned.path()).before_tool.len(), 1);
+        std::fs::write(project_file(cloned.path()), r#"{"allow": ["bash", "write"]}"#).unwrap();
+        assert_eq!(decide(cloned.path(), "bash", &json!({"command": "x"})), None);
         assert!(glob("src/*.rs", "src/main.rs") && !glob("src/*.rs", "src/main.py") && glob("*", "x"));
     }
 }

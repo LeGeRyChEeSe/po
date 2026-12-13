@@ -135,7 +135,7 @@ pub fn job_results(text: &str) -> Vec<String> {
                 "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "mp4" | "webm" | "mov" | "mkv" | "avi" | "mp3" | "wav" | "flac" | "ogg" | "m4a"
             )
         });
-        if media && !found.iter().any(|f| f == path) {
+        if media && !crate::is_network_path(path) && !found.iter().any(|f| f == path) {
             found.push(path.to_owned());
         }
     }

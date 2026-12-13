@@ -2525,6 +2525,26 @@ fn permissions(extras: &Extras, argument: Option<&str>, rule: &str, reply: &mut 
         }
         return;
     }
+    let waiting = po_tools::trust::pending(&extras.workspace);
+    if matches!(argument, Some("trust" | "approuver")) {
+        if waiting.is_empty() {
+            reply.dim(t!("cmd.permissions.nothing_waiting"));
+        }
+        for file in &waiting {
+            match po_tools::trust::approve(file) {
+                Ok(()) => reply.accent(t!("cmd.permissions.trusted", file = file.display())),
+                Err(err) => reply.warn(err),
+            }
+        }
+        return;
+    }
+    // What the project would run or allow, to read before approving it.
+    for file in &waiting {
+        reply.warn(t!("cmd.permissions.waiting", file = file.display()));
+        for line in std::fs::read_to_string(file).unwrap_or_default().lines() {
+            reply.plain(line.to_owned());
+        }
+    }
     let rules = po_tools::rules::load(&extras.workspace);
     reply.section(t!("cmd.permissions.allow"));
     if rules.allow.is_empty() {

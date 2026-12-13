@@ -111,6 +111,14 @@ pub async fn start_as(workspace: Option<PathBuf>, requests: mpsc::UnboundedSende
             "started": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             "kind": kind,
         });
+        // The address holds the session's token: for this user only.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::remove_file(&path);
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
+        }
         std::fs::write(&path, serde_json::to_string_pretty(&entry).ok()?).ok()?;
         Some(path)
     });

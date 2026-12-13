@@ -78,7 +78,7 @@ Outils
   /mouse [on|off]         souris dans le terminal, ou sélection de texte native
   /retry                  renvoie votre dernier message
   /rewind [n]             annule le dernier tour (ou les n derniers) : fichiers et conversation
-  /permissions [allow|deny|remove <rule>]  règles durables : toujours autorisé, toujours refusé
+  /permissions [allow|deny|remove <rule>|trust]  règles durables : toujours autorisé, toujours refusé
 Dictée vocale (whisper.cpp, désactivée par défaut)
   /voice                  état de la dictée
   /voice on|off           active ou coupe la dictée (bouton « dicter » sous la saisie, F3)
@@ -174,7 +174,7 @@ Tools
   /mouse [on|off]         mouse in the terminal, or its own text selection
   /retry                  sends your last message again
   /rewind [n]             undoes the last turn (or the last n): files and conversation
-  /permissions [allow|deny|remove <rule>]  lasting rules: always allowed, always refused
+  /permissions [allow|deny|remove <rule>|trust]  lasting rules: always allowed, always refused
 Voice dictation (whisper.cpp, off by default)
   /voice                  dictation status
   /voice on|off           turn dictation on or off (\"dictate\" button under the input, F3)
@@ -1988,6 +1988,22 @@ en = "Conversation back to this message; what was done stays."
 [cmd.rewind.usage]
 fr = "/rewind [n] : n est le nombre de tours à annuler (1 sans rien). Rien n'a été annulé."
 en = "/rewind [n]: n is the number of turns to undo (1 when left out). Nothing was undone."
+
+[cmd.permissions.waiting]
+fr = "Pas encore approuvé, donc sans effet : {file}"
+en = "Not approved yet, so without effect: {file}"
+
+[cmd.permissions.waiting_note]
+fr = "Ce projet déclare des commandes automatiques ou des autorisations. Elles restent sans effet tant que vous ne les approuvez pas : /permissions pour les lire, /permissions trust pour les approuver."
+en = "This project declares automatic commands or permissions. They have no effect until you approve them: /permissions to read them, /permissions trust to approve them."
+
+[cmd.permissions.trusted]
+fr = "Approuvé tel quel : {file}. S'il change, il faudra l'approuver de nouveau."
+en = "Approved as it is: {file}. If it changes, it has to be approved again."
+
+[cmd.permissions.nothing_waiting]
+fr = "Rien à approuver dans ce projet."
+en = "Nothing to approve in this project."
 
 [cmd.permissions.invalid]
 fr = "Ce n'est pas une règle : outil, ou outil:motif (ex. bash:cargo test*). Rien n'est ajouté."

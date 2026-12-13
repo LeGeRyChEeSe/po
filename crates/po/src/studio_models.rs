@@ -144,6 +144,11 @@ pub async fn find(needed: &Needed) -> Result<Source, String> {
             break;
         }
     }
+    // The other formats run code when they are loaded: never from a publisher found by name alone.
+    let lower = needed.file.to_lowercase();
+    if ![".safetensors", ".sft", ".gguf"].iter().any(|x| lower.ends_with(x)) {
+        repos.retain(|r| r.starts_with("Comfy-Org/"));
+    }
     for repo in repos.iter().take(24) {
         let Ok(tree) = fetch::tree(repo).await else { continue };
         if let Some(file) = tree.into_iter().find(|f| f.path.rsplit('/').next() == Some(needed.file.as_str()) && !f.sha256.is_empty()) {

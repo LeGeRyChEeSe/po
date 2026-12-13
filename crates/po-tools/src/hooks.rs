@@ -46,15 +46,29 @@ pub fn files(workspace: &Path) -> Vec<PathBuf> {
     let global = std::env::var_os("PO_HOOKS_FILE")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".po").join("hooks.json")));
-    global.into_iter().chain(std::iter::once(workspace.join(".po").join("hooks.json"))).collect()
+    global.into_iter().chain(std::iter::once(project_file(workspace))).collect()
+}
+
+pub fn project_file(workspace: &Path) -> PathBuf {
+    workspace.join(".po").join("hooks.json")
+}
+
+/// Whether `file` declares a hook.
+pub fn declares(file: &Path) -> bool {
+    let hooks = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Hooks>(&t).ok()).unwrap_or_default();
+    !hooks.before_tool.is_empty() || !hooks.turn_end.is_empty()
 }
 
 /// The hooks in force for `workspace`: read at each use, so that a change applies at once. A
-/// file that does not parse is skipped (and said by `/hooks`).
+/// file that does not parse is skipped. The project's own count once the user approved them
+/// ([`crate::trust`]): a cloned repository must not run commands by itself.
 pub fn load(workspace: &Path) -> Hooks {
     let mut all = Hooks::default();
-    for file in files(workspace) {
+    for (i, file) in files(workspace).into_iter().enumerate() {
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        if i > 0 && !crate::trust::approved(&file, &text) {
+            continue;
+        }
         if let Ok(hooks) = serde_json::from_str::<Hooks>(&text) {
             all.before_tool.extend(hooks.before_tool);
             all.turn_end.extend(hooks.turn_end);
@@ -151,8 +165,14 @@ mod tests {
                                  {"tool": "bash", "command": "exit 0"}]}"#,
         )
         .unwrap();
-        // SAFETY: the global file is pointed at a missing one, for this test only.
-        unsafe { std::env::set_var("PO_HOOKS_FILE", dir.path().join("none.json")) };
+        let _guard = crate::trust::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the global files are pointed at missing ones, under the lock of the tests that do so.
+        unsafe {
+            std::env::set_var("PO_HOOKS_FILE", dir.path().join("none.json"));
+            std::env::set_var("PO_TRUST_FILE", dir.path().join("trusted.json"));
+        }
+        assert!(before_tool(dir.path(), "bash", &serde_json::json!({"command": "start_comfy"})).is_ok(), "not approved: not run");
+        crate::trust::approve(&project_file(dir.path())).unwrap();
         let blocked = before_tool(dir.path(), "bash", &serde_json::json!({"command": "cmd /c start_comfy_4070s.bat"}));
         assert_eq!(blocked, Err("use comfy_app".to_owned()));
         assert!(before_tool(dir.path(), "bash", &serde_json::json!({"command": "ls"})).is_ok(), "not its input");

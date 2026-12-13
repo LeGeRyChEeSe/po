@@ -461,7 +461,7 @@ pub fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let Some(relative) = entry.enclosed_name() else {
-            return Err(format!("{}: an entry leads outside the folder ({}) - refused", archive.display(), entry.name()));
+            return Err(format!("{}: an entry leads outside the folder ({:?}) - refused", archive.display(), entry.name()));
         };
         let target = into.join(relative);
         if entry.is_dir() {

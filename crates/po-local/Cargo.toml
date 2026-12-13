@@ -19,7 +19,7 @@ dirs.workspace = true
 futures-util.workspace = true
 # Engines Po installs itself: their archives checked (SHA-256) and unpacked safely.
 sha2 = "0.10"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # ComfyUI's portable builds are 7z archives.
 sevenz-rust2 = { version = "0.20", default-features = false, features = ["util"] }
 
