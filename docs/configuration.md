@@ -64,7 +64,11 @@ In `%APPDATA%\po` on Windows, `~/.config/po` elsewhere:
 | `subagents.json` | model per subagent role, parallelism |
 | `agents/<name>.md` | subagents available in every project |
 | `voice.json` | voice dictation settings |
-| `local.json` | extra GGUF folders and the `llama-server` binary |
+| `local.json` | engines, model folders, each model's settings, the default model |
+| `packs.json` | model packs |
+| `reliability.json` | each model's results per kind of task |
+| `mcp.json` | MCP servers kept for every project (`/mcp keep <name> everywhere`) |
+| `update.json` | automatic updates on or off, last check |
 | `sessions/` | saved sessions |
 | `labs/` | Po Labs requests |
 | `live/` | addresses of running sessions (remote control) |
@@ -79,6 +83,9 @@ Voice dictation binaries and models live in `%LOCALAPPDATA%\po\whisper` (Windows
 | `PO_LANG` | force the interface language (`en`, `fr`) |
 | `PO_REASONING_EFFORT` | initial reasoning effort of local models (`none`, `low`, `medium`, `high`) |
 | `PO_SHELL` | shell used by the `bash` tool (default on Windows: Git Bash if present, then PowerShell, then cmd) |
+| `PO_PACK` | model pack the session works with |
+| `PO_WORK_MODE` | work mode at launch |
+| `PO_NO_UPDATE` | no automatic update |
 | `PO_LLAMA_SERVER` | path to the `llama-server` binary |
 | `PO_MODELS_DIR` | extra folder to scan for GGUF models |
 | `PO_RENDER` | force the rendering profile: `rich`, `plain`, `stream` |
@@ -87,3 +94,11 @@ Voice dictation binaries and models live in `%LOCALAPPDATA%\po\whisper` (Windows
 | `PO_NO_PROBE` | don't query the terminal for its capabilities |
 | `NO_COLOR` | disable colours |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` | enable the matching cloud models |
+
+## Project hooks and permissions
+
+A project can declare commands Po runs by itself (`.po/hooks.json`) and calls allowed without asking
+(`.po/permissions.json`). A repository you cloned could carry either, so they have no effect until
+you approve them: `/permissions` shows them, `/permissions trust` approves them as they are. A file
+that changes has to be approved again. What a project refuses always applies, and so do your own
+files in `~/.po`.

@@ -35,6 +35,7 @@ did not change.
 | `crates/po-router` | which model answers what, at what cost (budget modes) |
 | `crates/po-local` | local inference: hardware, GGUF, launch plans, llama.cpp and Strata |
 | `crates/po-tools` | the agent's tools and their guardrails |
+| `crates/po-remote` | folders of other machines: SSH, FTP, WebDAV, keys and identities |
 | `crates/po-mcp` | the Model Context Protocol client |
 | `crates/po-term` | terminal detection, input and safe output |
 | `crates/po-tui` | the full-screen interface |

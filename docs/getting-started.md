@@ -22,6 +22,8 @@ Po needs at least one model. Any of these is enough:
 - **A local server already running** — llama.cpp (`llama-server`), Strata, Ollama, LM Studio or
   vLLM on its usual port. Po finds it on startup and reads its real context window, its number
   of parallel slots, and whether it can read images.
+- **An engine installed by Po** — `/setup` installs llama.cpp or Strata in Po's own folder and
+  downloads a model that fits your PC. It asks before installing anything.
 - **A GGUF file on disk** — `po local` shows what your machine can run; in a session,
   `/local` lists the models found and `/local 1` starts the first one with launch parameters
   computed from your free VRAM (needs `llama-server`, found on the PATH or set with

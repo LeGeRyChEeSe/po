@@ -147,23 +147,36 @@ rien ne part avant Entrée. Processeur (`small`, environ 3,5 s par phrase) ou ca
 `/labs on`, ou en tête des réglages. Une fois activé, le modèle repère dans vos messages ce qui
 concerne Po lui-même (un texte mal affiché, une couleur à changer, un bug, une idée), le note à
 part du reste de votre demande et vous le montre dans une carte ; `/labs` liste ce qui a été
-noté. Étapes suivantes : essayer ces changements en direct sur votre propre Po, puis les
-proposer à tous, à votre nom. Voir [docs/po-labs.md](docs/po-labs.md).
+noté. Po construit ensuite chaque changement à part et vous le fait essayer : votre Po ne change
+que si vous le gardez. Voir [docs/po-labs.md](docs/po-labs.md).
+
+### Studio
+
+Images, vidéos et sons créés sur votre PC avec ComfyUI, depuis une session ou le téléphone :
+`/studio make <description>`, n'importe quel workflow ComfyUI, les modèles manquants téléchargés
+pour vous. Voir [docs/studio.md](docs/studio.md).
+
+### Projets sur d'autres machines
+
+`po remote user@serveur:~/projet` travaille dans un dossier d'une autre machine par SSH, le modèle
+restant sur ce PC. Les partages Windows et les dossiers FTP, FTPS et WebDAV s'ouvrent depuis l'app
+du téléphone. Voir [docs/remote-projects.md](docs/remote-projects.md).
 
 ### Prise de contrôle
 
 Chaque session plein écran ouvre un serveur MCP local (127.0.0.1, jeton secret dans l'adresse).
-`/controle` donne l'adresse. Un autre agent — un autre Po, Claude Code, tout client MCP — peut
+`/control` donne l'adresse. Un autre agent — un autre Po, Claude Code, tout client MCP — peut
 alors voir l'écran, lire la conversation, changer un réglage, envoyer un message, ou relancer Po
-sur la même session avec le binaire tout juste installé (`/redemarrer`).
+sur la même session avec le binaire tout juste installé (`/restart`).
 
 ### App du téléphone
 
 L'app Android suit vos sessions de n'importe où et les pilote : lire la conversation en direct,
 envoyer des messages ou les dicter, valider les appels d'outils, changer de modèle et de
 réglages, ouvrir une nouvelle session dans n'importe lequel de vos projets, surveiller les GPU,
-la mémoire et les disques du PC, et décharger le modèle local. Rien à recopier d'un appareil à
-l'autre : il suffit du même compte GitHub des deux côtés.
+la mémoire et les disques du PC. Elle installe aussi les moteurs, télécharge, règle et lance les
+modèles, et pilote Po Labs et le Studio. Une session passe du terminal au téléphone et revient sans
+coupure, même en plein tour. Rien à recopier d'un appareil à l'autre : il suffit du même compte GitHub des deux côtés.
 
 1. Dans Po, `/rc` connecte ce PC à GitHub et lui donne un nom.
 2. `po service install` garde le lien en arrière-plan, lancé à l'ouverture de session, même
@@ -205,9 +218,19 @@ faut le garder en mémoire, `po load` en charge un à l'avance, et `po unload` (
 
 Po peut utiliser plusieurs modèles locaux à la fois, sur des serveurs et des cartes différents.
 `/models` liste tous les modèles chargés sur le PC, quel que soit leur serveur (Strata,
-llama.cpp, Ollama, LM Studio, vLLM), et `/model unload <nom>` en libère un ; le panneau Matériel
-du téléphone montre la même liste. Un modèle chargé pendant une session la rejoint au tour
-suivant.
+llama.cpp, Ollama, LM Studio, vLLM), et `/model unload <nom>` en libère un ; la page PC du
+téléphone montre la même liste. Un modèle lancé depuis le téléphone ou par `po load` est annoncé
+dans les sessions ouvertes, et devient celui des sessions dont le modèle n'est plus chargé. Choisir
+un modèle déjà chargé ne le recharge jamais.
+
+- **Moteurs :** Po peut installer llama.cpp et Strata dans son propre dossier, sans toucher aux
+  vôtres (`po engines`).
+- **Réglages :** `po optimize <modèle>` mesure plusieurs réglages sur votre PC et propose le meilleur.
+- **Packs :** `/pack` réunit des modèles, un par rôle (planification, code, revue…).
+- **Fiabilité :** `/scores` montre ce que vaut chaque modèle par type de tâche ; `/replay` fait
+  refaire une tâche par un autre.
+
+Voir [docs/local-models.md](docs/local-models.md).
 
 ## Configuration
 

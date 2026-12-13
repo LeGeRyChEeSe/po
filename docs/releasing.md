@@ -18,7 +18,7 @@ background, the app offers the new version on its home screen.
    the APK, and opens a **draft** release with:
    - `po-v0.2.0-<target>.zip` / `.tar.gz`: archives for people;
    - `po-<target>[.exe]`: the bare binaries `po update` downloads;
-   - `po-v0.2.0-android.apk`: the app;
+   - `po-v0.2.0-android.apk`: the app, also as `po-android.apk`, a link that never changes;
    - `SHA256SUMS.txt`: the checksums both updaters verify before installing anything.
 4. Review the draft (notes, assets), then **Publish**. Only a published release counts as
    "latest": that is when installed copies start updating.

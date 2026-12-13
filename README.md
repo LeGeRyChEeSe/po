@@ -51,6 +51,9 @@ po --continue               # resume the last session in this folder
 po local                    # what this machine can run
 po load [model]             # load a local model in the background, ready for the next session
 po unload                   # free the local model's memory
+po engines                  # the local engines: install, choose, update
+po optimize <model>         # find a model's best settings on this PC
+po remote user@host:path    # work in a folder of another machine
 po service install          # keep the phone app's link to this PC, even with no Po open
 po update                   # update Po now (release builds also do it by themselves, daily)
 po doctor                   # what Po understood about the terminal
@@ -140,9 +143,21 @@ again to transcribe into the input — nothing is sent until you press Enter. CP
 **Po Labs** lets you shape Po just by talking about it. Off by default — turn it on with
 `/labs on` or at the top of the settings. Once on, the model spots what in your messages is
 about Po itself (a misrendered text, a colour to change, a bug, an idea), records it apart
-from the rest of your request, and shows it in a card; `/labs` lists what was recorded. Next
-steps: trying these changes live on your own Po, then offering them to everyone, credited to
-you. See [docs/po-labs.md](docs/po-labs.md).
+from the rest of your request, and shows it in a card; `/labs` lists what was recorded. Po then
+builds each change apart and lets you try it: your own Po changes only once you keep it. See
+[docs/po-labs.md](docs/po-labs.md).
+
+### Studio
+
+Images, videos and sounds made on your PC with ComfyUI, from a session or the phone: `/studio make
+<description>`, any ComfyUI workflow, the missing models downloaded for you. See
+[docs/studio.md](docs/studio.md).
+
+### Projects on other machines
+
+`po remote user@server:~/project` works in a folder of another machine over SSH while the model
+stays on this PC. Windows shares, FTP, FTPS and WebDAV folders open from the phone app. See
+[docs/remote-projects.md](docs/remote-projects.md).
 
 ### Remote control
 
@@ -155,8 +170,9 @@ on the same session with the freshly installed binary (`/restart`).
 
 The Android app follows your sessions from anywhere and drives them: read the conversation as it
 happens, send messages and dictate them, approve tool calls, switch models and settings, open a
-new session in any of your projects, watch the PC's GPUs, memory and disks, and unload the local
-model. There is nothing to copy between devices: sign in with the same GitHub account on both.
+new session in any of your projects, watch the PC's GPUs, memory and disks. It also installs
+engines, downloads, tunes and starts models, and runs Po Labs and the Studio. A session goes from
+the terminal to the phone and back without a break, even in the middle of a turn. There is nothing to copy between devices: sign in with the same GitHub account on both.
 
 1. In Po, `/rc` signs this PC in with GitHub and names it.
 2. `po service install` keeps the link alive in the background, started at logon, even when no
@@ -196,8 +212,18 @@ phone app) frees it, including a Strata server you started yourself.
 
 Po can use several local models at once, on different servers and cards. `/models` lists every
 model loaded on the PC, whatever serves it (Strata, llama.cpp, Ollama, LM Studio, vLLM), and
-`/model unload <name>` frees one; the phone's hardware sheet shows the same list. A model loaded
-while a session runs joins it at the next turn.
+`/model unload <name>` frees one; the phone's PC page shows the same list. A model started from the
+phone or with `po load` is announced in the open sessions, and becomes the model of those whose own
+is no longer loaded. Choosing a model already loaded never reloads it.
+
+- **Engines:** Po can install llama.cpp and Strata in its own folder, without touching yours
+  (`po engines`).
+- **Settings:** `po optimize <model>` measures several settings on your PC and proposes the best.
+- **Packs:** `/pack` groups models, one per role (planning, building, review…).
+- **Reliability:** `/scores` shows how each model does per kind of task; `/replay` has another model
+  redo one.
+
+See [docs/local-models.md](docs/local-models.md).
 
 ## Configuration
 
@@ -247,6 +273,9 @@ Termux on Android 15 and ARM64.
 
 - [Getting started](docs/getting-started.md)
 - [Configuration](docs/configuration.md)
+- [Local models](docs/local-models.md)
+- [Studio](docs/studio.md)
+- [Projects on other machines](docs/remote-projects.md)
 - [Po Labs](docs/po-labs.md)
 - [Releasing](docs/releasing.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
