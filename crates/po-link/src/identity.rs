@@ -160,4 +160,19 @@ mod tests {
         let keys = Identity::from_seed(seed).public();
         assert_ne!(keys.ed, keys.x);
     }
+
+    /// The keys and the signature of a seed, as Po 0.1.6 made them: a device paired with it stays
+    /// itself whatever the library.
+    #[test]
+    fn a_seed_gives_the_same_identity_from_one_version_to_the_next() {
+        let identity = Identity::from_seed(std::array::from_fn(|i| i as u8));
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let keys = identity.public();
+        assert_eq!(hex(&keys.ed), "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8");
+        assert_eq!(hex(&keys.x), "34b0cc0cfad968055ca2dc09ddf4654bd6ef10d7f67507112d7dd6b9d224ad08");
+        assert_eq!(
+            hex(&identity.sign(b"po")),
+            "9ba6e11bb276912914dbdb64188612317bcc226e478268e76e579d716ca7bcb9d3393308221966fe73c192eb4e2c0547068288e12d29f0b3eacadf49b5555a0f"
+        );
+    }
 }

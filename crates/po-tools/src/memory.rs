@@ -261,12 +261,12 @@ mod tests {
         };
         let saved = MemoryTool.run("m", save("Never start ComfyUI by hand", "ComfyUI only through comfy_app"), &ctx).await;
         assert!(!saved.is_error, "{}", saved.content);
-        let dir = project_dir(project.path()).unwrap();
+        let dir = project_dir(ctx.workspace.root()).unwrap();
         assert!(dir.join("never-start-comfyui-by-hand.md").is_file());
         // The same name again updates it, no twin.
         MemoryTool.run("m", save("never-start-comfyui-by-hand", "ComfyUI only through comfy_app or the watchdog"), &ctx).await;
         assert_eq!(list(&dir).len(), 1);
-        let block = prompt_block(project.path());
+        let block = prompt_block(ctx.workspace.root());
         assert!(block.contains("ComfyUI only through comfy_app or the watchdog"), "{block}");
         assert!(block.contains("### Global memory\n(nothing yet)"));
         let read = MemoryTool.run("m", json!({"action": "read", "name": "never-start-comfyui-by-hand"}), &ctx).await;
@@ -275,7 +275,7 @@ mod tests {
         assert!(wrong.is_error);
         MemoryTool.run("m", json!({"action": "delete", "name": "never-start-comfyui-by-hand"}), &ctx).await;
         assert!(list(&dir).is_empty());
-        assert!(prompt_block(project.path()).contains("### This project's memory\n(nothing yet)"));
+        assert!(prompt_block(ctx.workspace.root()).contains("### This project's memory\n(nothing yet)"));
         unsafe { std::env::remove_var("PO_MEMORY_DIR") };
     }
 

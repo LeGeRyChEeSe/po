@@ -21,7 +21,7 @@ futures-util.workspace = true
 sha2 = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # ComfyUI's portable builds are 7z archives.
-sevenz-rust2 = { version = "0.20", default-features = false, features = ["util"] }
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["util"] }
 
 [dev-dependencies]
 tempfile.workspace = true
