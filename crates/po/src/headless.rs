@@ -287,11 +287,17 @@ pub async fn run(
                 // and `follow` keeps saying what it is doing while it loads. A paused turn too:
                 // reopened after the PC restarted, its model no longer runs.
                 {
-                    publish(agent, &waiting, true);
+                    // The message itself is shown waiting: it was seen nowhere until the model answered.
+                    let pending = |waiting: &Waiting| -> Vec<String> {
+                        std::iter::once(&next).chain(&waiting.queue).filter(|q| *q != GO_ON).cloned().collect()
+                    };
                     // The keyboard of the phone stays live while the model loads: Interrupt (or a
                     // cancel command) stops the load, a message sent meanwhile goes to the queue.
                     // The status published meanwhile is a snapshot: `before_turn` holds the agent.
-                    let base = status(agent, &waiting, true);
+                    let mut base = status(agent, &waiting, true);
+                    base.queue = pending(&waiting);
+                    base.queued = base.queue.len();
+                    control::mirror().status(base.clone());
                     // A question asked meanwhile (load a model that spills into the PC's memory?).
                     let mut asked: Option<QuestionRequest> = None;
                     let prepared = {
@@ -325,8 +331,8 @@ pub async fn run(
                                     };
                                     let _ = request.reply.send(reply);
                                     let mut shown = base.clone();
-                                    shown.queued = waiting.queue.len();
-                                    shown.queue = waiting.queue.iter().cloned().collect();
+                                    shown.queue = pending(&waiting);
+                                    shown.queued = shown.queue.len();
                                     control::mirror().status(shown);
                                 }
                             }

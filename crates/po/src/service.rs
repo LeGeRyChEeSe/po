@@ -839,7 +839,7 @@ impl Service {
             models,
             load: crate::model_catalog::progress(),
             pack: crate::packs_cmd::active().map(|p| po_wire::PackRef { id: p.id, name: p.name }),
-            engines: crate::engines_ops::shown_activity(&po_local::activity::current()),
+            engines: crate::engines_ops::shown_activity(&po_local::activity::current()).map(po_tui::control::named),
         }
     }
 

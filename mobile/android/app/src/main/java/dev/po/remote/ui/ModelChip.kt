@@ -106,7 +106,7 @@ internal fun ModelChip(state: AppState, status: StatusRec, modifier: Modifier = 
     val activity = status.loading
     val none = activity == null && status.models.isEmpty() && status.model.isBlank()
     val label = when {
-        activity != null && activity.model.isNotBlank() -> state.modelChoices?.firstOrNull { it.id == activity.model }?.label ?: activity.model
+        activity != null && activity.model.isNotBlank() -> activity.model
         none -> stringResource(R.string.model_none)
         else -> status.modelLabel.ifBlank { status.model.ifBlank { stringResource(R.string.model_auto) } }
     }
@@ -159,18 +159,21 @@ internal fun SavedModelChip(state: AppState, modifier: Modifier = Modifier) {
     val own = state.allSessions.firstOrNull { it.savedId == key.removePrefix("saved:") }?.model
     val starting = usage.engines
     val answers = usage.models.firstOrNull { it.id == own } ?: usage.models.firstOrNull()
-    val pack = usage.packName?.let { " · $it" }.orEmpty()
     val label = when {
-        starting != null -> (state.modelChoices?.firstOrNull { it.id == starting.model }?.label ?: usage.load?.takeIf { it.model == starting.model }?.label ?: starting.model) +
-            (if (starting.stopping) "" else pack) + starting.stage.let { if (it.isBlank()) "" else " · $it" }
-        answers != null -> answers.label.ifBlank { answers.id } + pack
+        starting != null -> starting.model
+        answers != null -> answers.label.ifBlank { answers.id }
         else -> stringResource(R.string.model_none)
     }
+    // Below: what its start is doing, and the pack it was started for.
+    val more = listOfNotNull(starting?.stage?.takeIf { it.isNotBlank() }, usage.packName?.takeIf { starting?.stopping != true && (starting != null || answers != null) }).joinToString(" · ")
     Row(modifier.padding(start = 12.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         if (starting != null) CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = Tone.Running.color())
         else Box(Modifier.size(9.dp).clip(CircleShape).background(answers?.let { engineColor(it.engine) } ?: Tone.Todo.color()))
         Spacer(Modifier.width(7.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column {
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

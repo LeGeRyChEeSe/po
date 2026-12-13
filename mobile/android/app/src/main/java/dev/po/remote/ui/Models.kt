@@ -127,6 +127,8 @@ internal fun ModelChoiceCard(
     onSettings: (() -> Unit)? = null,
     onFavorite: ((Boolean) -> Unit)? = null,
     launchLabel: String? = null,
+    // Nothing left to do with it: loaded, or for a session, the model it uses already.
+    inUse: Boolean = m.loaded,
     onLaunch: (() -> Unit)? = null,
 ) {
     var details by remember { mutableStateOf(false) }
@@ -164,8 +166,9 @@ internal fun ModelChoiceCard(
         ModelFacts(m.engine, m.quant, m.origin, m.params, m.context, m.sizeMib, m.variant)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { ModelSpeed(m) }
+            if (m.loaded) Text(stringResource(R.string.ml_in_memory), fontSize = 13.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
             when {
-                m.loaded -> Text(stringResource(R.string.ml_in_memory), fontSize = 13.sp, color = LocalPo.current.ok, fontWeight = FontWeight.SemiBold)
+                inUse -> {}
                 onLaunch != null -> LaunchButton(launchLabel ?: stringResource(R.string.ml_launch), onLaunch)
             }
         }
@@ -334,6 +337,8 @@ internal fun ModelsSheet(
                             m, onOptimize = optimize, kept = { done -> state.optimizeSaved(pc, m.id, done) },
                             onFavorite = { on -> state.setFavorite(pc, m.id, on) },
                             launchLabel = stringResource(if (launching) R.string.ml_launch else R.string.ml_use),
+                            // One loaded for another session, or started from the cockpit, can be taken by this one.
+                            inUse = m.loaded && (launching || state.status?.model == m.id),
                         ) {
                             when {
                                 launching -> asking = m

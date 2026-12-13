@@ -440,7 +440,8 @@ pub struct Mirror {
 
 impl MirrorState {
     fn shown_loading(&self) -> Option<po_wire::Loading> {
-        self.loading.clone().or_else(|| self.engines.clone())
+        let shown = self.loading.clone().or_else(|| self.engines.clone());
+        shown.map(named)
     }
 }
 
@@ -610,6 +611,11 @@ pub fn items_from_messages(messages: &[po_core::Message]) -> Vec<po_wire::Item> 
         }
     }
     items
+}
+
+/// A model at work as people read it: the phone shows it as it comes.
+pub fn named(loading: po_wire::Loading) -> po_wire::Loading {
+    po_wire::Loading { model: crate::model_label(&loading.model), ..loading }
 }
 
 impl Mirror {
@@ -1502,7 +1508,7 @@ fix it"),
 
     #[tokio::test]
     async fn a_loading_reaches_the_phones_once_per_stage_and_survives_a_snapshot() {
-        let loading = |stage: &str| po_wire::Loading { model: "qwen".into(), stage: stage.into(), since_ms: 1000, stopping: false };
+        let loading = |stage: &str| po_wire::Loading { model: "Qwen".into(), stage: stage.into(), since_ms: 1000, stopping: false };
         let mirror = local_mirror();
         let (epoch, catchup, mut live) = mirror.subscribe(None, 0);
         let seq = match &catchup {
