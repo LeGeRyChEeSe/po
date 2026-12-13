@@ -442,6 +442,14 @@ pub fn set_for_session() {
     FOR_SESSION.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// What the user asked for did not start: nothing is in use. Its pack stayed shown as running,
+/// with no way to start it again (2026-12-13).
+pub fn load_failed() {
+    if !for_session() {
+        crate::packs_cmd::end_active(&mut po_local::prefs::LocalPrefs::load());
+    }
+}
+
 fn for_session() -> bool {
     FOR_SESSION.load(std::sync::atomic::Ordering::Relaxed)
 }

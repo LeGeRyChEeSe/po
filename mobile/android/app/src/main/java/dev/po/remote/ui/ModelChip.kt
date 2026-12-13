@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -143,6 +144,34 @@ internal fun ModelChip(state: AppState, status: StatusRec, modifier: Modifier = 
         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open) ModelSheet(state, status) { open = false }
+}
+
+/**
+ * The model that will answer a saved conversation, before it is taken up again: the one starting on
+ * the PC, else the one loaded (the conversation's own when it is), else none. Such a screen named
+ * no model at all, though another had been started since.
+ */
+@Composable
+internal fun SavedModelChip(state: AppState, modifier: Modifier = Modifier) {
+    val (pc, key) = state.open ?: return
+    LaunchedEffect(pc) { state.followCockpit(pc) }
+    val usage = state.usage ?: return
+    val own = state.allSessions.firstOrNull { it.savedId == key.removePrefix("saved:") }?.model
+    val starting = usage.engines
+    val answers = usage.models.firstOrNull { it.id == own } ?: usage.models.firstOrNull()
+    val pack = usage.packName?.let { " · $it" }.orEmpty()
+    val label = when {
+        starting != null -> (state.modelChoices?.firstOrNull { it.id == starting.model }?.label ?: usage.load?.takeIf { it.model == starting.model }?.label ?: starting.model) +
+            (if (starting.stopping) "" else pack) + starting.stage.let { if (it.isBlank()) "" else " · $it" }
+        answers != null -> answers.label.ifBlank { answers.id } + pack
+        else -> stringResource(R.string.model_none)
+    }
+    Row(modifier.padding(start = 12.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (starting != null) CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = Tone.Running.color())
+        else Box(Modifier.size(9.dp).clip(CircleShape).background(answers?.let { engineColor(it.engine) } ?: Tone.Todo.color()))
+        Spacer(Modifier.width(7.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

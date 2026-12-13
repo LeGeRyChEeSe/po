@@ -1101,7 +1101,8 @@ private fun Composer(state: AppState, readOnly: Boolean) {
                 }
                 // The model chip takes what room is left: the buttons on the right always show whole.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    if (!readOnly && status != null) ModelChip(state, status, Modifier.weight(1f, fill = false))
+                    if (readOnly) SavedModelChip(state, Modifier.weight(1f, fill = false))
+                    else if (status != null) ModelChip(state, status, Modifier.weight(1f, fill = false))
                 }
                 MicButton(state) {
                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) state.toggleRecording(context)

@@ -313,7 +313,8 @@ internal fun ModelsSheet(
             val list = state.modelChoices?.let { all -> ModelSort.sorted(all.filter { ModelSort.matches(it, q) }, state.modelSort, state.modelSortDesc).sortedByDescending { it.favorite } }
             val packs = if (launching || onPack != null) state.packs?.packs.orEmpty().filter { packMatches(it, q) } else emptyList()
             val activePack = if (launching) state.usage?.packId else state.status?.pack
-            if (list == null) {
+            // The packs come first: shown before them, the list kept its place and hid them above it.
+            if (list == null || (state.packs == null && (launching || onPack != null))) {
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
             } else {
                 LazyColumn(Modifier.heightIn(max = 620.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
