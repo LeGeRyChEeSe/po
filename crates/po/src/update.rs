@@ -291,7 +291,9 @@ pub fn spawn_service_checks() {
 /// What to tell at the start of a session, once: an update installed, or one available.
 pub fn take_note() -> Option<String> {
     let mut state = State::load();
-    if let Some(version) = state.installed.take() {
+    // Installed while this older binary was starting: the next start, on the new one, says it.
+    let waits = |v: &String| parse_version(v).is_some_and(|v| v > current());
+    if let Some(version) = state.installed.take_if(|v| !waits(v)) {
         state.save();
         // Announced only when it is indeed this binary.
         return (parse_version(&version) == Some(current())).then(|| t!("update.installed_note", version = version).to_owned());

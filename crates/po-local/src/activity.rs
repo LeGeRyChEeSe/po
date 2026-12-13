@@ -109,7 +109,14 @@ impl Drop for Guard {
 /// Starts saying that this process starts or stops `model`.
 pub fn begin(model: impl Into<String>, action: Action, stage: impl Into<String>) -> Guard {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let activity = Activity { model: model.into(), action, stage: stage.into(), since_ms: now_ms(), pid: std::process::id() };
+    // Two begun in the same millisecond keep their order.
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let since_ms = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        *last = now_ms().max(*last + 1);
+        *last
+    };
+    let activity = Activity { model: model.into(), action, stage: stage.into(), since_ms, pid: std::process::id() };
     let path = dir().map(|d| d.join(format!("{}-{}.json", activity.pid, NEXT.fetch_add(1, Ordering::Relaxed))));
     let state = Arc::new(Mutex::new(activity));
     let stop = Arc::new(AtomicBool::new(false));
