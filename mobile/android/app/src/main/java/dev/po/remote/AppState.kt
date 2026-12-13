@@ -1009,6 +1009,7 @@ class AppState(private val app: PoApp) : Listener {
     // The cockpit: every session of the PC (what waits for the user, what works) and the machine.
     var allSessions by mutableStateOf<List<uniffi.po_mobile.SessionRec>>(emptyList())
     private var cockpitAsked = false
+    private val withoutCockpit = mutableMapOf<String, Long>()
 
     /** Reads the PC's sessions and its use again, quietly (the cockpit asks every few seconds). */
     /**
@@ -1018,10 +1019,19 @@ class AppState(private val app: PoApp) : Listener {
      */
     suspend fun followCockpit(pc: String) {
         var stamp: String? = null
+        var failures = 0
         while (true) {
+            // An older Po closes the link on a request it does not know: not asked again and again.
+            if (System.currentTimeMillis() < (withoutCockpit[pc] ?: 0L)) {
+                refreshCockpit(pc)
+                refreshLabs(pc, quiet = true)
+                kotlinx.coroutines.delay(3000)
+                continue
+            }
             val since = stamp
             val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.core.cockpit(pc, since) } }
             got.onSuccess { c ->
+                failures = 0
                 stamp = c.stamp
                 allSessions = c.sessions.filter { it.live || !isLabsFolder(it.project) }
                 usage = c.usage
@@ -1029,6 +1039,13 @@ class AppState(private val app: PoApp) : Listener {
                 cockpitStudio = c.studio
             }.onFailure {
                 stamp = null
+                failures++
+                // The PC answers the older requests but not this one: it is an older Po. Asked
+                // again later, it may have updated itself meanwhile.
+                if (failures >= 2) {
+                    val answers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.core.sessions(pc, null) }.isSuccess }
+                    if (answers) withoutCockpit[pc] = System.currentTimeMillis() + 10 * 60_000L
+                }
                 refreshCockpit(pc)
                 refreshLabs(pc, quiet = true)
                 val load = usage?.load

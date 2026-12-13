@@ -152,7 +152,7 @@ async fn a_phone_of_the_account_connects_follows_and_acts() {
     assert_eq!(link.pc, pc_id);
     let Reply::Projects { projects } = link.request(Request::Projects, Duration::from_secs(5)).await.unwrap() else { panic!() };
     assert_eq!(projects[0].name, "p");
-    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0 }).await.unwrap();
+    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0, live: true }).await.unwrap();
     let Some(Feed::Snapshot { conversation, seq, .. }) = feed.recv().await else { panic!() };
     assert_eq!(seq, 1);
     assert_eq!(conversation.items.len(), 1);
@@ -234,7 +234,7 @@ async fn after_a_cut_the_phone_gets_what_it_missed_and_nothing_twice() {
     let phone = phone(&fake, "alice").await;
     let pc_id = paired(&pc, &phone).await;
     let (link, _) = phone.connect(&pc_id).await.unwrap();
-    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0 }).await.unwrap();
+    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0, live: true }).await.unwrap();
     let Some(Feed::Snapshot { epoch, .. }) = feed.recv().await else { panic!() };
     for i in 0..10 {
         session.push(Event::Notice { text: i.to_string() });
@@ -250,14 +250,14 @@ async fn after_a_cut_the_phone_gets_what_it_missed_and_nothing_twice() {
         session.push(Event::Notice { text: i.to_string() });
     }
     let (link, _) = phone.connect(&pc_id).await.unwrap();
-    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: Some(epoch.clone()), since: last }).await.unwrap();
+    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: Some(epoch.clone()), since: last, live: true }).await.unwrap();
     for i in 10..25 {
         let (seq, event) = next_event(&mut feed).await;
         assert_eq!(seq, last + 1 + (i - 10) as u64);
         assert_eq!(event, Event::Notice { text: i.to_string() });
     }
     // Another run of the session (a restart): the phone gets a snapshot, not wrong numbers.
-    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: Some("other run".into()), since: last }).await.unwrap();
+    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: Some("other run".into()), since: last, live: true }).await.unwrap();
     assert!(matches!(feed.recv().await, Some(Feed::Snapshot { .. })));
 }
 
@@ -273,7 +273,7 @@ async fn stress_many_events_many_followers_and_a_reconnection_storm() {
     // Eight followers of the same session.
     let mut followers = Vec::new();
     for _ in 0..8 {
-        let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0 }).await.unwrap();
+        let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0, live: true }).await.unwrap();
         assert!(matches!(feed.recv().await, Some(Feed::Snapshot { .. })));
         followers.push(feed);
     }
@@ -370,7 +370,7 @@ async fn the_phone_changing_networks_keeps_its_connection() {
     let phone = phone(&fake, "alice").await;
     let pc_id = paired(&pc, &phone).await;
     let (link, _) = phone.connect(&pc_id).await.unwrap();
-    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0 }).await.unwrap();
+    let mut feed = link.subscribe(&Subscribe { session: "s".into(), epoch: None, since: 0, live: true }).await.unwrap();
     assert!(matches!(feed.recv().await, Some(Feed::Snapshot { .. })));
     let before = phone.node.port();
     // Wi-Fi to mobile: a new socket, a new port; QUIC moves the connection over.

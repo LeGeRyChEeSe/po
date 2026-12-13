@@ -1674,7 +1674,7 @@ const NETWORK_PATH_REFUSED: &str = "network paths (\\\\server\\share, //server/s
 path. If the file must go on a share, tell the user to copy it there.";
 
 /// A UNC path (`\\server\share\x`, `\\?\UNC\server\...`, `//server/share/x`).
-fn is_network_path(raw: &str) -> bool {
+pub fn is_network_path(raw: &str) -> bool {
     // `\\?\C:\dir` is a local path in its verbatim spelling: it becomes `C:\dir` (text only, the
     // disk is not consulted), and `\\?\UNC\server\x` becomes `\\server\x`.
     let raw = po_tools::workspace::simplified(std::path::PathBuf::from(raw.trim().trim_matches(['"', '\'', '`']))).to_string_lossy().into_owned();
@@ -2392,7 +2392,7 @@ impl Agent {
         Some(Beside { parking, _turn: turn })
     }
 
-    /// Waits until the conversation has the server's slot back (see [`Self::beside`]).
+    /// Waits until the conversation has the server's slot back (see `beside`).
     pub async fn slot_back(&self) {
         let _ = self.aside.lock().await;
     }

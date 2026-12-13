@@ -403,3 +403,13 @@ fn a_subagent_line_leads_to_its_own_card() {
     let written = serde_json::to_string(&Item::Delegation { agent: "b".into(), model: String::new(), task: String::new(), background: false, card: String::new() }).unwrap();
     assert!(!written.contains("card"), "{written}");
 }
+
+#[test]
+fn an_event_or_a_phone_of_another_version_does_not_end_the_feed() {
+    // A newer Po's event is passed over, its number kept.
+    let feed: Feed = serde_json::from_str(r#"{"feed":"event","seq":7,"event":{"type":"hologram","depth":3}}"#).unwrap();
+    assert_eq!(feed, Feed::Event { seq: 7, event: Event::Unknown });
+    // An app up to 0.1.6 does not say it knows the live output.
+    let old: Subscribe = serde_json::from_str(r#"{"session":"live:1","since":3}"#).unwrap();
+    assert!(!old.live);
+}

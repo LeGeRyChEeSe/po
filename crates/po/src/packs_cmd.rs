@@ -95,6 +95,10 @@ impl Launch {
         Self { model: prefs.launched, pack: prefs.active_pack }
     }
 
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_ref().map(|l| l.model.as_str())
+    }
+
     /// Kept for the open sessions (see [`crate::follow`]) and the new ones.
     pub fn record(&self) {
         let mut prefs = po_local::prefs::LocalPrefs::load();

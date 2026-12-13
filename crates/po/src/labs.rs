@@ -591,7 +591,7 @@ impl ApplyTool {
     }
 
     /// The change, built: recorded in the workspace and its build set apart, to be tried in a
-    /// window of its own ([Test] on the Po Labs card). The user's Po is not touched until kept.
+    /// window of its own (`Test` on the Po Labs card). The user's Po is not touched until kept.
     fn set_apart(&self, id: &str, summary: &str, ids: &[u32], visible: po_tui::labs::Visible, test_plan: &str) -> ToolOutcome {
         if test_plan.is_empty() {
             return ToolOutcome::error(id, "Give `test_plan`: how the change is tested - what a test session running the changed build does by itself to see it at work (commands, what to create or make happen), then what only the user can do and judge. Then call po_apply again.");

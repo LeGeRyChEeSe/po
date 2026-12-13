@@ -437,7 +437,7 @@ pub fn typed_text(text: &str) -> String {
     if is_summary(text) || text.trim_start().starts_with(crate::plan::START_MARKER) {
         return String::new();
     }
-    let text = text.trim_end().strip_suffix(INJECTED_NOTE).unwrap_or(text).trim_end();
+    let text = without_injected_note(text.trim_end()).unwrap_or(text).trim_end();
     let paragraphs: Vec<&str> = text.split("
 
 ").collect();
@@ -506,6 +506,13 @@ pub fn is_summary(text: &str) -> bool {
 pub const INJECTED_NOTE: &str =
     "[The user sent this message while you were working. Take it into account from now on. If it asks something, answer it once - in a sentence now if you already know, else in your answer at the end - and do not say that answer again in your later updates.]";
 
+/// The same in the sessions saved by Po 0.1.6 and before.
+const OLD_INJECTED_NOTE: &str = "[The user sent this message while you were working. Take it into account from now on.]";
+
+fn without_injected_note(text: &str) -> Option<&str> {
+    text.strip_suffix(INJECTED_NOTE).or_else(|| text.strip_suffix(OLD_INJECTED_NOTE))
+}
+
 /// A message the user typed, as opposed to tool results and the notes Po adds (summaries,
 /// continuation prompts, subagent results), which all start with a bracket.
 fn typed_request(message: &Message) -> Option<String> {
@@ -515,7 +522,7 @@ fn typed_request(message: &Message) -> Option<String> {
     if message.content.iter().any(|b| matches!(b, ContentBlock::ToolResult { .. })) {
         // Results, unless the user spoke in the middle of the turn.
         return message.content.iter().rev().find_map(|block| match block {
-            ContentBlock::Text { text } => text.strip_suffix(INJECTED_NOTE).map(|t| t.trim().to_owned()),
+            ContentBlock::Text { text } => without_injected_note(text).map(|t| t.trim().to_owned()),
             _ => None,
         });
     }

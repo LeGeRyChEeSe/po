@@ -94,7 +94,7 @@ pub struct Trial {
     /// Then, the latest version, to go back to afterwards.
     #[serde(default)]
     pub tip: String,
-    /// The build of the change, set apart: tried in a window of its own ([Test]), installed only
+    /// The build of the change, set apart: tried in a window of its own (`Test`), installed only
     /// once kept. Without it (an older trial), the change was installed at once.
     #[serde(default)]
     pub binary: Option<String>,

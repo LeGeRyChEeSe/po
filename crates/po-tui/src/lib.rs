@@ -6976,7 +6976,8 @@ mod tests {
         // A help table that lies is worse than no help at all.
         let mut input = Input::default();
         for (key, _) in shortcuts() {
-            let Some(letter) = key.strip_prefix("Ctrl+").and_then(|s| s.chars().next()) else {
+            // A letter alone: "Ctrl+Bksp" is a key's name, not Ctrl+B.
+            let Some(letter) = key.strip_prefix("Ctrl+").filter(|k| !k.chars().nth(1).is_some_and(char::is_alphabetic)).and_then(|s| s.chars().next()) else {
                 continue;
             };
             if !letter.is_ascii_alphabetic() {

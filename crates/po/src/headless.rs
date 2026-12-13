@@ -282,20 +282,22 @@ pub async fn run(
                     break;
                 }
             } else {
+                // Taken back by the user while its model loads: not sent.
+                let mut next = Some(next);
                 // Its model first: started if it is not serving (the message waits meanwhile).
                 // The phone is told before it starts, not after: a model takes tens of seconds,
                 // and `follow` keeps saying what it is doing while it loads. A paused turn too:
                 // reopened after the PC restarted, its model no longer runs.
                 {
                     // The message itself is shown waiting: it was seen nowhere until the model answered.
-                    let pending = |waiting: &Waiting| -> Vec<String> {
-                        std::iter::once(&next).chain(&waiting.queue).filter(|q| *q != GO_ON).cloned().collect()
+                    let pending = |next: &Option<String>, waiting: &Waiting| -> Vec<String> {
+                        next.iter().chain(&waiting.queue).filter(|q| *q != GO_ON).cloned().collect()
                     };
                     // The keyboard of the phone stays live while the model loads: Interrupt (or a
                     // cancel command) stops the load, a message sent meanwhile goes to the queue.
                     // The status published meanwhile is a snapshot: `before_turn` holds the agent.
                     let mut base = status(agent, &waiting, true);
-                    base.queue = pending(&waiting);
+                    base.queue = pending(&next, &waiting);
                     base.queued = base.queue.len();
                     control::mirror().status(base.clone());
                     // A question asked meanwhile (load a model that spills into the PC's memory?).
@@ -327,11 +329,36 @@ pub async fn run(
                                             waiting.queue.push_back(text);
                                             (po_i18n::t!("tui.control.queued_prompt").to_owned(), false)
                                         }
+                                        // The places the phone sees count the message whose model loads first.
+                                        Action::Input(po_wire::Input::Unqueue { index: 0 }) if next.as_deref().is_some_and(|n| n != GO_ON) => {
+                                            po_tui::request_load_cancel();
+                                            let text = next.take().unwrap_or_default();
+                                            (po_i18n::t!("tui.toast.queued_cancelled", text = text), false)
+                                        }
+                                        Action::Input(po_wire::Input::Requeue { index: 0, ref text }) if next.as_deref().is_some_and(|n| n != GO_ON) && !text.trim().is_empty() => {
+                                            next = Some(text.trim().to_owned());
+                                            (po_i18n::t!("tui.control.queue_edited").to_owned(), false)
+                                        }
+                                        Action::Input(input @ (po_wire::Input::Unqueue { .. } | po_wire::Input::Requeue { .. })) => {
+                                            let first = u32::from(next.as_deref().is_some_and(|n| n != GO_ON));
+                                            let input = match input {
+                                                po_wire::Input::Unqueue { index } => po_wire::Input::Unqueue { index: index - first },
+                                                po_wire::Input::Requeue { index, text } => po_wire::Input::Requeue { index: index - first, text },
+                                                other => other,
+                                            };
+                                            answer(&input, &mut None, &mut None, &mut waiting)
+                                        }
+                                        Action::Close => {
+                                            po_tui::request_load_cancel();
+                                            let _ = po_tui::control::close_as_quit();
+                                            closing = true;
+                                            (po_i18n::t!("tui.control.closing").to_owned(), false)
+                                        }
                                         other => control_read_headless(&commands, &other),
                                     };
                                     let _ = request.reply.send(reply);
                                     let mut shown = base.clone();
-                                    shown.queue = pending(&waiting);
+                                    shown.queue = pending(&next, &waiting);
                                     shown.queued = shown.queue.len();
                                     control::mirror().status(shown);
                                 }
@@ -344,14 +371,17 @@ pub async fn run(
                             // Cancelled (or no model to answer with): the message is put back,
                             // and waits for the user (a model chosen, loaded, the message sent
                             // again) - tried again at once, it asked the same question forever.
-                            waiting.queue.push_front(next);
-                            waiting.held = true;
+                            // Taken back meanwhile, there is nothing to put back.
+                            waiting.held = next.is_some();
+                            waiting.queue.extend(next.take());
+                            waiting.queue.rotate_right(usize::from(waiting.held));
                             publish(agent, &waiting, false);
                             continue;
                         }
                     }
                     publish(agent, &waiting, false);
                 }
+                let Some(next) = next.filter(|_| !closing) else { continue };
                 let prompt = (next != GO_ON).then_some(next.as_str());
                 closing = turn(agent, host, prompt, &mut requests, &mut approvals, &mut questions, &mut monitor, &mut waiting, &commands).await;
             }

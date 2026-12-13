@@ -282,7 +282,7 @@ async fn run(args: &[String]) -> Result<(), String> {
             let result = crate::background::load(extra.as_deref()).await;
             // Kept for a local model to look at, when the user asks (`/diagnose` in a session).
             if let Err(e) = &result {
-                crate::background::load_failed();
+                crate::background::load_failed().await;
                 crate::diagnose::record(format!("po load {}", extra.as_deref().unwrap_or("")), e.clone());
                 eprintln!("{}", po_i18n::t!("diagnose.hint"));
             }

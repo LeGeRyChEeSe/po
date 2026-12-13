@@ -92,15 +92,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "arbitrary"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
-dependencies = [
- "derive_arbitrary",
-]
-
-[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -639,6 +630,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1036,17 +1036,6 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-
-[[package]]
-name = "derive_arbitrary"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
 
 [[package]]
 name = "derive_more"
@@ -3781,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "po"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3820,7 +3809,7 @@ dependencies = [
 
 [[package]]
 name = "po-agent"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3841,7 +3830,7 @@ dependencies = [
 
 [[package]]
 name = "po-core"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "po-i18n",
@@ -3853,7 +3842,7 @@ dependencies = [
 
 [[package]]
 name = "po-i18n"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -3862,7 +3851,7 @@ dependencies = [
 
 [[package]]
 name = "po-link"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3890,7 +3879,7 @@ dependencies = [
 
 [[package]]
 name = "po-local"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3913,7 +3902,7 @@ dependencies = [
 
 [[package]]
 name = "po-mcp"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3932,7 +3921,7 @@ dependencies = [
 
 [[package]]
 name = "po-mobile"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3948,7 +3937,7 @@ dependencies = [
 
 [[package]]
 name = "po-provider"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3965,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "po-remote"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3988,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "po-router"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "po-core",
  "po-i18n",
@@ -3998,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "po-term"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "crossterm 0.29.0",
@@ -4013,7 +4002,7 @@ dependencies = [
 
 [[package]]
 name = "po-tools"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4039,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "po-tui"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4065,7 +4054,7 @@ dependencies = [
 
 [[package]]
 name = "po-wire"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5700,6 +5689,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6541,16 +6536,21 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "2.6.1"
+version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
- "arbitrary",
+ "constant_time_eq",
  "crc32fast",
- "crossbeam-utils",
  "flate2",
+ "getrandom 0.4.3",
  "indexmap",
+ "libc",
  "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
  "zopfli",
 ]
 

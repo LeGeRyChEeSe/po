@@ -118,6 +118,9 @@ pub enum Event {
     Subagent { update: Box<SubagentEvent> },
     /// The session ended.
     Closed,
+    /// An event of a newer Po: passed over, instead of ending the feed.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A subagent's step, as the phone follows it.
@@ -1010,6 +1013,7 @@ impl Conversation {
             Event::Status { status } => self.status = (**status).clone(),
             Event::CommandOutput { command, lines } => self.push(Item::Output { command: command.clone(), lines: lines.clone() }),
             Event::Subagent { update } => self.subagent(update),
+            Event::Unknown => {}
             Event::Closed => {
                 self.closed = true;
                 self.busy = false;

@@ -375,7 +375,7 @@ pub fn api_prompt(workflow: &Value, prompt: &str, negative: Option<&str>, image:
     api_prompt_with(workflow, prompt, negative, image, prefix, seed, None, None, &Tuning::default())
 }
 
-/// [`api_prompt`] with a size (rounded to 16 pixels) and a length in seconds put in.
+/// `api_prompt` with a size (rounded to 16 pixels) and a length in seconds put in.
 #[allow(clippy::too_many_arguments)]
 pub fn api_prompt_with(
     workflow: &Value,

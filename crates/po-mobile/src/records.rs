@@ -500,7 +500,7 @@ pub struct HealthCheckRec {
     pub label: String,
     pub ok: bool,
     pub detail: String,
-    /// "install", "use:<folder>", "support", or none.
+    /// "install", `use:<folder>`, "support", or none.
     pub fix: Option<String>,
 }
 

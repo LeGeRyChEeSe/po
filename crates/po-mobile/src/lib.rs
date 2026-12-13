@@ -264,7 +264,7 @@ impl Inner {
                     continue;
                 }
             };
-            let Ok(mut feed) = link.subscribe(&Subscribe { session: key.clone(), epoch: epoch.clone(), since: seq }).await else {
+            let Ok(mut feed) = link.subscribe(&Subscribe { session: key.clone(), epoch: epoch.clone(), since: seq, live: true }).await else {
                 tokio::time::sleep(backoff).await;
                 continue;
             };

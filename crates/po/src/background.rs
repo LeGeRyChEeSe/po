@@ -397,7 +397,10 @@ async fn load_outside_job(target: &str) -> Option<Result<(), String>> {
     let line = format!("\"{}\" load{flag} \"{}\"", exe.display(), target.replace('"', ""));
     let script = format!(
         "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{}'}}; if ($r.ReturnValue -eq 0) {{ $r.ProcessId }} else {{ exit 1 }}",
-        line.replace('\'', "''")
+        // PowerShell takes the curly quotes for straight ones too.
+        line.chars()
+            .flat_map(|c| std::iter::repeat_n(c, if matches!(c, '\'' | '‘' | '’' | '‚' | '‛') { 2 } else { 1 }))
+            .collect::<String>()
     );
     let out = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
@@ -444,11 +447,23 @@ pub fn set_for_session() {
 
 /// What the user asked for did not start: nothing is in use. Its pack stayed shown as running,
 /// with no way to start it again (2026-12-13).
-pub fn load_failed() {
-    if !for_session() {
-        crate::packs_cmd::end_active(&mut po_local::prefs::LocalPrefs::load());
+pub async fn load_failed() {
+    if for_session() {
+        return;
     }
+    let before = BEFORE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(before) = before
+        && let Some(model) = before.model()
+        && crate::running::loaded().await.iter().any(|m| crate::pack_switch::key(&m.id) == crate::pack_switch::key(model))
+    {
+        before.record();
+        return;
+    }
+    crate::packs_cmd::end_active(&mut po_local::prefs::LocalPrefs::load());
 }
+
+/// What the user had started before this load: said again if it fails while that still runs.
+static BEFORE: std::sync::Mutex<Option<crate::packs_cmd::Launch>> = std::sync::Mutex::new(None);
 
 fn for_session() -> bool {
     FOR_SESSION.load(std::sync::atomic::Ordering::Relaxed)
@@ -485,6 +500,7 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
         return done;
     }
     // A pack is started as a model is: its default model, the pack kept for the new sessions.
+    let before = crate::packs_cmd::Launch::kept();
     let resolved = match target.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) if for_session() => Some(t.to_owned()),
         Some(t) => Some(crate::packs_cmd::launch_target(t)?),
@@ -519,6 +535,10 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
         crate::engines_ops::find(&all, target)
     };
 
+    // Nothing starts then: what was started before stays so.
+    if matched.len() != 1 {
+        before.record();
+    }
     if matched.is_empty() {
         println!("{}", po_i18n::t!("chat.background.not_found", target = target));
         println!("\n{}", po_i18n::t!("chat.background.available"));
@@ -538,6 +558,7 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
 
     let model = &matched[0];
     let model_name = model.name().to_owned();
+    *BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = Some(before);
     // Said to the open sessions before anything stops: the one whose model goes shows what comes.
     // A session starting one for itself leaves what the user started as it was.
     let launch = if for_session() { crate::packs_cmd::Launch::kept() } else { crate::packs_cmd::launched(&model_name) };

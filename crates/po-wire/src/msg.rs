@@ -427,7 +427,7 @@ pub struct HealthCheck {
     pub ok: bool,
     pub detail: String,
     /// What would set it right, when Po can: "install" (the version Po supports, in its own
-    /// folder), "use:<folder>" (Po's copy already installed), "support" (ask for this version's
+    /// folder), `use:<folder>` (Po's copy already installed), "support" (ask for this version's
     /// support). None: nothing Po can do there.
     pub fix: Option<String>,
 }
@@ -1455,6 +1455,10 @@ pub struct Subscribe {
     pub epoch: Option<String>,
     #[serde(default)]
     pub since: u64,
+    /// The phone knows [`crate::Event::ToolLive`] and passes over the events it does not know. An
+    /// app up to 0.1.6 says nothing: one such event would close its feed, again and again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
 }
 
 /// Why a feed ends when the session goes on in another Po of the PC (the service follows it there;
