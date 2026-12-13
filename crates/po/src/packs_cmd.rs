@@ -82,9 +82,40 @@ pub fn launch_target(target: &str) -> Result<String, String> {
     Ok(target.to_owned())
 }
 
-/// The pack started as a model is no longer in use (another model started, or all stopped).
+/// A model the user starts on the PC, and the pack it was started for.
+pub struct Launch {
+    model: Option<po_local::prefs::Launched>,
+    pack: Option<String>,
+}
+
+impl Launch {
+    /// What the user started last, as it is written down now.
+    pub fn kept() -> Self {
+        let prefs = po_local::prefs::LocalPrefs::load();
+        Self { model: prefs.launched, pack: prefs.active_pack }
+    }
+
+    /// Kept for the open sessions (see [`crate::follow`]) and the new ones.
+    pub fn record(&self) {
+        let mut prefs = po_local::prefs::LocalPrefs::load();
+        prefs.launched = self.model.clone();
+        prefs.active_pack = self.pack.clone();
+        let _ = prefs.save();
+    }
+}
+
+/// `model` is started by the user, now.
+pub fn launched(model: &str) -> Launch {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let launch = Launch { model: Some(po_local::prefs::Launched { model: model.to_owned(), at }), pack: active().map(|p| p.id) };
+    launch.record();
+    launch
+}
+
+/// What was started is no longer in use (another model started, or all stopped).
 pub fn end_active(prefs: &mut po_local::prefs::LocalPrefs) {
-    if prefs.active_pack.take().is_some() {
+    let pack = prefs.active_pack.take().is_some();
+    if prefs.launched.take().is_some() || pack {
         let _ = prefs.save();
     }
 }
@@ -93,7 +124,10 @@ pub fn end_active(prefs: &mut po_local::prefs::LocalPrefs) {
 pub fn stopped(model: &str) {
     let mut prefs = po_local::prefs::LocalPrefs::load();
     let key = crate::pack_switch::key;
-    let ends = prefs.active_pack.as_ref().and_then(|id| Packs::load().get(id).cloned()).is_none_or(|p| key(&p.default) == key(model));
+    let ends = match prefs.active_pack.as_ref().and_then(|id| Packs::load().get(id).cloned()) {
+        Some(pack) => key(&pack.default) == key(model),
+        None => prefs.launched.as_ref().is_none_or(|l| key(&l.model) == key(model)),
+    };
     if ends {
         end_active(&mut prefs);
     }
@@ -115,14 +149,27 @@ pub async fn select(agent: &mut Agent, id: &str, reply: &mut Reply) {
     agent.router_mut().pin(None);
     reply.accent(t!("pack.cmd.selected", name = chosen.name.clone()));
     reply.dim(chosen.summary());
+    // One of its models being started (from the phone, `po load`): waited for, not started twice.
+    po_tui::clear_load_cancel();
+    for model in &chosen.models {
+        if crate::follow::wait(&model.id).await.is_err() {
+            reply.dim(t!("setup.load_cancelled"));
+            return;
+        }
+    }
     let mut events = Vec::new();
-    agent.ready_pack(&mut |e| events.push(e)).await;
+    let ready = agent.ready_pack(&mut |e| events.push(e)).await;
+    if let Some(model) = ready.filter(|_| !events.iter().any(|e| matches!(e, AgentEvent::PackSwitch { .. }))) {
+        reply.accent(t!("cmd.model.running", model = po_tui::model_label(&model)));
+    }
     say_switches(events, reply);
 }
 
 fn say_switches(events: Vec<AgentEvent>, reply: &mut Reply) {
     for event in events {
-        if let AgentEvent::PackSwitch { role, model, stage } = event {
+        if let AgentEvent::Notice(text) = event {
+            reply.dim(text);
+        } else if let AgentEvent::PackSwitch { role, model, stage } = event {
             let line = pack::describe(role, &model, &stage);
             if matches!(stage, pack::SwitchStage::Failed { .. }) { reply.warn(line) } else { reply.dim(line) }
         }
@@ -471,6 +518,13 @@ mod tests {
         assert!(active().is_none(), "its default model stopped: no longer");
 
         launch_target(&format!("pack:{id}")).unwrap();
+        let launch = launched("first-model");
+        let started = || po_local::prefs::LocalPrefs::load().launched.map(|l| l.model);
+        assert_eq!((started().as_deref(), active().map(|p| p.id)), (Some("first-model"), Some(id.clone())), "what the open sessions follow");
+        end_active(&mut po_local::prefs::LocalPrefs::load());
+        assert!(started().is_none() && active().is_none(), "all stopped");
+        launch.record();
+        assert!(started().is_some() && active().is_some(), "said again once the others are stopped");
         assert_eq!(launch_target("other-model").unwrap(), "other-model");
         assert!(active().is_none(), "another model started: no longer");
         assert!(launch_target("pack:nothing").is_err());

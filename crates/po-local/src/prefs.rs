@@ -411,6 +411,17 @@ pub struct LocalPrefs {
     /// sessions work with it, until another model is started or its default one stopped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_pack: Option<String>,
+    /// The model the user started last on this PC (`po load`, the phone's launch), until it is
+    /// stopped: the open sessions whose own model is gone take it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launched: Option<Launched>,
+}
+
+/// A model started by the user, and when (milliseconds since the epoch: what tells two starts apart).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launched {
+    pub model: String,
+    pub at: u64,
 }
 
 /// Serialises the tests that point `PO_LOCAL_PREFS` at a scratch file: the variable is the

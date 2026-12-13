@@ -2235,6 +2235,10 @@ impl Agent {
 
     /// Model serving the session: the last turn's, otherwise the one the router would pick.
     pub fn session_model(&self) -> Option<ModelSpec> {
+        // Chosen since the last turn: that one answers the next, not the one that answered last.
+        if let Some(pinned) = self.router.pinned().filter(|id| !self.router.is_disabled(id)).and_then(|id| self.router.get(id)) {
+            return Some(pinned.clone());
+        }
         self.orchestrator.clone().or_else(|| self.pick(TaskClass::Orchestration).ok().map(|(m, _)| m))
     }
 
@@ -3103,9 +3107,21 @@ impl Agent {
 
     /// Starts the pack's model for the next turn (the default one, unless the turn's role has its
     /// own) and pins it: picking a pack starts its first model at once, as picking a model does.
+    /// One of its models running already is taken as it is: choosing a pack stops none of its own.
     pub async fn ready_pack(&mut self, sink: &mut (impl FnMut(AgentEvent) + Send)) -> Option<String> {
         let role = pack::Role::of_turn(self.work_mode.get() == work_mode::WorkMode::Plan);
-        let target = self.pack_target(role, false, sink).await?;
+        let pack = self.pack.as_ref()?;
+        let (default, names) = (pack.default.clone(), pack.models.iter().map(|m| m.id.clone()).collect::<Vec<_>>());
+        let wanted = pack.model_for(role).to_owned();
+        let loaded = match &self.switcher {
+            Some(switcher) => switcher.loaded(&names).await,
+            None => Vec::new(),
+        };
+        let running = [&wanted, &default].into_iter().find(|m| loaded.contains(m)).or(loaded.first()).cloned();
+        let target = match running {
+            Some(model) => model,
+            None => self.pack_target(role, false, sink).await?,
+        };
         let id = self.pack_model(role, target, sink).await?;
         self.router.pin(Some(id.clone()));
         Some(id)
@@ -3133,6 +3149,20 @@ impl Agent {
             (model, why) = pack::auto_choice(pack, role, &book, false);
         }
         let set = pack.model_for(role).to_owned();
+        // The turn's own model: one scoring better is no reason to stop the one set for the role
+        // while it runs, and make the user wait for a load they did not ask for.
+        if !subagent
+            && matches!(why, pack::AutoWhy::Better { .. })
+            && let Some(switcher) = &self.switcher
+            && !switcher.loaded(std::slice::from_ref(&set)).await.is_empty()
+            && switcher.how(&model).await == pack::SwitchHow::Replaced
+        {
+            self.auto_turn.insert(role, set.clone());
+            if self.auto_said.insert(role, set.clone()).as_ref() != Some(&set) {
+                sink(AgentEvent::Notice(po_i18n::t!("pack.auto.kept", role = role.label(), model = set, better = model)));
+            }
+            return Some(set);
+        }
         if subagent {
             *self.auto_tasks.entry(role).or_insert(0) += 1;
         } else {
@@ -8325,6 +8355,55 @@ mod tests {
         let test = |model: &str| book.get(model).and_then(|m| m.roles.get("test")).cloned().unwrap_or_default();
         assert!(test("other-model").wins >= 1 && test("other-model").runs >= 1, "{:?}", test("other-model"));
         assert!(test("tester-model").losses >= 1 && test("tester-model").runs >= 1, "{:?}", test("tester-model"));
+    }
+
+    /// Choosing a pack whose model already runs stops nothing, even when auto mode would give the
+    /// turn's role to another of its models (2026-12-13: planning, scored better by the other,
+    /// unloaded the one the user had just started).
+    #[tokio::test]
+    async fn a_pack_chosen_takes_its_model_that_runs_already() {
+        reliability::test_book();
+        po_i18n::set_lang(po_i18n::Lang::En);
+        for _ in 0..20 {
+            reliability::record_run("kept-planner", pack::Role::Plan, true, 0, 0);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(Workspace::new(dir.path()));
+        let local = |id: &str, port: u16| {
+            let mut m = test_model(id, Tier::Strong, true);
+            m.origin = Origin::Local { backend: "llama.cpp".into(), endpoint: format!("http://127.0.0.1:{port}/v1") };
+            m
+        };
+        let (running, better) = (local("kept-running", 18401), local("kept-planner", 18402));
+        let router = Router::new(vec![running.clone()], BudgetMode::Offline);
+        let mut agent = Agent::new(router, Registry::with_builtins(), ctx, "system", Arc::new(AutoApprove));
+        agent.work_mode().set(WorkMode::Plan);
+        let (first, seen) = ScriptedProvider::new("running", vec![text_reply("planned")]);
+        let (other, seen_other) = ScriptedProvider::new("planner", vec![text_reply("no")]);
+        agent.attach("kept-running", first.clone());
+        let switcher = Arc::new(OneAtATime {
+            models: vec![(running, first as Arc<dyn Provider>), (better, other as Arc<dyn Provider>)],
+            served: Mutex::new("kept-running".into()),
+            asked: Mutex::new(Vec::new()),
+        });
+        agent.set_switcher(switcher.clone());
+        let mut pack = pack::Pack::new("p", vec![pack::PackModel::local("kept-running"), pack::PackModel::local("kept-planner")]);
+        pack.auto = true;
+        agent.set_pack(Some(pack.clone()));
+        assert_eq!(agent.ready_pack(&mut |_| {}).await.as_deref(), Some("kept-running"));
+        assert_eq!(agent.session_model().unwrap().id, "kept-running");
+        agent.set_pack(Some(pack.clone()));
+        let mut events = Vec::new();
+        agent.turn("plan it", &mut |e| events.push(e)).await.unwrap();
+        assert_eq!((seen.lock().unwrap().len(), seen_other.lock().unwrap().len()), (1, 0), "nothing was loaded over it");
+        assert_eq!(*switcher.served.lock().unwrap(), "kept-running");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Notice(n) if n.contains("kept-planner"))), "and it is said");
+
+        // A role the user gave to another model: choosing the pack still stops nothing.
+        pack.auto = false;
+        pack.roles.insert(pack::Role::Plan, "kept-planner".into());
+        agent.set_pack(Some(pack));
+        assert_eq!(agent.ready_pack(&mut |_| {}).await.as_deref(), Some("kept-running"));
     }
 
     /// A pack in auto mode: the review goes to the pack's model that did clearly better at it,

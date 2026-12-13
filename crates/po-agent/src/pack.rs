@@ -446,6 +446,17 @@ pub trait Switcher: Send + Sync {
     /// What [`ready`](Self::ready) would do, without starting anything.
     async fn how(&self, model: &str) -> SwitchHow;
 
+    /// Those of `models` that run now, under the names given.
+    async fn loaded(&self, models: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for model in models {
+            if self.how(model).await == SwitchHow::Already {
+                out.push(model.clone());
+            }
+        }
+        out
+    }
+
     /// The models it can start, by name: those a task can be replayed with (see `replay`).
     async fn choices(&self) -> Vec<String> {
         Vec::new()

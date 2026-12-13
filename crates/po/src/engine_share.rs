@@ -11,10 +11,13 @@ use std::time::Duration;
 use po_agent::Agent;
 use po_i18n::t;
 
+/// The port Po starts its own llama.cpp on.
+pub(crate) const PO_LLAMA_PORT: u16 = 18080;
+
 /// The ports of the engines Po starts itself: only their models are ever replaced here, never a
 /// server the user runs on their own (their Strata on 8080, Ollama, LM Studio).
-fn po_ports() -> [u16; 2] {
-    [18080, po_local::install::PO_STRATA_PORT]
+pub(crate) fn po_ports() -> [u16; 2] {
+    [PO_LLAMA_PORT, po_local::install::PO_STRATA_PORT]
 }
 
 /// The model loaded on one of Po's engines that another open session works with.

@@ -105,7 +105,7 @@ internal fun ModelChip(state: AppState, status: StatusRec, modifier: Modifier = 
     val activity = status.loading
     val none = activity == null && status.models.isEmpty() && status.model.isBlank()
     val label = when {
-        activity != null && activity.model.isNotBlank() -> activity.model
+        activity != null && activity.model.isNotBlank() -> state.modelChoices?.firstOrNull { it.id == activity.model }?.label ?: activity.model
         none -> stringResource(R.string.model_none)
         else -> status.modelLabel.ifBlank { status.model.ifBlank { stringResource(R.string.model_auto) } }
     }

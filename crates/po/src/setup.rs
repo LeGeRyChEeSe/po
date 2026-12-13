@@ -745,6 +745,10 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
     if scanned.strata_live.iter().any(|l| l.model == default_name && l.loaded) {
         return scanned;
     }
+    // The user started another model on the PC: this session takes that one (see `follow`).
+    if crate::follow::another_started(&default_name).await {
+        return scanned;
+    }
     let is_strata = scanned.strata.install.as_ref().is_some_and(|inst| {
         inst.configs.iter().any(|c| c.model_name == default_name)
     });
@@ -893,6 +897,10 @@ async fn try_auto_start(mut scanned: Scanned, cancel: Arc<AtomicBool>) -> Scanne
 /// Registers the default model into the agent if already running or auto-started.
 pub async fn register_if_ready(agent: &mut Agent, local: &mut LocalManager) -> bool {
     absorb(local);
+    // The session works with a model started on the PC: the default one does not take its place.
+    if crate::follow::following() && agent.router().pinned().is_some_and(|p| agent.router().get(p).is_some()) {
+        return false;
+    }
     let prefs = LocalPrefs::load();
     let Some(ref default_name) = prefs.default_model else { return false; };
     if agent.router().get(default_name).is_some() {

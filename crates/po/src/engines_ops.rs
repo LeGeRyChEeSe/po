@@ -233,6 +233,7 @@ impl Drop for Progress {
 /// What the PC's engines do for any Po (see `po_local::activity`), shown by this session's
 /// mirror - its terminal and every phone following it - twice a second. Started once a process.
 pub fn watch_activity() {
+    crate::follow::watch();
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         tokio::spawn(async {

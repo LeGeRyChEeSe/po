@@ -393,6 +393,7 @@ async fn load_outside_job(target: &str) -> Option<Result<(), String>> {
         Some(LoadMode::Replace) => " --replace",
         None => "",
     };
+    let flag = format!("{flag}{}", if for_session() { " --for-session" } else { "" });
     let line = format!("\"{}\" load{flag} \"{}\"", exe.display(), target.replace('"', ""));
     let script = format!(
         "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{}'}}; if ($r.ReturnValue -eq 0) {{ $r.ProcessId }} else {{ exit 1 }}",
@@ -434,6 +435,17 @@ pub fn set_load_mode(mode: LoadMode) {
     *LOAD_MODE.lock().unwrap_or_else(|e| e.into_inner()) = Some(mode);
 }
 
+/// Whether a session starts this model for itself: no choice of the user for the PC.
+static FOR_SESSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_for_session() {
+    FOR_SESSION.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn for_session() -> bool {
+    FOR_SESSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn load_mode() -> Option<LoadMode> {
     *LOAD_MODE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -466,6 +478,7 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
     }
     // A pack is started as a model is: its default model, the pack kept for the new sessions.
     let resolved = match target.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) if for_session() => Some(t.to_owned()),
         Some(t) => Some(crate::packs_cmd::launch_target(t)?),
         None => None,
     };
@@ -517,6 +530,9 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
 
     let model = &matched[0];
     let model_name = model.name().to_owned();
+    // Said to the open sessions before anything stops: the one whose model goes shows what comes.
+    // A session starting one for itself leaves what the user started as it was.
+    let launch = if for_session() { crate::packs_cmd::Launch::kept() } else { crate::packs_cmd::launched(&model_name) };
 
     // Check if this model is already active:
     if let Some(info) = BackgroundServerInfo::load()
@@ -542,6 +558,9 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
             return Ok(());
         }
 
+    // From the first stop to the model's answer: every session shows it loading, whatever the
+    // engine (the Strata Po installed said nothing while it started, 2026-12-13).
+    let _activity = po_local::activity::begin(model_name.clone(), po_local::activity::Action::Start, po_i18n::t!("engines.progress.starting"));
     match load_mode() {
         // Kept running: its record moves beside the new one's, still listed and stopped by `po unload`.
         Some(LoadMode::Beside) => {
@@ -562,6 +581,8 @@ pub async fn load(target: Option<&str>) -> Result<(), String> {
         }
     }
 
+    // Stopping what ran forgot what was started, its pack too: said again.
+    launch.record();
     println!("{}", po_i18n::t!("chat.background.loading", model = model_name));
     let start_time = std::time::Instant::now();
 

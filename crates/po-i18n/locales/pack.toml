@@ -211,3 +211,23 @@ en = "{model} (auto, scoring {score}), instead of {set}"
 [pack.auto.bad_switch]
 fr = "/pack auto <id> on|off"
 en = "/pack auto <id> on|off"
+
+[follow.coming]
+fr = "{model} démarre sur le PC : cette session l'utilisera dès qu'il sera prêt."
+en = "{model} is starting on the PC: this session will use it once it is ready."
+
+[follow.taken]
+fr = "Modèle de la session : {model}, démarré sur le PC."
+en = "Session model: {model}, started on the PC."
+
+[follow.with_pack]
+fr = "{model} (pack {pack})"
+en = "{model} (pack {pack})"
+
+[cmd.model.running]
+fr = "{model} est déjà chargé : la session l'utilise, rien n'est rechargé."
+en = "{model} is already loaded: the session uses it, nothing is loaded again."
+
+[pack.auto.kept]
+fr = "auto : {role} reste à {model}, déjà chargé ({better} fait mieux dans ce rôle, mais prendrait sa place en mémoire)"
+en = "auto: {role} stays with {model}, already loaded ({better} does better at it, but would take its place in memory)"

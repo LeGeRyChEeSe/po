@@ -57,6 +57,8 @@ async fn load(model: &str, how: SwitchHow) -> Result<(), String> {
         SwitchHow::Replaced => args.push("--replace"),
         SwitchHow::Fresh | SwitchHow::Already => {}
     }
+    // The session's own work: what the user started on the PC stays what they started.
+    args.push("--for-session");
     args.push(model);
     let mut command = tokio::process::Command::new(exe);
     command.args(&args).env("PO_NO_UPDATE", "1").stdin(std::process::Stdio::null());
@@ -87,6 +89,10 @@ impl Switcher for PoSwitcher {
             return Err(format!("local engine is held ({})", hold.reason));
         }
         let _one = self.lock.lock().await;
+        // Being started already (from the phone, another session): waited for, not started twice.
+        if crate::follow::wait(model).await.is_err() {
+            return Err(po_i18n::t!("setup.load_cancelled").to_owned());
+        }
         let how = self.how(model).await;
         let before: Vec<String> = crate::config::discover_local().await.into_iter().map(|m| m.spec.id).collect();
         if how != SwitchHow::Already {
@@ -99,6 +105,11 @@ impl Switcher for PoSwitcher {
         let gone = before.into_iter().filter(|b| !served.iter().any(|m| m.spec.id == *b)).collect();
         let added = served.iter().map(|m| (m.spec.clone(), crate::chat::build_provider(m))).collect();
         Ok(Switched { id, added, gone, how })
+    }
+
+    async fn loaded(&self, models: &[String]) -> Vec<String> {
+        let loaded = loaded_names().await;
+        models.iter().filter(|m| loaded.iter().any(|l| key(l) == key(m))).cloned().collect()
     }
 
     async fn choices(&self) -> Vec<String> {

@@ -1274,6 +1274,8 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
     reply.dim(t!("engines.strata.po_starting", model = config.model_name, port = port));
     crate::po_strata::begin(&config.model_name, crate::po_strata::LOADING);
     let started = std::time::Instant::now();
+    // Shown while it loads, here and in the other sessions, as the other engines' starts are.
+    let activity = po_local::activity::begin(config.model_name.clone(), po_local::activity::Action::Start, t!("engines.progress.starting"));
     let result = tokio::task::spawn_blocking({
         let program = program.clone();
         let extra = profile.tuned.as_deref().map(|t| t.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
@@ -1282,6 +1284,7 @@ async fn start_po_strata(agent: &mut Agent, engines: &mut Engines, config: &stra
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
+    drop(activity);
     match result {
         Ok(_) => {
             // The session knows the model by the name the server gives it (its run's name).

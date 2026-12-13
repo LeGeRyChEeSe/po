@@ -1978,6 +1978,12 @@ pub trait Host {
         None
     }
 
+    /// A model the user started on the PC, coming for this session or just taken by it: what to
+    /// say, and whether the session's model changed. Never waits.
+    fn follow_started(&mut self, _agent: &mut Agent) -> Option<(String, bool)> {
+        None
+    }
+
     /// Cancels any ongoing background model loading.
     fn cancel_model(&mut self) {}
 }
@@ -4138,7 +4144,7 @@ static LOCAL_LOADED: std::sync::Mutex<(Option<bool>, Option<std::time::Instant>)
 /// Is the local model in memory on its server? Strata says it in `/v1/status` ("loaded");
 /// another server that answers is taken as loaded; no answer (stopped, unloaded by `po unload`):
 /// not loaded. A plain HTTP/1.0 request: the address is local and the answer small.
-async fn local_model_loaded(endpoint: &str) -> bool {
+pub async fn local_model_loaded(endpoint: &str) -> bool {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let address = endpoint.trim_start_matches("http://").split('/').next().unwrap_or_default();
     let address = if address.contains(':') { address.to_owned() } else { format!("{address}:80") };
@@ -5638,6 +5644,17 @@ async fn event_loop(
                         agent.park_in_background();
                     }
                 }
+                if let Some((text, changed)) = host.follow_started(agent) {
+                    if changed && let Some(model) = agent.session_model() {
+                        app.status.model = model.id.clone();
+                        app.status.local_server = Some(model.id);
+                    }
+                    app.note(text.clone());
+                    refresh_context(&mut app, agent);
+                    publish_status(&app);
+                    control::mirror().push(po_wire::Event::Notice { text });
+                    backend.draw(&app, terminal)?;
+                }
                 if let Some(ready_model) = host.poll_ready(agent).await {
                     app.status.model = ready_model.clone();
                     app.status.local_server = Some(ready_model.clone());
@@ -5648,7 +5665,7 @@ async fn event_loop(
                     backend.draw(&app, terminal)?;
                 } else {
                     publish_status(&app);
-                    if control::mirror().current_loading().is_some() || progress().is_some() {
+                    if control::mirror().shown_loading().is_some() || progress().is_some() {
                         app.frame = app.frame.wrapping_add(1);
                         backend.draw(&app, terminal)?;
                     }

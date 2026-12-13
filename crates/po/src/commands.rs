@@ -858,6 +858,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
             Some(id) if id.starts_with(po_agent::pack::PICK_PREFIX) => {
                 local.default_settled = po_local::prefs::LocalPrefs::load().default_model;
                 local.auto = true;
+                crate::follow::chosen();
                 crate::packs_cmd::select(agent, id, &mut reply).await;
             }
             Some("auto") | None => {
@@ -866,6 +867,7 @@ pub async fn execute(agent: &mut Agent, local: &mut LocalManager, extras: &mut E
                 po_tui::set_progress(None);
                 agent.set_pack(None);
                 agent.router_mut().pin(None);
+                crate::follow::chosen();
                 local.default_settled = po_local::prefs::LocalPrefs::load().default_model;
                 local.auto = true;
                 reply.dim(t!("cmd.model.auto"));
@@ -935,7 +937,8 @@ async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, rep
     local.default_settled = po_local::prefs::LocalPrefs::load().default_model;
     // A start of the default model under way in the background gives way to the choice: asked to
     // stop, and waited for - it watches the same flag as the start below.
-    if crate::setup::is_running() {
+    // Unless it is the model chosen: waited for below.
+    if crate::setup::is_running() && !crate::follow::is_loading(id) {
         crate::setup::cancel();
         for _ in 0..300 {
             if !crate::setup::is_running() {
@@ -950,6 +953,28 @@ async fn choose_model(agent: &mut Agent, local: &mut LocalManager, id: &str, rep
     po_tui::clear_load_cancel();
     po_tui::control::mirror().loading(None);
     po_tui::set_progress(None);
+    crate::follow::chosen();
+    // It runs already, whoever started it: taken as it is, nothing stopped nor loaded again.
+    if id.parse::<usize>().is_err() && crate::config::Config::load().0.discovery != Some(false) {
+        match crate::follow::use_running(agent, id).await {
+            Err(crate::follow::Cancelled) => {
+                reply.dim(t!("setup.load_cancelled"));
+                return;
+            }
+            Ok(Some(served)) => {
+                agent.router_mut().enable_model(&served);
+                agent.router_mut().pin(Some(served));
+                let mut prefs = po_local::prefs::LocalPrefs::load();
+                prefs.default_model = Some(id.to_owned());
+                prefs.setup_seen = true;
+                let _ = prefs.save();
+                local.default_settled = prefs.default_model;
+                reply.accent(t!("cmd.model.running", model = po_tui::model_label(id)));
+                return;
+            }
+            Ok(None) => {}
+        }
+    }
     if let Some(served) = router_id(agent, id) {
         agent.router_mut().pin(Some(served.clone()));
         let mut prefs = po_local::prefs::LocalPrefs::load();

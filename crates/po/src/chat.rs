@@ -2208,10 +2208,23 @@ impl po_tui::Host for PoHost {
 
     async fn before_turn(&mut self, agent: &mut Agent) -> Option<po_tui::CommandOutput> {
         po_tui::clear_load_cancel();
-        // Its model replaced on the engine by another session's: told, and started again below.
-        let Some(note) = crate::engine_share::forget_if_replaced(agent).await else { return self.prepare_model(agent).await };
         let mut said = commands::Reply::default();
-        said.warn(note);
+        // A model the user started on the PC, the session's own gone: it answers, waited for if
+        // it still loads - nothing else is started over it.
+        if crate::config::Config::load().0.discovery != Some(false) {
+            match crate::follow::before_message(agent, &mut self.local).await {
+                Ok(None) => {}
+                Ok(Some(text)) => said.accent(text),
+                Err(crate::follow::Cancelled) => return Some(po_tui::CommandOutput { lines: Vec::new(), quit: true }),
+            }
+        }
+        // Its model replaced on the engine by another session's: told, and started again below.
+        if let Some(note) = crate::engine_share::forget_if_replaced(agent).await {
+            said.warn(note);
+        }
+        if said.lines.is_empty() {
+            return self.prepare_model(agent).await;
+        }
         let mut out = output(said);
         if let Some(more) = self.prepare_model(agent).await {
             out.lines.extend(more.lines);
@@ -2322,6 +2335,13 @@ impl po_tui::Host for PoHost {
 
     async fn catalog_act(&mut self, act: po_tui::catalog::Act, name: &str, agent: &mut Agent) -> Result<po_tui::catalog::Done, String> {
         commands::catalog_act(agent, &mut self.extras, act, name).await
+    }
+
+    fn follow_started(&mut self, agent: &mut Agent) -> Option<(String, bool)> {
+        if crate::config::Config::load().0.discovery == Some(false) {
+            return None;
+        }
+        crate::follow::poll(agent, &mut self.local)
     }
 
     async fn poll_ready(&mut self, agent: &mut Agent) -> Option<String> {

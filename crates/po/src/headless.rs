@@ -42,6 +42,21 @@ struct Waiting {
     held: bool,
 }
 
+/// Whether the session's local model is in memory, as its server last said.
+static MODEL_LOADED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+/// Asks it in the background; the next beat shows it.
+fn look_at_model(agent: &Agent) {
+    let Some(po_core::Origin::Local { endpoint, .. }) = agent.session_model().map(|m| m.origin) else {
+        *MODEL_LOADED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return;
+    };
+    tokio::spawn(async move {
+        let loaded = po_tui::local_model_loaded(&endpoint).await;
+        *MODEL_LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(loaded);
+    });
+}
+
 /// What the phone's status shows, read from the agent itself.
 fn publish(agent: &Agent, waiting: &Waiting, busy: bool) {
     control::mirror().status(status(agent, waiting, busy));
@@ -128,7 +143,7 @@ fn status(agent: &Agent, waiting: &Waiting, busy: bool) -> po_wire::Status {
         subagent_model: None,
         working_models: Vec::new(),
         secondary_candidates: Vec::new(),
-        model_loaded: None,
+        model_loaded: *MODEL_LOADED.lock().unwrap_or_else(|e| e.into_inner()),
         goals: Vec::new(),
         labs_state: LABS_HOST.load(Ordering::Relaxed).then(|| host_labs_state(busy)),
         jobs: po_tui::jobs_state(),
@@ -389,7 +404,14 @@ pub async fn run(
             Some(update) = monitor.recv() => mirror.subagent(&update),
             // Often enough to see a job end; the session closes when idle long, never while
             // one of its jobs runs.
-            _ = tokio::time::sleep(Duration::from_secs(3)) => {
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                // A model the user started on the PC: said as it comes, then this session's.
+                if let Some((text, changed)) = host.follow_started(agent) {
+                    mirror.push(po_wire::Event::Notice { text });
+                    waiting.held &= !changed;
+                }
+                look_at_model(agent);
+                publish(agent, &waiting, false);
                 if jobs_known.as_ref().is_some_and(|known| known.iter().any(|(_, running)| *running)) {
                     last_activity = Instant::now();
                 }
