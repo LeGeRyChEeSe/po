@@ -4,7 +4,7 @@
 
 Ready-made builds are on the [releases page](https://github.com/LeGeRyChEeSe/po/releases): unpack
 the archive for your system and put `po` on your PATH. To build from source instead, you need a
-Rust toolchain (1.90 or later).
+Rust toolchain (1.93 or later).
 
 ```bash
 git clone https://github.com/LeGeRyChEeSe/po

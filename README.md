@@ -23,7 +23,7 @@ And a companion **Android app** follows and drives your sessions from your phone
 ## Install
 
 Ready-made builds for Windows, Linux, macOS and Android (Termux), and the phone app, are on the
-[releases page](https://github.com/LeGeRyChEeSe/po/releases). From source (Rust 1.90 or newer):
+[releases page](https://github.com/LeGeRyChEeSe/po/releases). From source (Rust 1.93 or newer):
 
 ```bash
 cargo build --release

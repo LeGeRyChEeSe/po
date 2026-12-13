@@ -26,7 +26,7 @@ Et une **app Android** compagnon suit et pilote vos sessions depuis le télépho
 
 Des versions prêtes à l'emploi pour Windows, Linux, macOS et Android (Termux), ainsi que l'app
 du téléphone, sont sur la [page des versions](https://github.com/LeGeRyChEeSe/po/releases).
-Depuis les sources (Rust 1.90 ou plus récent) :
+Depuis les sources (Rust 1.93 ou plus récent) :
 
 ```bash
 cargo build --release
