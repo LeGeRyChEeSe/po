@@ -7,7 +7,7 @@ license.workspace = true
 description = "Projects on other machines: SSH (with a jump host), addresses in Auto mode, host keys and secrets"
 
 [dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 base64.workspace = true
 po-tools.workspace = true
 tokio.workspace = true
@@ -18,7 +18,7 @@ dirs.workspace = true
 tracing.workspace = true
 # SSH in Rust, on the `ring` crypto Po already builds (no OpenSSL, no aws-lc). Pinned: its API
 # changes between minor versions.
-russh = { version = "=0.65.4", default-features = false, features = ["ring", "flate2", "rsa"] }
+russh = { version = "=0.66.1", default-features = false, features = ["ring", "flate2", "rsa"] }
 # FTP and FTPS (TLS on ring, as the rest of Po), and WebDAV over HTTP: blocking, on the copy's own thread.
 russh-sftp = "4.0"
 suppaftp = { version = "13.1", features = ["rustls-ring"] }
